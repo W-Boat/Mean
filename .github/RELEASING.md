@@ -2,7 +2,7 @@
 
 应用 ID 为 `io.github.wboat.mean`，源码命名空间保留 `io.github.mangi.eta`。全部开发完成后，默认手动启动 [日常精简构建](workflows/android.yml)。也可以使用 `gh workflow run android.yml -R W-Boat/Mean --ref main`。推送、标签和 PR 不触发验证。禁止本地构建、测试、Lint、检查脚本及模拟器。
 
-日常流程先运行 Debug Lint，再运行网页测试、浏览器预览、全部应用单测、Robolectric 与自定义规则用例。在同一台临时机器上复用编译结果。校验 APK 后由独立作业签发固定证书的 ARM64 Debug。下载 `Mean-debug` 中的 APK，`reports` 中有报告与预览图。日常流程不使用真机额度或正式密钥。需要双变体、真机及正式交付时，使用下方的 [完整远程验证](workflows/android-release.yml)。
+日常流程先运行 Debug Lint，通过后并行运行三项作业。第一项验证网页并生成浏览器预览，第二项执行全部应用单测、Robolectric 与自定义规则用例，第三项构建并校验 ARM64 Debug APK。三项都成功后，由独立作业使用固定证书签发。下载 `Mean-debug` 中的 APK 和 `Mean-Web` 中的离线压缩包。`reports-lint`、`reports-junit`、`reports-web` 分别保存检查报告、测试报告和网页预览图。日常流程不使用真机额度或正式密钥。需要双变体、真机及正式交付时，使用下方的 [完整远程验证](workflows/android-release.yml)。
 
 ## 授权与运行
 
