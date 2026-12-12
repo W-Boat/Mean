@@ -81,9 +81,16 @@
             android:launchMode="singleTask"
             android:theme="@style/Theme.Eta"
             android:windowSoftInputMode="adjustResize">
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/mean_shortcuts" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="io.github.wboat.mean.shortcut.CHAT" />
+                <action android:name="io.github.wboat.mean.shortcut.WRITE" />
+                <action android:name="io.github.wboat.mean.shortcut.TASKS" />
+                <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />

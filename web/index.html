@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; object-src 'none'; form-action 'none'">
+  <link rel="icon" href="./mean.svg" type="image/svg+xml">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="在 Android 上写作，按需请伙伴读稿。查看 Mean 的写作手势、提问与记忆设置、电脑连接、文集导出和加密备份方法。">
+  <title>Mean 使用手册 · 手机与电脑书桌</title>
+  <link rel="stylesheet" href="./guide/manual.css">
+  <script src="./guide/manual.js" defer></script>
+</head>
+<body id="top">
+  <a class="skip" href="#start">跳到使用步骤</a>
+  <header class="mast">
+    <div class="bar frame">
+      <a class="brand" href="#top" aria-label="Mean 手册首页"><span class="mark" aria-hidden="true"></span>Mean</a>
+      <a class="toc-link" href="#contents">目录</a>
+      <div class="search" role="search" hidden>
+        <label for="query" class="sr">搜索手册</label>
+        <input type="search" id="query" placeholder="搜索手册" autocomplete="off" spellcheck="false" maxlength="100" enterkeyhint="search" aria-controls="hits" aria-describedby="help" aria-keyshortcuts="/">
+        <kbd aria-hidden="true">/</kbd>
+        <span class="sr" id="help">输入关键词，用 Tab 键浏览结果，回车打开第一项，Esc 关闭搜索。</span>
+        <span class="sr" role="status" id="status"></span>
+        <div id="hits" hidden>
+          <div class="result-head"><span id="count"></span><button type="button" id="close">关闭</button></div>
+          <ul id="matches"></ul>
+        </div>
+      </div>
+      <a class="desk" href="./desk/">电脑书桌 <span aria-hidden="true">↗</span></a>
+    </div>
+  </header>
+
+  <main class="frame">
+    <div class="hero">
+      <div class="intro">
+        <p class="folio">ANDROID <span>／</span> WEB</p>
+        <h1>Mean 使用手册</h1>
+        <p>打开就是一张纸。先写下第一句，需要时再请伙伴读一读。</p>
+        <div class="paths"><a href="#start">开始写作 <span aria-hidden="true">↓</span></a><a href="#desktop">在电脑上继续</a></div>
+      </div>
+      <div class="landscape" aria-hidden="true">
+        <div class="sky"><i class="sun"></i><i class="ridge"></i><i class="lake"></i><i class="glint"></i><i class="boat"></i></div>
+        <div class="leaf"><i></i><i></i><i></i></div>
+        <div class="slip">潮水退去，<br>一座小岛慢慢露出来。<i class="cursor"></i></div>
+      </div>
+    </div>
+
+    <div class="spread">
+      <nav id="contents" aria-label="手册目录" tabindex="-1">
+        <p>目录</p>
+        <noscript>可用浏览器的「在页面中查找」搜索全文。</noscript>
+        <ol>
+          <li><a href="#start">第一张纸</a></li>
+          <li><a href="#writing">键盘与光标</a></li>
+          <li><a href="#ask">提问与改稿</a></li>
+          <li><a href="#privacy">独写与记忆</a></li>
+          <li><a href="#library">文稿与作品</a></li>
+          <li><a href="#tools">附件与约定</a></li>
+          <li><a href="#desktop">电脑连接</a></li>
+          <li><a href="#export">多选与导出</a></li>
+          <li><a href="#backup">备份与迁移</a></li>
+          <li><a href="#helpdesk">常见问题</a></li>
+        </ol>
+        <button type="button" id="print" hidden>打印手册</button>
+      </nav>
+
+      <article aria-label="使用步骤">
+        <section id="start" tabindex="-1" data-keywords="下载 安装 APK Android ARM64 入门 首次启动 底栏 菜单 把手 无障碍 读屏 历史记录 保存">
+          <h2>第一张纸</h2>
+          <p>Mean 适用于 Android 14 及以上的 ARM64 设备。安装同一签名渠道的 APK，打开就能写。文稿在手机上加密保存，开始写作无需连接模型。首次提示可以跳过。</p>
+          <div class="gesture-figure" aria-hidden="true">
+            <div><i>·</i>轻点展开</div><div><i>↑</i>上拉调高</div><div><i>◎</i>长按找稿</div><div><i>↓</i>深拉独写</div>
+          </div>
+          <h3>先找到底边的细线</h3>
+          <p>轻点细线展开面板，找到「新纸」「文稿」「约定」「设置」。向上拖高能看到更多内容，再点细线收起。长按细线直达文稿库。使用读屏时，聚焦底边即可从自定义操作中选择文稿、键盘或独写。</p>
+          <p>想换一张纸，点「新纸」。想接着写，点「文稿」找到上一份，或在空白页出现「继续上篇」时点它。</p>
+        </section>
+
+        <section id="writing" tabindex="-1" data-keywords="输入法 IME 删除 空括号 自动配对 对话框 回车 键盘手势 动画 呼吸光标 字体 行距 排版 Markdown 引号 退格">
+          <h2>键盘与光标</h2>
+          <p>收起底部面板，沿纸面右侧窄边上滑唤起键盘，下滑收起。Android 和输入法共同处理这个手势。也可以轻点正文输入，用系统返回键收起键盘。</p>
+          <p>长按桌面图标，选择「对话」「写作」或「任务」。在「设置 → 书写 → 键盘快捷栏」可将这三项固定到键盘上方，或添加符号、成对符号、文字片段并调整顺序。习惯推荐只在本机记录内置项目的使用情况，可关闭和清除。独写时暂停推荐。</p>
+          <h3>写一段对话</h3>
+          <ol class="steps">
+            <li>输入左引号 <code>“</code>，右引号会补在光标后。光标还在一对空引号或括号中间时，按一次退格就能删掉一对。</li>
+            <li>写完台词，光标停在配对的右引号前。按回车，右引号留在上行，光标移到下一行，保留原有缩进。</li>
+            <li>想在引号内换行，到「设置 → 书写」关闭「对话回车时跳出引号」。成对退格随「成对补齐符号」一起开关。</li>
+          </ol>
+          <figure class="example">
+            <div><span>回车前</span><p>“船到了。<i class="cursor"></i>”</p></div>
+            <div><span>回车后</span><p>“船到了。”<br><i class="cursor"></i></p></div>
+            <figcaption>示例中的短竖线代表输入位置。成对补齐和对话回车针对单字输入，粘贴整段文字时不会逐字补齐。</figcaption>
+          </figure>
+          <h3>让纸面适合自己的节奏</h3>
+          <p>在「设置 → 纸面」选择「系统」跟随设备切换明暗，也可以固定使用「纸」「雾」「墨」「纯黑」「茶夜」或「青灰」。写长文时可调整字号和行高，试试「打字机模式」或「专注当前段落」。</p>
+          <p>开启「Markdown 即时排版」，输入 <code>1. </code> 或 <code>- [ ] </code> 再写内容，回车可续写列表。在空项上再按回车即可退出。</p>
+          <p>输入光标指向你落笔的位置，伙伴光标表示等候或回应。「设置 → 光标与陪伴」里可以单独关掉「呼吸光标」。想减少所有动效，关闭「动态效果」。</p>
+          <h3>找回熟悉的 Eta 设置</h3>
+          <p>打开「设置 → Eta 原生设置」，输入「语音」「服务商」「工具」或「权限」即可直达。服务商配置与 Mean 共用，纸面的字体和行距仍在 Mean 中调整。原生会话备份与文稿备份各自独立，迁移纸页请使用<a href="#export">文稿导出</a>和加密备份。</p>
+        </section>
+
+        <section id="ask" tabindex="-1" data-keywords="API Key 密钥 模型配置 接口 在线 服务商 询问 唤醒符 校对 改写 反馈 输出长度 token 提示词 Agent 查证">
+          <h2>提问与改稿</h2>
+          <h3>连接一个模型</h3>
+          <p>展开底部面板，点「模型 → 添加模型」。按服务商说明选择协议，填入保留版本路径的 HTTPS 基础地址、模型 ID 和 API Key，点「保存并选择」。已有连接时可在「更多设置」中添加。</p>
+          <p>先到「上下文」选择是否附带附近正文、近期讨论和当前作品资料。问题及获准的内容会交给所选服务商处理，可能产生费用。请勿在正文或问题中填写密钥。</p>
+          <h3>让伙伴读一句话</h3>
+          <p>在空行键入 <code>@</code>，看见指令提示后输入「这段对话里，谁更着急？请指出依据。」再按回车。默认情况下，临时指令会从正文移走。也可以选中文字后讨论、校对或改写。</p>
+          <dl class="symbols">
+            <dt><code>@</code></dt><dd>讨论当前内容</dd>
+            <dt><code>@@</code></dt><dd>参考你的表达方式仿写</dd>
+            <dt><code>@!</code></dt><dd>提出反驳，找出论证中的漏洞</dd>
+            <dt><code>@+</code></dt><dd>顺着前文续写</dd>
+            <dt><code>@?</code></dt><dd>查证说法，留意回答中的来源</dd>
+            <dt><code>@~</code></dt><dd>说说感受，听伙伴回应</dd>
+            <dt><code>@/</code></dt><dd>提出执行请求，按提示逐项确认权限与参数</dd>
+          </dl>
+          <p>复合符号请连续键入。邮箱、网址和代码中的符号通常会保留。也可在「设置 → 人格与记忆 → 时机」另选唤醒符，原来的 <code>@</code> 仍可用。</p>
+          <h3>把有用的句子留下</h3>
+          <p>在「回答」里可停止生成、继续追问或让伙伴再答。点「融入正文」才会把回答写进去。针对选区的建议可先点「对照替换」，读过原文和建议后再确认。若提示「基于修改前的原文」，请重新选择要改的段落。</p>
+        </section>
+
+        <section id="privacy" tabindex="-1" data-keywords="安全 隐私 暂停 禁用 删除 撤销 个性化 自动回复 自动发送 离线 本地学习 模式 心境 人格 偏好">
+          <h2>独写与记忆</h2>
+          <p>停顿时自动发送默认关闭。想让伙伴在你写完问题后主动回应，到「设置 → 开始与权限」开启「允许停顿时自动发送」。关闭这个开关后，你仍可主动询问，直接写下的明确命令也可能触发处理。</p>
+          <p>到「设置 → 人格与记忆 → 陪伴」选择自然、多等一会或沉浸写作。临时想安静片刻，可以暂停 15 或 60 分钟，期间用唤醒符号或选区仍可提问。</p>
+          <h3>长任务怎么做</h3>
+          <p>在「模型 → 更多设置」中调整主动任务预算。轻量、标准和长任务的时限分别是 5、20 和 90 分钟，模型窗口、费用和检索次数仍然有效。切换文稿会停止纸面任务。</p>
+          <p>使用工作区、子代理或完整 Eta 工具链时，从「模型 → 完整任务工作台」打开原生会话。文稿不会自动传入，原生会话使用自己的模型、费用与权限设置。需要暂时断网时，也请先停止原生工作台里仍在执行的任务。</p>
+          <dl class="terms">
+            <dt>只想安静地写</dt><dd>把底边细线向下深拉，看到「松开独写」再松手。独写会暂停自动回应和学习。主动提问时可选「仅这一次」，随后仍在独写中。</dd>
+            <dt>这篇稿子暂时保密</dt><dd>独写期间改过的稿件会保留私密标记。恢复陪伴后，自动学习、归书和后台引用仍暂停。确认合适后，再到「设置」点「允许此稿重新参与学习与授权任务」。</dd>
+            <dt>暂停联网请求</dt><dd>在「设置」开启「完全离线」，暂停模型请求、联网研究和需要网络的约定。「隐藏伙伴回答」只改变显示。</dd>
+          </dl>
+          <h3>纠正一次误会</h3>
+          <p>伙伴出现得太早，就在「回答 → 反馈」点「刚才别打扰我」。想纠正记录，到「设置 → 人格与记忆 → 反馈」撤销或移除样本。时机与文风采用本地统计，结果可能有偏差。</p>
+          <p>在「陪伴」里可改名字、性格或当天的心境。在「记忆」里选择本稿、本书或个人范围，逐条修改、暂停或删除。要清掉本稿的记忆与反馈而保留正文，点「备份 → 忘记本稿」。已经发给服务商或导出的副本需另行处理。</p>
+        </section>
+
+        <section id="library" tabindex="-1" data-keywords="搜索 历史 版本 回收站 小说 章节 标签 时间线 分支 目录 书籍 恢复">
+          <h2>文稿与作品</h2>
+          <p>长按底边细线，或从纸面左侧边缘向右滑。输入记得的几个字，按月份、标签或书名缩小范围。只记得大意时，试试「相关想法」，它会用关联词在本机查找。</p>
+          <h3>写到第二章时</h3>
+          <p>点文稿旁的「详情」，在「整理」里填好书名和章节并保存。进入「作品」点「下一章」。人物、地点或伏笔可以单独建成创作卡，写明从哪章生效、谁知道这件事。</p>
+          <p>想试另一个结局，在「分支」里另写一条故事线。要找回改动前的文字，到「回放」选「更早」，核对日期和内容，再点「恢复这一版」。删掉的文稿可到「回收站」里恢复。</p>
+        </section>
+
+        <section id="tools" tabindex="-1" data-keywords="文件 PDF 附件 资料 OCR 语音 音轨 音频 引用 通知 任务 定时提醒 研究 权限 闹钟">
+          <h2>附件与约定</h2>
+          <h3>带着一份资料提问</h3>
+          <p>点面板右侧的「＋」或「附件」，从系统选择器添加文件。等待本机解析，点「允许引用」，然后在附件页提问。相关片段会随问题交给当前模型。点回答下方的来源回看原文，用完可「取消引用」，重启后要重新授权。</p>
+          <h3>从快捷栏插入图片和链接</h3>
+          <p>从「图片」选择一张照片。正文会插入 Markdown 图片和简短描述，识别文字仅供参考。默认在主动提问时向日常视觉模型发送去掉定位信息的 JPEG 副本，长边最多 1600 像素，每次最多四张。若只想发送文字，打开附件页切换到「仅 OCR」。</p>
+          <p>点「链接」粘贴网址，选择「插入并解析」，会访问公开的 HTTPS 网页，把标题和简短摘录写进 Markdown，网页摘录加入上下文。「仅链接」、独写和完全离线都不会访问该网页。网页需要登录或跳转时可能只能保存链接。</p>
+          <p>普通文稿中，从快捷栏插入的图片与网页摘录默认允许本次会话引用。点「取消引用」可停止后续发送附件。已经写进正文的描述与网址会像其他文字一样留在稿中。含附件的文稿需要主动提问。</p>
+          <p>单份附件上限为 96 MiB。图片识字和音频识别可能有遗漏，离线音轨听写最多处理前 90 秒。需要准确引用时请核对原件。</p>
+          <h3>让明天的自己收到提醒</h3>
+          <p>展开面板进入「约定」，点「新约定」，写下「明天 08:30 提醒我取书」。保存后核对时间。通知权限关闭时可在「约定」里查看记录。在「开始与权限」里开启提醒通知后，还可选「准时提醒」，否则系统可能延迟送达。</p>
+          <p>定时研究需要单独授权。核对要发送的指令、模型和重复规则，到期运行可能产生费用。随时可在任务里撤销授权。</p>
+        </section>
+
+        <section id="desktop" tabindex="-1" data-keywords="电脑书桌 PC WebUI 配对 同局域网 Wi-Fi 无线 HTTPS 证书指纹 一次性码 连接 手机 断开 通信 浏览器 离线">
+          <h2>电脑连接</h2>
+          <h3>只在这台电脑上写</h3>
+          <p>打开<a href="./desk/">电脑书桌</a>，点「新建」，或用「导入」选择 TXT、Markdown 文件。也可以直接把文件拖进书桌。在普通静态网站上打开时无需配对，可以在本机编辑和导出。</p>
+          <aside class="note"><strong>刷新或关闭标签页前，先导出。</strong> 电脑上的编辑内容只保存在当前标签页的内存里。请打开下载的文件确认内容完整，再离开书桌。</aside>
+          <h3>读手机上的稿子</h3>
+          <ol class="steps">
+            <li>把两台设备接入同一家庭 Wi-Fi，确保位于同一网段。手机开启「完全离线」时不能连接。进入「设置 → 电脑连接」，选择本次需要的文稿，可以多选。</li>
+            <li>「包含已有回答」和「允许电脑对话」默认关闭。按本次需要分别开启，再启动临时连接。手机保持亮屏，停留在连接页。</li>
+            <li>在电脑浏览器输入手机显示的完整 HTTPS 地址，包括端口。配对要从这个地址进入，公共静态页面无法连接手机。</li>
+            <li>在浏览器的证书详情中找到 SHA-256 指纹，与手机显示的指纹逐位核对。<strong>指纹不符或看不到时，立即停止，不要跳过警告。</strong> 不必在系统中安装根证书。</li>
+            <li>核对无误后，进入该地址下的书桌，点「配对」，输入手机显示的 8 位一次性码。请在 3 分钟内完成配对。不要把临时地址或配对码转发给别人。</li>
+          </ol>
+          <p>电脑只能读到选定的手机文稿。需要修改时点「另存副本」，在电脑上编辑后导出，改动不会自动写回手机。手机授权对话后，可在「对话」里勾选「带上当前手机文稿」。问题和勾选的内容会交给手机端选择的模型处理，本地导入的文稿不随对话发送。配对接口不提供任意工具调用。</p>
+          <p>用完请在手机端结束连接。离开连接页、切到后台、空闲 15 分钟或连接满 1 小时都会断开。结束连接无法收回电脑上已经下载的文件，共用电脑用完请清理副本。</p>
+        </section>
+
+        <section id="export" tabindex="-1" data-keywords="批量 合并 排版 下载 文件 文集 单篇 分篇 分享 导出 MD DOCX HTML EPUB PNG 长图 ZIP Word 多选">
+          <h2>多选与导出</h2>
+          <h3>在手机上选稿</h3>
+          <p>打开「文稿」，点「纸页」右上角的「多选」，逐篇勾选或点「全选结果」。点「导出」或「排序与导出」，可按选择顺序、章号、创建时间排列，也可倒序或上下移动单篇。</p>
+          <p>只导出一篇，进「详情 → 整理 → 导出与分享」。整书用「详情 → 作品 → 整书导出」，仅包含当前故事线的章节，不含设定卡。默认只导出正文。选择附带回答时，仅加入已完成且未采纳的回答，不附问题、来源或推理过程。</p>
+          <p>保存 PNG 长图时请选择目录。每篇另起一张，长文会分页。直接分享超过 32 张时自动打包成 ZIP。文稿中的远程图片只保留文字链接。</p>
+          <h3>在电脑上编排</h3>
+          <p>在电脑书桌点右上角「导出」，默认导出当前一篇。要合成文集，先在左侧点「多选」，逐篇点选或「全选」。在导出窗口里用上下箭头调整顺序，再选择「文集」或「分篇」。多个文件会打成 ZIP 包。</p>
+          <table>
+            <caption>按阅读方式选择格式</caption>
+            <thead><tr><th scope="col">文件</th><th scope="col">适合的用途</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Markdown <code>.md</code></th><td>继续编辑，保留可读的纯文本标记。</td></tr>
+              <tr><th scope="row">HTML</th><td>用浏览器打开，查看排版或打印。</td></tr>
+              <tr><th scope="row">Word <code>.docx</code></th><td>交给编辑审阅，在文字处理软件里批注。</td></tr>
+              <tr><th scope="row">EPUB</th><td>放进电子书阅读器，按屏幕宽度阅读长篇。</td></tr>
+              <tr><th scope="row">PNG 长图</th><td>分享固定版面。读屏或复制文字时优先提供文本版。</td></tr>
+            </tbody>
+          </table>
+          <p>以上文件都没有口令保护。分享前检查选稿和「附带回答」选项。若要保留版本、附件和回收站，请另做<a href="#backup">加密备份</a>。</p>
+        </section>
+
+        <section id="backup" tabindex="-1" data-keywords="加密归档 换机 导入 恢复 Eta TXT .mean .mind 备份密码 口令 迁移 丢失">
+          <h2>备份与迁移</h2>
+          <p>换机、切换安装渠道或清除数据前，先在手机上保存两份独立备份。把备份放在旧设备之外的可信位置，妥善保存口令。<strong>遗失口令无法恢复。</strong></p>
+          <dl class="terms">
+            <dt>文稿库 <code>.mean</code></dt><dd>在「文稿 → 存取」输入至少 8 个字符的独立口令，点「加密导出」。包含正文与版本历史、作品、回答、回收站和附件。恢复时填原口令，点「恢复备份」，预览后再导入。</dd>
+            <dt>人格与记忆 <code>.mind</code></dt><dd>在「设置 → 人格与记忆 → 备份」输入至少 10 个字符的独立口令并导出。「从文件恢复」会替换本机记忆与偏好。恢复后默认暂停学习和引用，核对后按需重开。</dd>
+          </dl>
+          <p>从 Eta 迁移时，先在原应用导出，再到「文稿 → 存取 → 导入 Eta 会话」预览文字。TXT 和 Markdown 用「导入文字」。文字导入上限为 12 MiB，导入后默认关闭学习。</p>
+          <p>访问凭据、模型授权与定时任务不随文稿迁移。在新设备上打开几篇旧稿，查看附件和历史，确认备份可用后再移除旧数据。</p>
+        </section>
+
+        <section id="helpdesk" tabindex="-1" data-keywords="故障 排查 没反应 连接失败 费用 预算 限额 密钥 收费 token 截断">
+          <h2>常见问题</h2>
+          <h3>输入了 @，为什么没回应？</h3>
+          <p>换到空行，用键盘直接打出 <code>@</code>，等指令提示出现再输入问题并回车。输入法仍在组词、整段粘贴或处于代码块时可能不会触发。仍没有回应，检查「完全离线」、模型连接和「回答」页的提示。</p>
+          <h3>电脑书桌没有「配对」？</h3>
+          <p>先导出正在编辑的文字，再从手机显示的临时 HTTPS 地址重新进入。确认手机处于前台，两台设备能在局域网内互相访问。访客网络可能隔离不同设备。重新连接时再次核对指纹，使用新的一次性码。</p>
+          <h3>能限制每次回答的长度吗？</h3>
+          <p>到「模型 → 输出长度」，分别为快答和深研选择自动、简短、适中、详细或自定义 Token 上限。在「今日用量」查看记录。Codex 订阅只能根据返回正文估算并在本机截停，实际费用以服务商账单为准。</p>
+        </section>
+      </article>
+    </div>
+  </main>
+  <footer class="frame"><span>Mean <span aria-hidden="true">·</span> 基于 Mangi-11 / Eta 开发，沿用 GPL-3.0 许可</span><a href="#top">回到页首 ↑</a></footer>
+</body>
+</html>

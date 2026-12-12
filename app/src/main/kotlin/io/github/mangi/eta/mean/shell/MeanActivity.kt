@@ -29,6 +29,16 @@ class MeanActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        splashScreen.setOnExitAnimationListener { mask ->
+            // Fade the system surface as soon as Android presents the first app frame.
+            if (!android.animation.ValueAnimator.areAnimatorsEnabled() || !desk.options.motion || isFinishing) {
+                mask.remove()
+            } else {
+                mask.animate().alpha(0f).setDuration(165L)
+                    .setInterpolator(android.view.animation.DecelerateInterpolator())
+                    .withEndAction { mask.remove() }.start()
+            }
+        }
         desk.restore(savedInstanceState?.getString("paper"))
         if (savedInstanceState == null || savedInstanceState.getBoolean("unconsumed")) inbound = intent
         lifecycleScope.launch {
@@ -65,6 +75,10 @@ class MeanActivity : ComponentActivity() {
     }
 
     private fun receive(event: Intent) {
+        QuickEntry.fromAction(event.action)?.let { entry ->
+            desk.quickEntry(entry)
+            return
+        }
         MeanTime.consumeTarget(event)?.let {
             desk.taskId = it
             desk.page = Page.TASKS
@@ -84,13 +98,8 @@ class MeanActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         if (intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_LAUNCHER)) {
-            if (desk.page == Page.LIBRARY) desk.switch(Paper())
-            else desk.leave {
-                val last = desk.paper.id
-                val nonempty = desk.paper.text.isNotBlank() || desk.withAttachments || desk.paper.replies.isNotEmpty()
-                desk.switch(Paper())
-                if (nonempty) desk.previous = last
-            }
+            inbound = null
+            desk.quickEntry(QuickEntry.WRITE)
         } else inbound = intent
     }
 

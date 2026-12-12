@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-labelledby="title">
+  <title id="title">Mean · 光标</title>
+  <defs>
+    <linearGradient id="ink" x1=".16" y1="0" x2=".84" y2="1">
+      <stop stop-color="#204c45"/><stop offset=".55" stop-color="#102e2b"/><stop offset="1" stop-color="#0b201f"/>
+    </linearGradient>
+    <radialGradient id="light">
+      <stop stop-color="#69ffc7" stop-opacity=".25"/><stop offset=".46" stop-color="#4bdeab" stop-opacity=".085"/><stop offset="1" stop-color="#4bdeab" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="jade" x2="0" y2="1">
+      <stop stop-color="#f6fff8"/><stop offset=".48" stop-color="#c6ffe7"/><stop offset="1" stop-color="#81e6bb"/>
+    </linearGradient>
+    <path id="tile" d="M512 0C720 0 824 0 895 47Q945 79 977 129C1024 200 1024 304 1024 512S1024 824 977 895Q945 945 895 977C824 1024 720 1024 512 1024S200 1024 129 977Q79 945 47 895C0 824 0 720 0 512S0 200 47 129Q79 79 129 47C200 0 304 0 512 0Z"/>
+  </defs>
+  <g id="background" inkscape:groupmode="layer" inkscape:label="01 · 底色"><use href="#tile" fill="url(#ink)"/></g>
+  <g id="halo" inkscape:groupmode="layer" inkscape:label="02 · 柔光"><ellipse cx="512" cy="512" rx="285" ry="486" fill="url(#light)"/></g>
+  <g id="caret" inkscape:groupmode="layer" inkscape:label="03 · 光标"><rect x="462" y="210" width="100" height="604" rx="50" fill="url(#jade)"/></g>
+</svg>

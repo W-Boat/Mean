@@ -40,6 +40,7 @@ internal data class PaperStyle(
     val breathMillis: Int = 1900,
     val breathing: Boolean = true,
     val dialogueEnter: Boolean = true,
+    val privateTyping: Boolean = false,
 )
 
 internal data class Caret(val start: Int, val end: Int = start) {

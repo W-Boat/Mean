@@ -76,6 +76,12 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-build
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: 检查网页使用手册、PC 书桌与离线导出
+        run: bash .github/ci/web.sh
       - name: 运行测试并拒绝空报告和被跳过的 Mean 用例
         run: |
           set -euo pipefail
@@ -93,6 +99,8 @@ jobs:
             mean-lint/build/reports/tests/
             mean-lint/build/test-results/**/*.xml
             tests.log
+            web-tests.log
+            web-preview/
           retention-days: 14
           if-no-files-found: warn
           overwrite: true

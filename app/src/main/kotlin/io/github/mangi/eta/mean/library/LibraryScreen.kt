@@ -98,6 +98,7 @@ internal fun LibraryScreen(
     val context = LocalContext.current
     var selected by remember { mutableStateOf<Paper?>(null) }
     var transfer by remember { mutableStateOf(false) }
+    var export by remember { mutableStateOf<Publication?>(null) }
     var filter by remember { mutableStateOf(LibraryFilter()) }
     var expanded by remember { mutableStateOf(false) }
     var trash by remember { mutableStateOf(false) }
@@ -110,6 +111,19 @@ internal fun LibraryScreen(
     var message by remember { mutableStateOf("") }
     var batch by remember { mutableStateOf<Set<String>?>(null) }
     var lastCurrent by remember { mutableStateOf<Paper?>(null) }
+    fun publish(papers: List<Paper>, name: String = "") {
+        if (papers.isEmpty()) {
+            Toast.makeText(context, "还没有可以导出的章节", Toast.LENGTH_SHORT).show()
+            return
+        }
+        export = Publication(papers, name)
+    }
+    fun publishBatch() {
+        val map = all.associateBy { it.id }
+        val rows = batch.orEmpty().mapNotNull { map[it] }
+        val title = if (rows.size > 1) rows.map { it.book }.distinct().singleOrNull().orEmpty() else ""
+        publish(rows, title)
+    }
     fun update(action: () -> Paper?) {
         if (busy) return
         busy = true
@@ -130,6 +144,7 @@ internal fun LibraryScreen(
     fun back() {
         if (busy) return
         when {
+            export != null -> export = null
             transfer -> transfer = false
             selected != null -> selected = null
             batch != null -> batch = null
@@ -139,6 +154,9 @@ internal fun LibraryScreen(
     }
     BackHandler { back() }
 
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) { runCatching { cleanPublicationCache(context) } }
+    }
     LaunchedEffect(library, trash, generation) {
         loading = true
         results = emptyList()
@@ -165,8 +183,13 @@ internal fun LibraryScreen(
     }
 
     val subject = selected
+    val publication = export
+    if (publication != null) {
+        PublicationScreen(publication, modifier) { export = null }
+        return
+    }
     if (transfer) {
-        LibraryTransfer(library, subject ?: lastCurrent ?: current, modifier, { back() }) {
+        LibraryTransfer(library, modifier, { back() }, onExport = { publish(listOf(lastCurrent ?: current)) }) {
             generation++
             transfer = false
             selected = null
@@ -180,7 +203,10 @@ internal fun LibraryScreen(
         PaperDetails(
             library = library, source = subject, rows = all, trash = trash, busy = busy,
             onBack = { back() }, onOpen = onOpen, onUpdate = ::update, modifier = modifier,
-            onExport = { transfer = true },
+            onExport = { wholeBook ->
+                if (wholeBook) publish(sameContinuity(subject, all).filter { it.lore == null }.sortedBy { it.chapter }, subject.book)
+                else publish(listOf(subject))
+            },
             onTrash = { purge ->
                 if (!busy) {
                     busy = true
@@ -215,7 +241,15 @@ internal fun LibraryScreen(
     ScaffoldPage(
         title = if (trash) "回收站" else filter.book?.takeIf { it.isNotBlank() } ?: "纸页",
         onBack = ::back, modifier = modifier.imePadding(), compactTitle = true,
-        actions = { LibraryAction("存取") { transfer = true } },
+        actions = {
+            if (batch != null) {
+                if (!batch.isNullOrEmpty()) LibraryAction("导出 ${batch.orEmpty().size}", true) { publishBatch() }
+                LibraryAction("取消") { batch = null }
+            } else {
+                if (!trash) LibraryAction("多选") { batch = emptySet() }
+                LibraryAction("存取") { transfer = true }
+            }
+        },
     ) {
         item {
             LibraryField(if (filter.approximate) "按关联词找回想法" else "查找文字、书名、标签或资料", filter.query) {
@@ -226,7 +260,6 @@ internal fun LibraryScreen(
                 LibraryAction("相关想法", filter.approximate) { filter = filter.copy(approximate = !filter.approximate) }
                 LibraryAction("收藏", filter.favorite) { filter = filter.copy(favorite = !filter.favorite) }
                 LibraryAction("回收站", trash) { trash = !trash; batch = null; filter = LibraryFilter() }
-                if (!trash) LibraryAction("整理", batch != null) { batch = if (batch == null) emptySet() else null }
                 if (filter != LibraryFilter()) LibraryAction("重置") { filter = LibraryFilter() }
             }
             if (expanded) {
@@ -262,10 +295,18 @@ internal fun LibraryScreen(
             }
             if (batch != null) {
                 var destination by remember { mutableStateOf("") }
-                LibraryField("目标书名或新增标签", destination) { destination = it.trimStart() }
                 val ids = batch.orEmpty()
                 LibraryRow {
-                    LibraryAction("取消 · ${ids.size}") { batch = null }
+                    LibraryAction("全选结果") {
+                        batch = ids + groups.values.flatten().map { it.paper.id }
+                    }
+                    if (ids.isNotEmpty()) {
+                        LibraryAction("清空") { batch = emptySet() }
+                        LibraryAction("排序与导出 · ${ids.size}", true) { publishBatch() }
+                    }
+                }
+                if (ids.isNotEmpty()) LibraryField("目标书名或新增标签", destination) { destination = it.trimStart() }
+                LibraryRow {
                     fun group(transform: (Paper) -> Paper) = update {
                         var changed: Paper? = null
                         ids.forEach { id -> library.load(id)?.let { original ->

@@ -35,7 +35,7 @@ internal fun PaperDetails(
     onOpen: (Paper) -> Unit,
     onUpdate: (() -> Paper?) -> Unit,
     modifier: Modifier,
-    onExport: () -> Unit,
+    onExport: (wholeBook: Boolean) -> Unit,
     onTrash: (Boolean) -> Unit,
 ) {
     var tab by remember(source.id) { mutableStateOf(DetailTab.META) }
@@ -132,7 +132,7 @@ internal fun PaperDetails(
                         onUpdate { library.save(draft, force = true) }
                     } else {
                         LibraryAction("打开文稿", true) { onOpen(source) }
-                        LibraryAction("导出") { onExport() }
+                        LibraryAction("导出与分享") { onExport(false) }
                         LibraryAction("移入回收站") { askTrash = true }
                     }
                 }
@@ -147,7 +147,7 @@ internal fun PaperDetails(
                         LibraryNote("《${source.book}》 · ${source.branch.ifBlank { "主线" }}")
                         LibraryRow {
                             LibraryAction("下一章", true) { onUpdate { library.nextChapter(source) } }
-                            LibraryAction("整书导出") { onExport() }
+                            LibraryAction("整书导出") { onExport(true) }
                             LibraryAction("打开文稿") { onOpen(source) }
                         }
                         LibraryNote("创作卡 · 从指定章节起生效。新卡可在正文中继续编辑。")

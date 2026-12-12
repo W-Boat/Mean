@@ -65,6 +65,8 @@ internal data class MindState(
     val expressive: Boolean = true,
     val alias: String = "@",
     val presence: Presence = Presence.QUIET,
+    val rhythm: Rhythm = Rhythm.NATURAL,
+    val quietUntil: Long = 0L,
     val learn: Boolean = true,
     val memory: Boolean = true,
     val echo: Boolean = false,
@@ -77,6 +79,8 @@ internal data class MindState(
     @Transient val error: String = "",
 ) {
     fun enabled(paper: Paper) = ready && paper.learning && !paper.privateEdits && paper.id !in blockedPapers
+
+    fun waitingForSummons(now: Long) = presence == Presence.MANUAL || quietUntil > now
 
     fun today(today: Long, rotate: Boolean = false): MindState {
         if (day == today && !rotate) return this

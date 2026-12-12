@@ -125,13 +125,15 @@ internal class AttachmentStore(context: Context, private val scope: CoroutineSco
         }
     }
 
-    fun importShared(paperId: String, uris: List<Uri>, text: String?) {
+    fun importShared(paperId: String, uris: List<Uri>, text: String?, imageReady: ((String?) -> Unit)? = null) {
         require(paperId.matches(safeId))
+        require(imageReady == null || uris.size == 1 && text == null)
         scope.launch(Dispatchers.IO) {
             pendingLoad.first { !it }
             lock.withLock {
                 val distinct = uris.distinct()
                 val capacity = MAX_FILES - files.value.count { it.paperId == paperId }
+                if (capacity <= 0 && imageReady != null) scope.launch(Dispatchers.Main) { imageReady(null) }
                 if (distinct.size + (if (text.isNullOrBlank()) 0 else 1) > capacity) notice(paperId, "每篇最多保存 $MAX_FILES 份附件，部分内容未导入")
                 for (uri in distinct.take(capacity.coerceAtLeast(0))) {
                     // Never use Eta's ambient device permissions to read a third party's unsolicited Intent.
@@ -142,9 +144,10 @@ internal class AttachmentStore(context: Context, private val scope: CoroutineSco
                     if (!granted || uri.scheme != "content" || uri.authority.isNullOrBlank() ||
                         uri.authority?.substringAfterLast('@')?.startsWith(app.packageName + ".") == true) {
                         notice(paperId, "此分享未提供有效读取授权，请从文件选择器添加")
+                        if (imageReady != null) scope.launch(Dispatchers.Main) { imageReady(null) }
                         continue
                     }
-                    schedule(newFile(paperId, "正在接收附件"), uri, null)
+                    schedule(newFile(paperId, "正在接收附件"), uri, null, imageReady = imageReady)
                 }
                 if (!text.isNullOrBlank() && distinct.size < capacity) {
                     schedule(newFile(paperId, "分享文字.txt").copy(mime = "text/plain"), null, text)
@@ -155,11 +158,48 @@ internal class AttachmentStore(context: Context, private val scope: CoroutineSco
 
     private fun newFile(paperId: String, name: String) = Attachment(UUID.randomUUID().toString(), paperId, name)
 
-    private fun schedule(file: Attachment, uri: Uri?, sharedText: String?, expanded: Boolean = false) {
+    suspend fun addLink(paperId: String, preview: LinkPreview): String? = withContext(Dispatchers.IO) {
+        require(paperId.matches(safeId) && preview.content.isNotBlank())
+        pendingLoad.first { !it }
+        lock.withLock {
+            val bytes = preview.content.toByteArray()
+            val hash = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+            val known = files.value.filter { it.paperId == paperId }
+            known.firstOrNull { it.fingerprint == hash && it.usable }?.let { return@withLock it.id }
+            if (known.size >= MAX_FILES) return@withLock null
+            val passages = PassageBuilder().apply { add("网页摘录", preview.content) }.finish("网页摘录").passages
+            val source = newFile(paperId, displayName(preview.label) + ".txt").copy(mime = "text/plain", size = bytes.size.toLong(),
+                fingerprint = hash, state = AttachmentState.READY, count = passages.size, note = "网页摘录 · 插入时的快照")
+            try {
+                vault.writeStream(source.root + "raw", bytes.inputStream())
+                vault.write(source.root + "index", json.encodeToString(passages))
+                ensureActive()
+                vault.write(source.root + "meta", json.encodeToString(source))
+                files.update { it + source }
+                source.id
+            } catch (error: Exception) {
+                listOf("raw", "index", "meta").forEach { runCatching { vault.remove(source.root + it) } }
+                throw error
+            }
+        }
+    }
+
+    private fun schedule(file: Attachment, uri: Uri?, sharedText: String?, expanded: Boolean = false,
+                         imageReady: ((String?) -> Unit)? = null) {
         val job = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
+            var notified = false
             try {
                 // Secure the temporary URI while Android still grants access. Slow OCR never blocks later copies.
-                if (!expanded && !receiveLock.withLock { receive(file, uri, sharedText) }) return@launch
+                var duplicate: String? = null
+                val stored = expanded || receiveLock.withLock { receive(file, uri, sharedText) { duplicate = it } }
+                if (imageReady != null) {
+                    val id = if (stored) file.id else duplicate
+                    val preview = id?.let { imagePreview(it, null) }
+                    val usable = preview != null && id != null && current(id)?.paperId == file.paperId
+                    preview?.recycle()
+                    withContext(Dispatchers.Main) { notified = true; imageReady(if (usable) id else null) }
+                }
+                if (!stored) return@launch
                 parseLock.withLock {
                     currentCoroutineContext().ensureActive()
                     val original = current(file.id) ?: return@withLock
@@ -206,6 +246,8 @@ internal class AttachmentStore(context: Context, private val scope: CoroutineSco
                         update(file.id) { failed }
                     } else runCatching { save(failed) }.onFailure { update(file.id) { failed } }
                 }
+            } finally {
+                if (!notified && imageReady != null) scope.launch(Dispatchers.Main) { imageReady(null) }
             }
         }
         if (jobs.putIfAbsent(file.id, job) != null) { job.cancel(); return }
@@ -214,7 +256,7 @@ internal class AttachmentStore(context: Context, private val scope: CoroutineSco
         job.start()
     }
 
-    private suspend fun receive(file: Attachment, uri: Uri?, text: String?): Boolean {
+    private suspend fun receive(file: Attachment, uri: Uri?, text: String?, onDuplicate: (String) -> Unit): Boolean {
         val context = currentCoroutineContext()
         val resolver = app.contentResolver
         if (uri != null) {
@@ -244,6 +286,7 @@ internal class AttachmentStore(context: Context, private val scope: CoroutineSco
         return lock.withLock {
             val latest = current(file.id) ?: return@withLock false
             if (files.value.alreadyPresent(file.paperId, file.id, fingerprint)) {
+                files.value.firstOrNull { it.paperId == file.paperId && it.id != file.id && it.fingerprint == fingerprint }?.let { onDuplicate(it.id) }
                 vault.remove(file.root + "raw")
                 files.update { list -> list.filterNot { it.id == file.id } }
                 notice(file.paperId, "这份资料已在文稿中")
@@ -316,6 +359,19 @@ internal class AttachmentStore(context: Context, private val scope: CoroutineSco
         }
         // Revoke synchronously, including while a query is reading the encrypted index.
         update(id) { it.copy(selected = selected) }
+    }
+
+    fun setOcrOnly(id: String, enabled: Boolean) {
+        val item = current(id) ?: return
+        if (!item.picture || item.busy) return
+        update(id) { it.copy(ocrOnly = enabled) }
+        scope.launch(Dispatchers.IO) {
+            lock.withLock {
+                val latest = current(id) ?: return@withLock
+                runCatching { vault.write(latest.root + "meta", json.encodeToString(latest.copy(selected = false))) }
+                    .onFailure { notice(item.paperId, "图片方式只在本次打开时生效") }
+            }
+        }
     }
 
     fun remove(id: String) {

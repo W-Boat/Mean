@@ -77,6 +77,7 @@ class MainActivity : ComponentActivity() {
                 ) {
                     AgentAppRoot(
                         settingsOnly = intent.action == ACTION_SETTINGS,
+                        settingsSection = intent.getStringExtra(EXTRA_SETTINGS_SECTION),
                         permissionsOnly = intent.action == ACTION_PERMISSIONS,
                         assistantConversationKey = launchRequests.assistantConversationKey,
                         requestedConversationId = launchRequests.conversationId,
@@ -236,6 +237,7 @@ class MainActivity : ComponentActivity() {
 
         const val ACTION_OPEN_TERMINAL = "io.github.wboat.mean.action.OPEN_TERMINAL"
         const val ACTION_SETTINGS = "io.github.wboat.mean.action.SETTINGS"
+        const val EXTRA_SETTINGS_SECTION = "io.github.wboat.mean.extra.SETTINGS_SECTION"
         const val ACTION_PERMISSIONS = "io.github.wboat.mean.action.PERMISSIONS"
         const val ACTION_OPEN_MCP_SERVER_HOST = "io.github.wboat.mean.action.OPEN_MCP_SERVER_HOST"
         /** 运行浮层的结果卡片回到本体：App 发起的 run 带会话 ID，直接打开该会话。 */

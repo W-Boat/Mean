@@ -15,10 +15,14 @@ class MainActivityTaskPolicyTest {
     fun `主入口复用唯一任务实例`() {
         val context = RuntimeEnvironment.getApplication()
         val activityInfo = context.packageManager.getActivityInfo(
-            ComponentName(context, MainActivity::class.java),
+            ComponentName(context, io.github.mangi.eta.mean.shell.MeanActivity::class.java),
             0,
         )
 
         assertEquals(ActivityInfo.LAUNCH_SINGLE_TASK, activityInfo.launchMode)
+        assertEquals(true, activityInfo.exported)
+        val settings = context.packageManager.getActivityInfo(ComponentName(context, MainActivity::class.java), 0)
+        assertEquals(false, settings.exported)
+        assertEquals(ActivityInfo.LAUNCH_SINGLE_TOP, settings.launchMode)
     }
 }

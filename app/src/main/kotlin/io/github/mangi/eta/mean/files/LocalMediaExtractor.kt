@@ -150,9 +150,15 @@ internal class LocalMediaExtractor(private val context: Context) {
     private fun image(fd: ParcelFileDescriptor): Extraction {
         val bitmap = decodeImage(fd)
             ?: return Extraction(emptyList(), false, "无法解码图像")
-        val text = try { recognize(bitmap) } finally { bitmap.recycle() }
+        val shape = when {
+            bitmap.width == bitmap.height -> "方形图片"
+            bitmap.width > bitmap.height -> "横向图片"
+            else -> "竖向图片"
+        }
+        val text = try { recognize(bitmap) } catch (_: java.util.concurrent.ExecutionException) { "" }
+            catch (_: java.util.concurrent.TimeoutException) { "" } finally { bitmap.recycle() }
         val out = PassageBuilder()
-        out.add("图片 · OCR", text)
+        if (text.isBlank()) out.add("图片 · 版式", "$shape，未识别到可读文字，未向模型提供图像内容。") else out.add("图片 · OCR", text)
         return out.finish(if (text.isBlank()) "未识别到文字，已保留图片" else "本地 OCR，请核对识别结果")
     }
 

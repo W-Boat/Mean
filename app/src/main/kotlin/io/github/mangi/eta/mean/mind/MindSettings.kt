@@ -112,7 +112,15 @@ internal fun MindSettings(mind: MeanMind, paper: Paper, modifier: Modifier = Mod
 private fun Personality(state: MindState, mind: MeanMind) {
     var name by remember(state.name) { mutableStateOf(state.name) }
     var character by remember(state.character) { mutableStateOf(state.character) }
-    Heading("我该怎样陪你写")
+    var now by remember { androidx.compose.runtime.mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(state.quietUntil) {
+        now = System.currentTimeMillis()
+        while (state.quietUntil > now) {
+            kotlinx.coroutines.delay(minOf(30_000L, state.quietUntil - now))
+            now = System.currentTimeMillis()
+        }
+    }
+    Heading(if (state.expressive) "${state.name} · ${state.mood}" else "陪你写作")
     Choices(Presence.entries.map { it.label }, state.presence.ordinal) { i -> mind.update { it.copy(presence = Presence.entries[i]) } }
     Small(when (state.presence) {
         Presence.MANUAL -> "等待你主动叫我。"
@@ -120,6 +128,23 @@ private fun Personality(state: MindState, mind: MeanMind) {
         Presence.PARTNER -> "停笔时可以出现光标，在未完的句子后留一句建议。"
         Presence.ACTIVE -> "允许更主动的续写，遇到含糊的地方仍会等待。"
     })
+    if (state.presence != Presence.MANUAL) {
+        if (state.quietUntil > now) {
+            val minute = (state.quietUntil - now + 59999L) / 60000L
+            Link("还有 $minute 分钟 · 现在恢复") { mind.update { it.copy(quietUntil = 0L) } }
+        } else {
+            Row(Modifier.horizontalScroll(rememberScrollState())) {
+                for (minutes in listOf(15, 60)) Link("安静 $minutes 分钟") {
+                    mind.update { it.copy(quietUntil = System.currentTimeMillis() + minutes * 60000L) }
+                }
+            }
+        }
+        Small("暂停期间仍可用 ${state.alias} 或选区提问。停笔自动发送由「开始与权限」单独控制。")
+        Heading("停笔后等多久")
+        Choices(Rhythm.entries.map { it.title }, state.rhythm.ordinal) { index -> mind.update { it.copy(rhythm = Rhythm.entries[index]) } }
+        val pace = state.rhythm
+        Small("问句约 ${pace.question / 1000.0} 秒后判断。未完句约 ${pace.cursor / 1000} 秒后可出现光标，${pace.suggestion / 1000} 秒后才考虑续写。实际时机还取决于陪伴方式和反馈。")
+    }
     Toggle("人格与心境", state.expressive) { enabled -> mind.update { it.copy(expressive = enabled) } }
     if (state.expressive) {
         Field("伙伴名字", name, 32) { name = it }

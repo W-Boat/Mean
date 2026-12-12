@@ -6,6 +6,8 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.PointF
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.os.SystemClock
@@ -22,6 +24,7 @@ import android.view.MenuItem
 import android.view.MotionEvent
 import android.view.View
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.animation.AnimationUtils
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
@@ -47,6 +50,13 @@ internal class PaperInput(context: Context) : EditText(context) {
     internal var selectionListener: (Int, Int) -> Unit = { _, _ -> }
     internal var askListener: (String, Int, Int) -> Unit = { _, _, _ -> }
     internal var replyListener: (Reply, ReplyGesture) -> Unit = { _, _ -> }
+    internal var toolListener: ((Tool, WritingContext) -> Unit)? = null
+    internal var pickImage: () -> Unit = {}
+    internal var insertLink: () -> Unit = {}
+    internal var openChat: () -> Unit = {}
+    internal var openWrite: () -> Unit = {}
+    internal var openTasks: () -> Unit = {}
+    private var invokingTool = false
     internal val replies = AnswerLayer(this)
     private val markup = PaperMarkdown(this)
     private val history = EditHistory()
@@ -66,14 +76,27 @@ internal class PaperInput(context: Context) : EditText(context) {
     private var composing = false
     private var started = false
     private var lastInputTime = SystemClock.uptimeMillis()
-    private val resumeBreathing = Runnable { if (started && isShown && hasWindowFocus()) invalidate() }
+    private var inkLayer: View? = null
+    private var visible = false
+    private var frameDue = Long.MAX_VALUE
+    private var requested = Long.MAX_VALUE
+    private val inkFrame = Runnable {
+        frameDue = Long.MAX_VALUE
+        if (canAnimate) {
+            replies.advanceScroll()
+            (inkLayer ?: this).invalidate()
+        }
+    }
+    private val followCaret = Runnable { if (started && style.typewriter && !composing) reveal(current.end) }
     private var awaiting = false
     private var viewportDirty = true
     private var marker: WakeMarker? = null
+    private val landing = PointF()
     private var consumed: WakeMarker? = null
     private var extraBottom = 0
     internal val densityPx get() = resources.displayMetrics.density
     internal val motion get() = !style.reduceMotion && ValueAnimator.areAnimatorsEnabled()
+    internal val canAnimate get() = started && visible && isAttachedToWindow && hasWindowFocus() && isShown
     internal val availableWidth get() = (width - totalPaddingLeft - totalPaddingRight).coerceAtLeast(1)
     internal fun dp(value: Float) = value * densityPx
     private fun composingNow(): Boolean = BaseInputConnection.getComposingSpanStart(editableText) >= 0
@@ -138,6 +161,7 @@ internal class PaperInput(context: Context) : EditText(context) {
         idOfPaper = paper.id
         val external = source != paper.text
         val pos = paper.selection.coerceIn(0, paper.text.length)
+        val cursorMoved = pos != lastCaret.end
         silent {
             if (restyled) {
                 style = appearance
@@ -181,6 +205,7 @@ internal class PaperInput(context: Context) : EditText(context) {
         if (first || external || restyled) markup.sourceChanged()
         replies.bind(if (style.showReplies) paper.replies else emptyList(), restyled || external)
         if (first || external || restyled) queueStyle()
+        if (first || external || restyled || cursorMoved) refreshInk()
     }
 
     internal fun connect(attachments: AttachmentStore?) { markup.connect(attachments) }
@@ -239,6 +264,10 @@ internal class PaperInput(context: Context) : EditText(context) {
             if (!isHistory) history.record(if (initial == null) op else Splice.between(initial.first, updated, initial.second, current))
             compositionStart = null
         }
+        if (!live && !hadComposition && !pasted && !isHistory && !invokingTool && op.removed.isEmpty() &&
+            style.shortcuts && !style.privateTyping && toolListener != null) {
+            Tool.typed(op.inserted)?.let { tool -> toolListener?.invoke(tool, WritingContext.at(previous, oldCaret)) }
+        }
         source = updated
         lastInputTime = SystemClock.uptimeMillis()
         val selection = current
@@ -250,8 +279,11 @@ internal class PaperInput(context: Context) : EditText(context) {
         val start = if (op.removed == op.inserted) selection.end else op.start
         editListener(EditorEdit(source, selection.end, start, op.removed.length, op.inserted.length, live, pasted, selection.start, isHistory))
         if (beforeCaret != selection) selectionListener(selection.start, selection.end)
-        if (style.typewriter && !live) post { reveal(current.end) }
-        invalidate()
+        if (style.typewriter && !live) {
+            removeCallbacks(followCaret)
+            postOnAnimation(followCaret)
+        }
+        refreshInk()
     }
 
     private fun publishSelection() {
@@ -263,7 +295,7 @@ internal class PaperInput(context: Context) : EditText(context) {
         lastInputTime = SystemClock.uptimeMillis()
         if (!composingNow()) queueStyle()
         selectionListener(now.start, now.end)
-        invalidate()
+        refreshInk()
     }
 
     override fun onSelectionChanged(selStart: Int, selEnd: Int) {
@@ -415,7 +447,43 @@ internal class PaperInput(context: Context) : EditText(context) {
         batch { editableText.replace(start, end, value); place(caret) }
     }
 
+    internal fun useShortcut(key: Shortcut) {
+        if (!key.valid || composingNow() || composingRequest || batchDepth > 0) return
+        val tool = key.tool
+        when (tool) {
+            Tool.IMAGE -> return pickImage()
+            Tool.LINK -> return insertLink()
+            Tool.CHAT -> return openChat()
+            Tool.WRITE -> return openWrite()
+            Tool.TASKS -> return openTasks()
+            else -> Unit
+        }
+        if (tool != null && tool.before.isEmpty()) {
+            command(tool.title)
+            return
+        }
+        val at = current
+        val edit = key.insertion(source, at)
+        if (tool != null && tool.learnable && style.shortcuts && !style.privateTyping) {
+            toolListener?.invoke(tool, WritingContext.at(source, at))
+        }
+        // The shell already excludes literal paste transactions from wake, draft and learning rules.
+        pasting = true
+        try { batch { apply(edit) } } finally { pasting = false }
+    }
+
     internal fun command(name: String) {
+        if (composingNow() || composingRequest) return
+        if (style.shortcuts && !style.privateTyping && toolListener != null) {
+            Tool.entries.firstOrNull { it.title == name && it.learnable }?.let { tool ->
+                toolListener?.invoke(tool, WritingContext.at(source, current))
+            }
+        }
+        invokingTool = true
+        try { performCommand(name) } finally { invokingTool = false }
+    }
+
+    private fun performCommand(name: String) {
         val at = current
         val start = source.lineBegin(at.left)
         fun wrap(left: String, right: String = left) {
@@ -450,7 +518,7 @@ internal class PaperInput(context: Context) : EditText(context) {
         if (start !in 0 until length() || end !in (start + 1)..length()) return
         consumed = WakeMarker(start, editableText.subSequence(start, end).toString().take(4), SystemClock.uptimeMillis())
         marker = consumed.takeIf { motion }
-        invalidate()
+        refreshInk()
     }
 
     internal fun reveal(offset: Int) {
@@ -468,19 +536,52 @@ internal class PaperInput(context: Context) : EditText(context) {
         adjustPadding(extraBottom)
         if (w != oldw) { markup.sourceChanged(); replies.resize() }
         queueStyle()
+        refreshInk()
+    }
+
+    override fun onFocusChanged(focused: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
+        super.onFocusChanged(focused, direction, previouslyFocusedRect)
+        if (!started) return
+        if (focused) lastInputTime = SystemClock.uptimeMillis()
+        refreshInk()
     }
 
     override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
         super.onWindowFocusChanged(hasWindowFocus)
         if (!started) return
-        removeCallbacks(resumeBreathing)
+        if (!hasWindowFocus) pauseInk()
         if (hasWindowFocus) lastInputTime = SystemClock.uptimeMillis()
-        invalidate()
+        refreshInk()
+    }
+
+    override fun onVisibilityAggregated(isVisible: Boolean) {
+        super.onVisibilityAggregated(isVisible)
+        visible = isVisible
+        if (!started) return
+        if (isVisible) {
+            queueStyle()
+            refreshInk()
+        } else pauseInk()
+    }
+
+    override fun onDetachedFromWindow() {
+        visible = false
+        pauseInk()
+        super.onDetachedFromWindow()
+    }
+
+    private fun pauseInk() {
+        removeCallbacks(inkFrame)
+        removeCallbacks(followCaret)
+        frameDue = Long.MAX_VALUE
+        marker = null
+        replies.pause()
     }
 
     override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
         super.onScrollChanged(l, t, oldl, oldt)
         if (started && !composing && t != oldt) queueStyle()
+        if (started) refreshInk()
     }
 
     internal fun queueStyle() {
@@ -493,53 +594,94 @@ internal class PaperInput(context: Context) : EditText(context) {
             val lines = layout ?: return@postOnAnimation
             viewportDirty = false
             markup.decorate(editableText, lines, current)
+            refreshInk()
         }
+    }
+
+    internal fun createInkLayer(): View = object : View(context) {
+        init {
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+            isFocusable = false
+            isClickable = false
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            drawInk(canvas, this@PaperInput.scrollX, this@PaperInput.scrollY)
+        }
+    }.also { inkLayer = it }
+
+    internal fun refreshInk() {
+        replies.invalidatePositions()
+        (inkLayer ?: this).invalidate()
+    }
+
+    /** Draw passes share the same vsync timestamp and choose a single, earliest wake-up. */
+    internal fun nextInkFrame(at: Long = 0L) { requested = minOf(requested, at) }
+
+    private fun scheduleInk() {
+        val due = if (canAnimate) requested else Long.MAX_VALUE
+        if (due == frameDue) return
+        if (frameDue != Long.MAX_VALUE) removeCallbacks(inkFrame)
+        frameDue = due
+        if (due == Long.MAX_VALUE) return
+        val delay = due - SystemClock.uptimeMillis()
+        if (delay <= 0) postOnAnimation(inkFrame) else postOnAnimationDelayed(inkFrame, delay)
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        val lines = layout ?: return
+        if (inkLayer == null) drawInk(canvas, 0, 0)
+    }
+
+    private fun drawInk(canvas: Canvas, dx: Int, dy: Int) {
         if (!started) return
-        val time = SystemClock.uptimeMillis()
+        val lines = layout ?: return
+        requested = Long.MAX_VALUE
+        val time = AnimationUtils.currentAnimationTimeMillis()
         val saved = canvas.save()
-        canvas.translate(totalPaddingLeft.toFloat(), totalPaddingTop.toFloat())
+        canvas.translate((totalPaddingLeft - dx).toFloat(), (totalPaddingTop - dy).toFloat())
         val caret = selectionEnd
-        var animate = false
         if (isFocused && hasWindowFocus() && isCursorVisible && caret == selectionStart && caret in 0..length()) {
             val row = lines.getLineForOffset(caret)
             val baseline = lines.getLineBaseline(row).toFloat()
             val size = (baseline - lines.getLineTop(row)).coerceAtLeast(textSize * .84f)
-            if (baseline > scrollY - paddingTop && baseline - size < scrollY + height) {
+            val screenTop = scrollY - totalPaddingTop
+            if (baseline + textSize * .18f > screenTop && baseline - size < screenTop + height) {
                 val rest = time - lastInputTime - 360L
                 val breathe = motion && style.breathing && !composing
                 canvas.drawBreathingCaret(brush, lines.getPrimaryHorizontal(caret), baseline - size * .91f,
                     baseline + textSize * .18f, style.ink, dp(.9f), breathAt(rest, 1900, breathe), breathe)
                 // No repeated full editor draws during continuous typing or held composition.
-                if (breathe && rest < 0) {
-                    removeCallbacks(resumeBreathing)
-                    postDelayed(resumeBreathing, -rest)
-                } else animate = breathe
+                if (breathe) nextInkFrame(if (rest < 0) time - rest else 0L)
             }
         }
+        replies.draw(canvas, lines, time)
         marker?.let { m ->
             val t = ((time - m.at) / 180f).coerceIn(0f, 1f)
-            if (!motion || t >= 1f) marker = null else {
-                val p = m.index.coerceIn(0, length())
-                val x = lines.getPrimaryHorizontal(p) * (1f - t * t)
-                val y = lines.getLineBaseline(lines.getLineForOffset(p)) + t * lineHeight
+            val p = m.index.coerceIn(0, length())
+            val baseline = lines.getLineBaseline(lines.getLineForOffset(p)).toFloat()
+            val screenTop = scrollY - totalPaddingTop
+            if (!motion || t >= 1f || baseline + lineHeight < screenTop || baseline - textSize > screenTop + height) {
+                marker = null
+            } else {
+                val start = lines.getPrimaryHorizontal(p)
+                landing.set(dp(13f), baseline + lineHeight)
+                replies.wakeTarget(p, landing)
+                val along = smoothStep(t)
+                val x = start + (landing.x - start) * along
+                val y = baseline + (landing.y - baseline) * smoothStep((t - .12f) / .88f)
                 brush.typeface = typeface
                 brush.textSize = textSize
-                brush.color = style.accent.opacity(1f - t)
+                brush.color = style.accent.opacity(1f - along)
                 val layer = canvas.save()
-                canvas.scale(1f - t * .95f, 1f, x, y)
+                canvas.scale(1f - along * .95f, 1f, x, y)
                 canvas.drawText(m.symbol, x, y, brush)
                 canvas.restoreToCount(layer)
-                animate = true
+                nextInkFrame()
             }
         }
-        if (replies.draw(canvas, lines, time)) animate = true
         canvas.restoreToCount(saved)
-        if (animate && isShown && hasWindowFocus()) postInvalidateOnAnimation()
+        scheduleInk()
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -588,7 +730,7 @@ internal class PaperInput(context: Context) : EditText(context) {
     }
 
     internal fun release() {
-        removeCallbacks(resumeBreathing)
+        pauseInk()
         started = false
         markup.dispose()
         replies.dispose()
@@ -596,6 +738,12 @@ internal class PaperInput(context: Context) : EditText(context) {
         selectionListener = { _, _ -> }
         askListener = { _, _, _ -> }
         replyListener = { _, _ -> }
+        toolListener = null
+        pickImage = {}
+        insertLink = {}
+        openChat = {}
+        openWrite = {}
+        openTasks = {}
     }
 
     private data class WakeMarker(val index: Int, val symbol: String, val at: Long)

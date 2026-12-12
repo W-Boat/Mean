@@ -244,7 +244,7 @@ internal fun chooseAction(
             val unfinished = tail != null && tail !in "。？！.!?…」”"
             when {
                 !unfinished -> silent("已写完的段落不主动续写")
-                pause >= maxOf(15_000L, prediction.cursorAfterMs + 3500L) && context.line.length >= 8 &&
+                pause >= maxOf(policy.rhythm.suggestion, prediction.cursorAfterMs + 3500L) && context.line.length >= 8 &&
                     (tail != null && tail in "，、,：:" || context.line.endsWith("因为") ||
                         context.line.endsWith("所以") || policy.presence == Presence.ACTIVE) ->
                     show(MindAction.SUGGEST, "句子还没写完，提供一条可忽略的补全")

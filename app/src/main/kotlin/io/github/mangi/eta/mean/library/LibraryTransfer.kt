@@ -29,7 +29,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.github.mangi.eta.mean.Paper
 import io.github.mangi.eta.ui.components.ScaffoldPage
 import java.time.LocalDate
 import kotlinx.coroutines.CancellationException
@@ -42,14 +41,12 @@ import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-private enum class ExportType { TEXT, ANSWERS, NOVEL, ARCHIVE }
-
 @Composable
 internal fun LibraryTransfer(
     library: PaperLibrary,
-    paper: Paper,
     modifier: Modifier,
     onBack: () -> Unit,
+    onExport: () -> Unit,
     onImported: () -> Unit,
 ) {
     val resolver = LocalContext.current.contentResolver
@@ -57,7 +54,6 @@ internal fun LibraryTransfer(
     var active by remember { mutableStateOf<Job?>(null) }
     var pass by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("") }
-    var exportType by rememberSaveable { mutableStateOf(ExportType.TEXT) }
     var importType by rememberSaveable { mutableStateOf(ImportType.MEAN) }
     var preview by remember { mutableStateOf<ImportPreview?>(null) }
     var committing by remember { mutableStateOf(false) }
@@ -73,7 +69,6 @@ internal fun LibraryTransfer(
         if (active != null) return
         val secret = pass.toCharArray()
         val formatIn = importType
-        val formatOut = exportType
         pass = ""
         status = if (importing) "正在核对文件…" else "正在导出…"
         active = scope.launch {
@@ -85,24 +80,7 @@ internal fun LibraryTransfer(
                             pending = ImportPreview(library.vault).prepare(it, formatIn, secret)
                         }
                     } else {
-                        requireNotNull(resolver.openOutputStream(uri, "wt")).use { out ->
-                            when (formatOut) {
-                                ExportType.ARCHIVE -> library.backup(out, secret)
-                                ExportType.TEXT, ExportType.ANSWERS -> out.write(paper.markdown(formatOut == ExportType.ANSWERS).toByteArray())
-                                ExportType.NOVEL -> {
-                                    val chapters = sameContinuity(paper, library.all()).filter { it.lore == null }.sortedBy { it.chapter }
-                                    require(chapters.isNotEmpty())
-                                    val writer = out.bufferedWriter()
-                                    writer.appendLine("# ${paper.book}")
-                                    for (part in chapters) {
-                                        if (Thread.currentThread().isInterrupted) throw InterruptedException()
-                                        writer.appendLine().appendLine("## ${part.title.ifBlank { "第 ${part.chapter} 章" }}")
-                                        writer.appendLine().appendLine(part.text)
-                                    }
-                                    writer.flush()
-                                }
-                            }
-                        }
+                        requireNotNull(resolver.openOutputStream(uri, "wt")).use { out -> library.backup(out, secret) }
                     }
                 }
                 preview = pending
@@ -118,9 +96,6 @@ internal fun LibraryTransfer(
                 active = null
             }
         }
-    }
-    val saveDocument = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) {
-        if (it != null) transfer(it, false)
     }
     val saveBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) {
         if (it != null) transfer(it, false)
@@ -164,13 +139,8 @@ internal fun LibraryTransfer(
                     }
                 }
                 else -> {
-                    LibraryNote("Markdown · ${paper.label()}")
-                    LibraryNote("以下导出为明文，文件保存位置由你选择。整书只包含当前故事线的章节正文。")
-                    LibraryRow {
-                        LibraryAction("仅正文") { exportType = ExportType.TEXT; saveDocument.launch("Mean-${paper.id.take(8)}.md") }
-                        LibraryAction("含回答与来源") { exportType = ExportType.ANSWERS; saveDocument.launch("Mean-notes.md") }
-                        if (paper.book.isNotBlank()) LibraryAction("整书") { exportType = ExportType.NOVEL; saveDocument.launch("Mean-book.md") }
-                    }
+                    LibraryRow { LibraryAction("导出当前文稿", true, onExport) }
+                    LibraryNote("可在纸页中多选并调整顺序，或在作品中导出当前故事线的全部章节。")
                     LibraryNote("导入 Markdown、TXT 或 Eta 备份中的会话文字，最大 12 MiB。原凭据、任务与工具记录不会迁入，新导入的文稿默认关闭学习。")
                     LibraryRow {
                         LibraryAction("导入文字") { importType = ImportType.MARKDOWN; openFile.launch(arrayOf("*/*")) }
@@ -195,7 +165,7 @@ internal fun LibraryTransfer(
                     )
                     LibraryRow {
                         LibraryAction("加密导出", pass.length >= 8) {
-                            if (pass.length >= 8) { exportType = ExportType.ARCHIVE; saveBackup.launch("Mean-${LocalDate.now()}.mean") }
+                            if (pass.length >= 8) saveBackup.launch("Mean-${LocalDate.now()}.mean")
                             else status = "口令至少需要 8 位。"
                         }
                         LibraryAction("恢复备份") {

@@ -22,7 +22,8 @@ class AgentBrowserActivityTest {
         val component = ComponentName(context, AgentBrowserActivity::class.java)
         val info = context.packageManager.getActivityInfo(component, 0)
         assertFalse(info.exported)
-        assertEquals(context.applicationInfo.processName, info.processName)
+        // A missing process attribute means the application ID on Android.
+        assertEquals(context.applicationInfo.processName ?: context.packageName, info.processName ?: context.packageName)
     }
 
     @Test

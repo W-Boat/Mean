@@ -16,6 +16,8 @@ import io.github.mangi.eta.mean.editor.EditorEdit
 import io.github.mangi.eta.mean.editor.ReplyGesture
 import io.github.mangi.eta.mean.engine.MeanEngine
 import io.github.mangi.eta.mean.files.AttachmentStore
+import io.github.mangi.eta.mean.files.inlineCaption
+import kotlinx.coroutines.flow.first
 import io.github.mangi.eta.mean.library.PaperLibrary
 import io.github.mangi.eta.mean.mind.*
 import io.github.mangi.eta.mean.time.MeanTime
@@ -27,7 +29,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
-internal enum class Page { WRITE, LIBRARY, TASKS, PERSONALITY, APPEARANCE, FEEDBACK, REPLACE, PERMISSION, ECHOES, SETUP }
+internal enum class Page { WRITE, LIBRARY, TASKS, PERSONALITY, APPEARANCE, FEEDBACK, REPLACE, PERMISSION, ECHOES, SETUP, DESKTOP }
 
 @Serializable
 internal data class PaperOptions(
@@ -37,7 +39,7 @@ internal data class PaperOptions(
     val hide: Boolean = false,
     val motion: Boolean = true,
     val breathing: Boolean = true,
-    val shortcuts: Boolean = false,
+    val shortcuts: Boolean = true,
     val font: Float = 18f,
     val spacing: Float = 1.75f,
     val margins: Float = 24f,
@@ -97,6 +99,7 @@ internal class Desk(val app: Application) : AndroidViewModel(app) {
     var height by mutableStateOf(0f)
     var focused by mutableStateOf("")
     var taskId by mutableStateOf<String?>(null)
+    var focusChat by mutableStateOf(false)
     var transient by mutableStateOf<Reply?>(null)
     var pending by mutableStateOf<Call?>(null)
     var incoming by mutableStateOf<IncomingShareRequest?>(null)
@@ -116,6 +119,17 @@ internal class Desk(val app: Application) : AndroidViewModel(app) {
     private var wakeCandidate: Wake? = null
     private var recentWake: Pair<Wake, String>? = null
     private var restoreOnce = false
+
+    init {
+        viewModelScope.launch {
+            mind.state.collect { policy ->
+                if (policy.waitingForSummons(System.currentTimeMillis())) {
+                    automatic.toList().forEach(::cancel)
+                    if (draft == null && transient?.waiting == true) discardTransient()
+                }
+            }
+        }
+    }
     val active get() = paper.replies.find { it.id == focused } ?: transient?.takeIf { it.id == focused }
         ?: paper.replies.lastOrNull { !it.chat }
     val withAttachments get() = files.items.value.any { it.paperId == paper.id }
@@ -281,6 +295,7 @@ internal class Desk(val app: Application) : AndroidViewModel(app) {
         composing = e.composing
         val old = paper
         paper = old.splice(e.start, e.before, e.text, e.selection, if (e.pasted) "clipboard" else null)
+        if (e.before > 0) reconcileInline()
         if (options.quiet && old.text != e.text) paper = paper.copy(privateEdits = true)
         if (canLearn && !e.composing && !e.history && !e.pasted && e.before > 0 && e.count > 0) {
             old.origins.find { it.start <= e.start && it.end >= e.start + e.before }?.let { origin ->
@@ -343,7 +358,7 @@ internal class Desk(val app: Application) : AndroidViewModel(app) {
         val captured = paper
         debounce = viewModelScope.launch {
             var last = 0L
-            for (ms in listOf(1000L, 8000L, 15000L)) {
+            for (ms in mind.state.value.rhythm.checkpoints()) {
                 delay(ms - last)
                 last = ms
                 if (composing || page != Page.WRITE || options.quiet || captured.id != paper.id ||
@@ -351,7 +366,9 @@ internal class Desk(val app: Application) : AndroidViewModel(app) {
                 val decision = mind.decide(captured, pauseMs = ms, hasFiles = withAttachments)
                 when (decision.action) {
                     MindAction.SILENT -> Unit
-                    MindAction.CURSOR -> transient = Reply(anchor = captured.selection, waiting = true, reason = decision.reason)
+                    MindAction.CURSOR -> if (transient?.waiting != true) {
+                        transient = Reply(anchor = captured.selection, waiting = true, reason = decision.reason)
+                    }
                     MindAction.SUGGEST, MindAction.ANSWER -> {
                         val query = currentLine(captured)
                         if (query.isNotBlank()) request(Call(captured, decision, query))
@@ -444,6 +461,77 @@ internal class Desk(val app: Application) : AndroidViewModel(app) {
             paper = paper.copy(replies = paper.replies.map { if (it.id == id) change(it) else it },
                 updatedAt = System.currentTimeMillis(), revision = paper.revision + 1)
             changed()
+        }
+    }
+
+    private var pickingImage: Paper? = null
+    fun chooseImage(): Boolean {
+        if (draft != null || composing) { notice("请先结束组词或指令输入"); return false }
+        debounce?.cancel()
+        pickingImage = paper
+        return true
+    }
+
+    fun importImage(uri: Uri?) {
+        val target = pickingImage ?: return
+        pickingImage = null
+        if (uri == null) return
+        if (target.id != paper.id) { notice("已切换文稿，未插入图片"); return }
+        files.importShared(target.id, listOf(uri), null) { id ->
+            if (id == null) { notice("图片未能插入 · 查看附件") { show(3, .9f) }; return@importShared }
+            if (target.id != paper.id) return@importShared
+            if (paper.text != target.text || target.selection != paper.selection || composing || draft != null) {
+                notice("图片已保存 · 插入当前位置") {
+                    if (paper.id == target.id && draft == null && !composing && files.items.value.any { it.id == id }) {
+                        insertPicture(id)
+                    }
+                }
+            } else insertPicture(id)
+        }
+    }
+
+    private val inlineRefs = mutableMapOf<String, Pair<String, String>>()
+
+    private fun reconcileInline() {
+        for ((id, ref) in inlineRefs.toMap()) {
+            if (ref.first == paper.id && ref.second !in paper.text) {
+                files.select(id, false)
+                inlineRefs.remove(id)
+            }
+        }
+    }
+
+    fun includeInline(id: String, reference: String) {
+        if (options.quiet || paper.privateEdits) return
+        val file = files.items.value.find { it.id == id && it.paperId == paper.id } ?: return
+        if (!file.selected) {
+            files.select(id, true)
+            inlineRefs[id] = paper.id to reference
+        }
+        if (files.items.value.none { it.id == id && it.selected }) {
+            notice("已插入 · 查看附件引用范围") { show(3, .94f) }
+        } else {
+            val label = if (file.vision) "提问时附图 · 切换为仅 OCR" else "已加入上下文 · 管理引用"
+            notice(label) { if (paper.id == file.paperId) {
+                if (file.vision) files.setOcrOnly(id, true)
+                show(3, .94f)
+            } }
+        }
+    }
+
+    private fun insertPicture(id: String) {
+        val document = paper.id
+        val ref = "(mean://$id)"
+        insert(imageLine(paper, id))
+        includeInline(id, ref)
+        viewModelScope.launch {
+            val file = files.items.first { list -> list.none { it.id == id && it.busy } }.find { it.id == id } ?: return@launch
+            if (!file.usable) return@launch
+            val passage = try { files.preview(id).firstOrNull() } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+            val description = inlineCaption(passage?.text.orEmpty().substringBefore("，未识别"), "图片")
+            if (document != paper.id || draft != null || composing || description == "图片") return@launch
+            val next = paper.describeImage(id, description)
+            if (next != paper) { paper = next; changed() }
         }
     }
 

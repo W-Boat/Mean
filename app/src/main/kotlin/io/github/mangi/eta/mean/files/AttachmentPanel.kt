@@ -148,8 +148,9 @@ internal fun AttachmentPanel(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Label(when {
                         !enabled -> "AI 已暂停，仍可查看本机附件"
-                        selected.isEmpty() -> "文件仅在本机解析。允许引用后，相关片段会随提问交给当前模型，重启后需重新授权。"
+                        selected.isEmpty() -> "允许引用后，图片或相关摘录将随主动提问发送。重启后需重新授权。"
                         selected.any { it.busy } -> "资料解析中，提问会等待选中资料就绪"
+                        selected.any { it.vision } -> "主动提问会发送 ${selected.count { it.vision }} 张图片的压缩副本。仅 OCR 只发送识别文字。"
                         else -> "上方文稿和这里共用已选资料，取消可停止后续引用。"
                     }, Modifier.weight(1f))
                     if (mayPreview) Action(if (previewing) "检索中" else "预览摘录", !previewing) { previewing = true }
@@ -196,6 +197,12 @@ private fun AttachmentRow(file: Attachment, store: AttachmentStore, onPreview: (
             if (file.busy || file.usable) Action(if (file.selected) "取消引用" else "允许引用") { store.select(file.id, !file.selected) }
         }
         if (file.note.isNotBlank()) Label(file.note)
+        if (file.picture && !file.busy) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Label(if (file.ocrOnly) "仅 OCR · 发送文字" else "视觉 · 发送图片", Modifier.weight(1f), strong = true)
+                Action(if (file.ocrOnly) "切换为图片" else "切换为仅 OCR") { store.setOcrOnly(file.id, !file.ocrOnly) }
+            }
+        }
         if (denied) Label("未获得系统语音权限，保留原件。")
         if (voice) Label("使用系统本机语音识别处理开头最多 90 秒。该服务需要麦克风权限，部分设备可能打开麦克风。仅接受读取了音轨的结果。")
         if (confirm) Label("移除本机副本和索引，原文件及已保存的回答不受影响。")
@@ -252,7 +259,11 @@ private fun AttachmentPreview(
                 color = MiuixTheme.colorScheme.onSurface)
             Action("另存") { saveCopy.launch(displayName(file.name)) }
             if (page != null && image != null) Action("收起原页") { page = null }
-            if (page == null && image != null) Action("插入图片") { onInsert("![${displayName(file.name)}](mean://${file.id})") }
+            if (page == null && image != null) Action("插入图片") {
+                val caption = inlineCaption(parts?.firstOrNull()?.text.orEmpty().substringBefore("，未识别"), "图片")
+                store.select(file.id, true)
+                onInsert("![$caption](mean://${file.id})\n")
+            }
         }
         image?.let { bitmap ->
             Image(bitmap = bitmap, contentDescription = page?.let { "第 $it 页原件" } ?: file.name,

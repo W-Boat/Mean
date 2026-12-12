@@ -1,5 +1,6 @@
 package io.github.mangi.eta.mean.engine
 
+import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.data.model.AnthropicProviderSetting
 import io.github.mangi.eta.data.model.GeminiEndpointMode
 import io.github.mangi.eta.data.model.GeminiProviderSetting
@@ -31,9 +32,13 @@ internal data class MeanRequest(
     val scheduledSearch: String? = null,
     val scheduledApproval: String? = null,
     val taskId: String = "",
+    val fromDesktop: Boolean = false,
+    val images: List<AgentModelClient.ModelImage> = emptyList(),
+    val imageConsent: () -> Boolean = { false },
 ) {
-    val mayUseTools get() = toolsConfirmed && !automatic && !scheduled
+    val mayUseTools get() = toolsConfirmed && !automatic && !scheduled && !fromDesktop && images.isEmpty()
     val fixedSearch get() = scheduledSearch?.trim()?.takeIf { scheduled && it.isNotEmpty() }
+    override fun toString() = "MeanRequest(automatic=$automatic, scheduled=$scheduled, imageCount=${images.size})"
 }
 
 internal data class MeanReply(
@@ -150,8 +155,11 @@ internal data class EngineOptions(
     val contextBudget: Int = 6000,
     val forceResearch: Boolean = false,
     val lengths: OutputLengths = OutputLengths(),
+    val taskBudget: TaskBudget = TaskBudget.STANDARD,
 ) {
     fun lane(request: MeanRequest, detailed: Boolean): Lane = when {
+        // Never let a keyword or research preference redirect an attachment to a second provider.
+        request.images.isNotEmpty() -> Lane.PRIMARY
         request.scheduled -> Lane.TIMED
         request.automatic -> Lane.AUTO
         request.mayUseTools && detailed -> Lane.AGENT

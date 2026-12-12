@@ -188,13 +188,14 @@ fun AgentAppRoot(
     onAssistantConversationOpened: (Boolean) -> Unit = {},
     settingsOnly: Boolean = false,
     permissionsOnly: Boolean = false,
+    settingsSection: String? = null,
 ) {
     val context = LocalContext.current
     val resources = LocalResources.current
     val uiScope = rememberCoroutineScope()
     val backStack = rememberNavBackStack<AppRoute>(when {
         permissionsOnly -> AppRoute.Permissions
-        settingsOnly -> AppRoute.Settings
+        settingsOnly -> io.github.mangi.eta.mean.shell.etaDestination(settingsSection)
         else -> AppRoute.Home
     })
     val settingsDetailStack = rememberNavBackStack<AppRoute>()

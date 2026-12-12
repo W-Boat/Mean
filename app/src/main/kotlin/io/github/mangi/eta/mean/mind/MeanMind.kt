@@ -190,6 +190,7 @@ internal class MeanMind(context: Context) {
     fun permits(decision: MindDecision, paper: Paper): Boolean {
         if (paper.id != decision.paperId) return false
         val current = state.value
+        if (!decision.explicit && current.waitingForSummons(System.currentTimeMillis())) return false
         if (decision.learning && !current.enabled(paper)) return false
         if (decision.usesLearnedStyle && !current.learn) return false
         if (paper.privateEdits && !decision.explicit) return false
@@ -227,6 +228,8 @@ internal fun inferMind(
     shownStamp: String? = null,
 ): MindDecision {
     val hand = manual || symbol.isNotBlank()
+    if (!hand && policy.waitingForSummons(now)) return MindDecision(MindAction.SILENT, MindIntent.NOTE, false,
+        "等待主动召唤", "", paperId = paper.id)
     if (!hand && paper.privateEdits) return MindDecision(MindAction.SILENT, MindIntent.NOTE, false, "本稿包含独写内容", "", paperId = paper.id)
     val context = readContext(paper, instruction, symbol, hasFiles, manual)
     // A command typed on the next line belongs to the preceding paragraph. Keep
@@ -245,8 +248,10 @@ internal fun inferMind(
     val prediction = if (allowed) policy.predict(feature, now) else Prediction()
     val result = when {
         same -> Intervention(MindAction.SILENT, "同一段落已经回应过")
-        !hand && context.explicit && (pauseMs < 900 || !policy.ready || policy.presence == Presence.MANUAL) ->
+        !hand && context.explicit && (pauseMs < 900 || !policy.ready) ->
             Intervention(MindAction.SILENT, "等待明确指令提交")
+        !hand && policy.rhythm != Rhythm.NATURAL && pauseMs < (if (context.question) policy.rhythm.question else policy.rhythm.cursor) ->
+            Intervention(MindAction.SILENT, "给你留些思考时间")
         else -> chooseAction(context, policy, prediction, pauseMs, same)
     }
     val intent = when {

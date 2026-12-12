@@ -3,16 +3,21 @@ package io.github.mangi.eta.mean.shell
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import io.github.mangi.eta.mean.Reply
@@ -27,39 +32,67 @@ import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun AnswerPanel(desk: Desk, modifier: Modifier) {
+internal fun AnswerPanel(desk: Desk, modifier: Modifier, draft: MutableState<String>) {
     val reply = desk.active
     val options = desk.options
     val scope = rememberCoroutineScope()
     val paper = desk.paper
-    var question by remember(paper.id) { mutableStateOf("") }
+    var question by draft
+    val offline by desk.engine.offline.collectAsState()
     val previous = paper.replies.filter { !it.chat }
-    Column(modifier.verticalScroll(rememberScrollState())) {
-        if (previous.size > 1) Row(Modifier.horizontalScroll(rememberScrollState())) {
-            previous.asReversed().forEach { item -> Action(item.question.take(10).ifBlank { "片段" }, chosen = item.id == reply?.id) {
+    val scroll = key(reply?.id) { rememberScrollState() }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(desk.focusChat) {
+        if (desk.focusChat) {
+            withFrameNanos { }
+            focus.requestFocus()
+            desk.focusChat = false
+        }
+    }
+    Column(modifier.verticalScroll(scroll).padding(top = 6.dp, bottom = 14.dp)) {
+        if (previous.size > 1) Row(Modifier.horizontalScroll(rememberScrollState()).selectableGroup()) {
+            previous.asReversed().forEach { item -> PaperChoice(item.question.lineSequence().first().take(10).ifBlank { "片段" }, item.id == reply?.id) {
                 desk.focused = item.id
             } }
         }
         if (reply == null || reply.waiting) {
             val persona by desk.mind.state.collectAsState()
-            Label(if (options.quiet) "独写中" else "在纸上输入 ${persona.alias} 提问", size = 17, strong = true)
             Label(when {
+                offline -> "完全离线"
+                options.quiet -> "独写中"
+                else -> "在纸上输入 ${persona.alias} 提问"
+            }, size = 17, strong = true)
+            Label(when {
+                offline -> "联网回答已暂停。仍可写作、查看旧稿和安排本地提醒。"
                 options.quiet -> "已暂停自动回应与学习。"
-                !options.automaticSend -> "只在你主动提问时发送。下拉底边可进入独写。"
-                else -> "写完问号稍停，伙伴会在下一行回应。向下深拉可进入独写。"
-            },
-                Modifier.padding(vertical = 8.dp), color = Ink.current.muted)
+                !options.automaticSend -> "写下问题，按回车发送。向下深拉底边可进入独写。"
+                else -> "停笔时，伙伴可能在下一行回应。向下深拉底边可进入独写。"
+            }, Modifier.padding(top = 5.dp), size = 14, color = Ink.current.muted)
             if (options.quiet) Action("恢复陪伴", chosen = true) { desk.configure(options.copy(quiet = false)) }
             else Action("开始与权限  ›", chosen = true) { desk.page = Page.SETUP }
         } else key(reply.id) {
-            Label(reply.question, Modifier.padding(vertical = 12.dp), size = 14, color = Ink.current.muted, lines = 4)
+            var expanded by remember { mutableStateOf(false) }
+            if (reply.question.isNotBlank()) {
+                val long = reply.question.length > 30 || '\n' in reply.question
+                val toggle = if (long) Modifier.clickable(role = Role.Button) { expanded = !expanded } else Modifier
+                Row(Modifier.fillMaxWidth().then(toggle)
+                    .heightIn(min = 48.dp).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Label(reply.question, Modifier.weight(1f), size = 14, color = Ink.current.muted,
+                        lines = if (expanded || !long) Int.MAX_VALUE else 2)
+                    if (long) Label(if (expanded) "收起" else "展开", Modifier.padding(start = 10.dp), size = 13, color = Ink.current.accent)
+                }
+            }
             if (reply.stale) Label("基于修改前的原文", color = Ink.current.accent)
+            if (reply.accepted) Label("已融入正文", color = Ink.current.accent, size = 13)
             if (reply.streaming && reply.text.isBlank()) {
                 var visible by remember { mutableStateOf(false) }
                 LaunchedEffect(Unit) { delay(220); visible = true }
-                if (visible) for (width in listOf(.96f, .82f, .45f)) {
-                    Box(Modifier.padding(vertical = 6.dp).fillMaxWidth(width).height(10.dp)
-                        .background(Ink.current.line, RoundedCornerShape(5.dp)))
+                Column(Modifier.fillMaxWidth().heightIn(min = 54.dp)) {
+                    if (visible) {
+                        Label("正在书写…", size = 13, color = Ink.current.muted)
+                        Box(Modifier.padding(top = 9.dp).fillMaxWidth(.68f).height(8.dp)
+                            .background(Ink.current.line, RoundedCornerShape(4.dp)))
+                    }
                 }
             }
             if (reply.preview.isNotBlank() && !reply.text.startsWith(reply.preview) && reply.text.isNotEmpty()) {
@@ -68,9 +101,9 @@ internal fun AnswerPanel(desk: Desk, modifier: Modifier) {
                 Label("进一步研究 · 请对照核实", color = Ink.current.accent)
             }
             AnswerBody(reply.id, reply.text, reply.streaming) { desk.insert(it, reply.id) }
-            if (reply.error.isNotBlank()) Label(reply.error, color = Ink.current.accent)
+            if (reply.error.isNotBlank()) Label(reply.error, Modifier.padding(vertical = 8.dp), color = Ink.current.accent)
             SourceLinks(desk, reply)
-            FlowRow {
+            FlowRow(Modifier.padding(top = 6.dp)) {
                 if (reply.streaming) Action("停止", chosen = true) { desk.cancel(reply.id) }
                 else {
                     if (!reply.accepted && reply.text.isNotBlank()) {
@@ -84,9 +117,11 @@ internal fun AnswerPanel(desk: Desk, modifier: Modifier) {
                 }
             }
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Entry(question, if (reply == null) "仅这次想问…" else "继续追问…", Modifier.weight(1f)) { question = it }
-            Action("询问", chosen = true) {
+        Row(Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Entry(question, if (reply == null || !options.contextHistory || paper.privateEdits || options.quiet) "写下问题…" else "继续追问…",
+                Modifier.weight(1f).focusRequester(focus)) { question = it }
+            Action("询问", chosen = true, enabled = question.isNotBlank()) {
                 if (question.isNotBlank()) {
                     desk.ask(question, action = if (reply == null) "" else "请结合此前交流回答这次追问。")
                     question = ""
@@ -109,8 +144,10 @@ internal fun AnswerPanel(desk: Desk, modifier: Modifier) {
 @Composable
 private fun SourceLinks(desk: Desk, reply: Reply) {
     val context = LocalContext.current
-    reply.sources.forEach { source ->
-        Action(source.take(144), chosen = true) {
+    if (reply.sources.isEmpty()) return
+    Label("来源 · ${reply.sources.size}", Modifier.padding(top = 14.dp), size = 13, color = Ink.current.muted)
+    reply.sources.forEachIndexed { index, source ->
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button) {
             if (desk.files.openSource(desk.paper.id, source)) desk.show(3, .92f)
             else {
                 val link = Regex("https?://[^\\s)]+", RegexOption.IGNORE_CASE).find(source)?.value
@@ -118,6 +155,9 @@ private fun SourceLinks(desk: Desk, reply: Reply) {
                 else runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link))) }
                     .onFailure { desk.notice("无法打开来源") }
             }
+        }.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Label("${index + 1}", color = Ink.current.muted, size = 14)
+            Label(source.take(144), Modifier.weight(1f), color = Ink.current.accent, size = 14, lines = 3)
         }
     }
 }
@@ -127,24 +167,34 @@ internal fun ContextPanel(desk: Desk, modifier: Modifier) {
     val p = desk.options
     val mind by desk.mind.state.collectAsState()
     val reply = desk.active
-    Column(modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Label("下次请求包含", size = 17, strong = true)
+    val offline by desk.engine.offline.collectAsState()
+    Column(modifier.verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+        Label("下次提问的参考范围", size = 17, strong = true)
+        Label(when {
+            offline -> "完全离线中，联网回答已暂停。"
+            p.quiet || desk.paper.privateEdits -> "这篇文稿受独写保护，提问时不会附上附近正文、讨论、作品或附件。"
+            else -> "按需选取片段。更改范围不会影响已经发出的内容。"
+        }, Modifier.padding(top = 5.dp, bottom = 6.dp), size = 14, color = Ink.current.muted)
         Flag("光标附近的正文", p.contextLocal) { desk.configure(p.copy(contextLocal = it)) }
         Flag("本稿近期讨论", p.contextHistory) { desk.configure(p.copy(contextHistory = it)) }
         Flag("当前作品资料", p.contextBook) { desk.configure(p.copy(contextBook = it)) }
-        Action("选择附件范围", chosen = true) { desk.show(3, .78f) }
-        if (reply != null) {
-            Label("本次依据", size = 17, strong = true)
-            Label(reply.reason, color = Ink.current.muted)
-            if (reply.details.isNotBlank()) SelectionContainer { Label(reply.details) }
+        PaperLink("选择附件范围") { desk.show(3, .78f) }
+        PaperLink("记忆与学习设置") { desk.page = Page.PERSONALITY }
+        if (reply != null && !reply.waiting) {
+            PaperSection("本次依据")
+            if (reply.reason.isNotBlank()) Label(reply.reason, color = Ink.current.muted)
+            if (reply.details.isNotBlank()) SelectionContainer {
+                Label(reply.details, Modifier.fillMaxWidth().padding(vertical = 10.dp)
+                    .background(Ink.current.field, RoundedCornerShape(14.dp)).padding(14.dp), size = 14)
+            }
             for (memory in mind.memories.filter { it.id in reply.memoryIds }) {
-                Label(memory.text, lines = 3)
-                if (!memory.paused) Action("排除这条记忆") { desk.mind.pauseMemory(memory.id) }
+                Label(memory.text, Modifier.padding(top = 10.dp), lines = 3)
+                if (memory.paused) Label("已排除", size = 13, color = Ink.current.muted)
+                else Action("排除这条记忆") { desk.mind.pauseMemory(memory.id) }
             }
             SourceLinks(desk, reply)
             if (!reply.streaming) Action("按当前范围再答", chosen = true) { desk.show(); desk.ask(reply.question, action = reply.instruction) }
         }
-        Action("记忆与学习设置") { desk.page = Page.PERSONALITY }
     }
 }
 

@@ -1,6 +1,8 @@
 # Mean · 远程验证与个人签名
 
-应用 ID 为 `io.github.wboat.mean`，源码命名空间保留 `io.github.mangi.eta`。全部开发完成后，只在个人 GitHub 仓库的 Actions 页面手动启动一次 [完整远程验证](workflows/android-release.yml)。不在本地构建或运行任何测试、Lint、检查脚本与模拟器。推送、标签、PR 都不触发自动验证。首次使用前先让个人仓库的默认分支包含此工作流，移除继承的 `Lint / Test / Debug Build` 必需检查配置，避免仓库等待已经停用的 PR 检查。
+应用 ID 为 `io.github.wboat.mean`，源码命名空间保留 `io.github.mangi.eta`。全部开发完成后，默认手动启动 [日常精简构建](workflows/android.yml)。也可以使用 `gh workflow run android.yml -R W-Boat/Mean --ref main`。推送、标签和 PR 不触发验证。禁止本地构建、测试、Lint、检查脚本及模拟器。
+
+日常流程先运行 Debug Lint，再运行网页测试、浏览器预览、全部应用单测、Robolectric 与自定义规则用例。在同一台临时机器上复用编译结果。校验 APK 后由独立作业签发固定证书的 ARM64 Debug。下载 `Mean-debug` 中的 APK，`reports` 中有报告与预览图。日常流程不使用真机额度或正式密钥。需要双变体、真机及正式交付时，使用下方的 [完整远程验证](workflows/android-release.yml)。
 
 ## 授权与运行
 

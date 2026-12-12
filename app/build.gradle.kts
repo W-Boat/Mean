@@ -24,6 +24,13 @@ val meanRepository = System.getenv("GITHUB_REPOSITORY").orEmpty().takeIf { path 
         !path.equals("Mangi-11/Eta", ignoreCase = true)
 }.orEmpty()
 
+val meanWebAssets = tasks.register<Sync>("prepareMeanWebAssets") {
+    from(rootProject.file("web")) {
+        include("index.html", "mean.svg", "desk/*.html", "desk/*.js", "desk/*.css", "guide/*.js", "guide/*.css", "export/*.js")
+    }
+    into(layout.buildDirectory.dir("generated/meanWeb"))
+}
+
 android {
     namespace = "io.github.mangi.eta"
     compileSdk {
@@ -80,6 +87,8 @@ android {
         compose = true
     }
 
+    sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/meanWeb"))
+
     androidResources {
         localeFilters += listOf("en", "b+zh+Hans", "b+zh+Hant")
     }
@@ -132,6 +141,8 @@ android {
         }
     }
 }
+
+tasks.matching { it.name == "preBuild" }.configureEach { dependsOn(meanWebAssets) }
 
 androidComponents {
     onVariants { variant ->

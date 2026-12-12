@@ -5,8 +5,8 @@
         <item name="android:windowActionBar">false</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowLightNavigationBar">false</item>
-        <item name="android:windowSplashScreenBackground">#FF000000</item>
-        <item name="android:windowSplashScreenAnimatedIcon">@drawable/avd_splash_mascot</item>
+        <item name="android:windowSplashScreenBackground">@color/mean_paper</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/mean_splash</item>
         <item name="android:windowSplashScreenBehavior">icon_preferred</item>
     </style>
 

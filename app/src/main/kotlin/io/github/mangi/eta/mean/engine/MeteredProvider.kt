@@ -30,14 +30,20 @@ internal class MeteredProvider(
         onEvent: (ProviderEvent) -> Unit,
     ): ProviderResponse {
         runController.throwIfCancelled()
-        if (++attempts > 10) throw MeanFailure("已达到本次请求次数上限")
-        val prompt = ContextBudget.estimate(request)
+        // AgentLoop counts rounds, while this boundary also sees retries and the final wrap-up.
+        val maxAttempts = if (intent.mayUseTools) options.taskBudget.rounds + 4 else 1
+        if (++attempts > maxAttempts) throw MeanFailure("已达到本次请求次数上限")
+        intent.checkImagePayload(request, lane)
+        val prompt = ContextBudget.estimate(request, intent.images)
         val maxOutput = (request.config.knownMaxOutputTokens ?: 3072).toLong()
         val localLimit = ProviderConnectionProfile.forAuthMode(request.config.authMode) == ProviderConnectionProfile.OPENAI_CODEX
         if (prompt + maxOutput > (request.config.knownContextWindow ?: 16384).toLong()) {
             throw MeanFailure("本轮上下文已满，请减少附件、工具或参考文字")
         }
         val latest = MeanSettings.read(vault)
+        if (intent.images.isNotEmpty() && latest.routes[Lane.PRIMARY] != options.routes[Lane.PRIMARY]) {
+            throw MeanFailure("日常模型已更改，请重新确认图片发送范围")
+        }
         if (intent.scheduled && options != latest) throw MeanFailure("配置已变更，请重新核对定时授权")
         if (latest.privateModels.firstOrNull { it.id == selected } != options.privateModels.firstOrNull { it.id == selected }) {
             throw MeanFailure("模型配置已更改，请重新发起")
@@ -57,6 +63,7 @@ internal class MeteredProvider(
         var accumulated = 0L
         var streamedWeight = 0L
         var returned = false
+        var dispatched = false
         fun render(force: Boolean = false) {
             val now = System.nanoTime()
             if (force || emitted == 0L || now - emitted >= 32_000_000L) {
@@ -68,6 +75,9 @@ internal class MeteredProvider(
             runController.throwIfCancelled()
             output.event("${if (detailed) "深入回答" else "准备回复"} · 第 $attempts 次请求 · 预计 $prompt 输入")
             if (localLimit) output.event("此订阅不接受远端长度上限，正文按本机估算截停")
+            intent.requireImageConsent()
+            runController.throwIfCancelled()
+            dispatched = true
             val response = delegate.complete(request.copy(outputLimit = maxOutput.toInt()), runController) { event ->
                 runController.throwIfCancelled()
                 when (event) {
@@ -116,10 +126,12 @@ internal class MeteredProvider(
             returned = true
             return response
         } finally {
-            val row = reservation.settle(usage, rate, (System.nanoTime() - started) / 1_000_000L,
-                capabilities.endpoint, interrupted = !returned)
-            MeanLedger.commit(vault, row)
-            output.account(row, context)
+            if (dispatched) {
+                val row = reservation.settle(usage, rate, (System.nanoTime() - started) / 1_000_000L,
+                    capabilities.endpoint, interrupted = !returned)
+                MeanLedger.commit(vault, row)
+                output.account(row, context)
+            } else MeanLedger.releaseUnsent(vault, reservation)
         }
     }
 }

@@ -1,0 +1,22 @@
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt">
+    <aapt:attr name="android:drawable">
+        <vector android:width="288dp" android:height="288dp" android:viewportWidth="288" android:viewportHeight="288">
+            <group android:name="stem" android:pivotX="144" android:pivotY="144">
+                <path android:name="ink" android:fillColor="@color/mean_launch_ink"
+                    android:pathData="M139,119a5,5 0,0 1,10 0V169a5,5 0,0 1,-10 0Z" />
+            </group>
+        </vector>
+    </aapt:attr>
+    <target android:name="stem">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:propertyName="scaleY" android:duration="310" android:valueFrom="0.72" android:valueTo="1"
+                android:valueType="floatType" android:interpolator="@android:interpolator/fast_out_slow_in" />
+        </aapt:attr>
+    </target>
+    <target android:name="ink">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:propertyName="fillAlpha" android:duration="320" android:valueFrom="0.46" android:valueTo="1"
+                android:valueType="floatType" android:interpolator="@android:interpolator/fast_out_slow_in" />
+        </aapt:attr>
+    </target>
+</animated-vector>

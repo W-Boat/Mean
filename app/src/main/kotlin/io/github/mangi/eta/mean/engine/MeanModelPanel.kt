@@ -3,12 +3,16 @@ package io.github.mangi.eta.mean.engine
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -24,7 +28,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -53,12 +60,21 @@ private fun Note(label: String) {
 
 @Composable
 private fun Action(label: String, active: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
-    Text(label, color = when {
-        !enabled -> MiuixTheme.colorScheme.onSurfaceSecondary
-        active -> MiuixTheme.colorScheme.primary
-        else -> MiuixTheme.colorScheme.onSurface
-    }, modifier = Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-        .heightIn(min = 48.dp).padding(vertical = 12.dp, horizontal = 6.dp))
+    Box(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).clip(RoundedCornerShape(12.dp))
+        .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(vertical = 8.dp, horizontal = 8.dp),
+        contentAlignment = Alignment.Center) {
+        Text(label, color = when {
+            !enabled -> MiuixTheme.colorScheme.onSurfaceSecondary
+            active -> MiuixTheme.colorScheme.primary
+            else -> MiuixTheme.colorScheme.onSurface
+        })
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ModelActions(content: @Composable () -> Unit) {
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { content() }
 }
 
 @Composable
@@ -75,7 +91,7 @@ internal fun MeanToolApprovals(engine: MeanEngine) {
                 Text("允许这一次调用？")
                 Note("${pending.title}\n以下参数将被执行，返回的文字会交给 ${pending.destination}。请核对地址、命令和文件范围。")
                 Text(pending.arguments.replace(Regex("[\\u202A-\\u202E\\u2066-\\u2069]"), "�"))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                ModelActions {
                     Action("拒绝") { pending.decision.complete(false) }
                     Action("仅允许这次", active = true) { pending.decision.complete(true) }
                 }
@@ -95,13 +111,24 @@ private enum class Section { PICK, LENGTH, CONNECT, PERMISSIONS, PRICE, BUDGET, 
 
 @Composable
 private fun SettingRow(label: String, summary: String, open: Boolean, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(vertical = 14.dp),
+    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(10.dp))
+        .semantics { stateDescription = if (open) "已展开" else "已收起" }
+        .clickable(role = Role.Button, onClick = onClick).padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(label, color = if (open) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface)
-        Text(summary, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-            color = MiuixTheme.colorScheme.onSurfaceSecondary, style = MiuixTheme.textStyles.footnote1,
-            textAlign = androidx.compose.ui.text.style.TextAlign.End)
-        Note(if (open) "⌃" else "›")
+        val ink = if (open) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface
+        if (summary.length > 12 || LocalDensity.current.fontScale > 1.25f) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(label, color = ink)
+                Text(summary, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    color = MiuixTheme.colorScheme.onSurfaceSecondary, style = MiuixTheme.textStyles.footnote1)
+            }
+        } else {
+            Text(label, color = ink)
+            Text(summary, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                color = MiuixTheme.colorScheme.onSurfaceSecondary, style = MiuixTheme.textStyles.footnote1,
+                textAlign = androidx.compose.ui.text.style.TextAlign.End)
+        }
+        Note(if (open) "−" else "＋")
     }
 }
 
@@ -140,7 +167,7 @@ internal fun MeanModelPanel(engine: MeanEngine, modifier: Modifier = Modifier) {
         reload(keep = true)
         onPauseOrDispose { }
     }
-    Column(modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(modifier.fillMaxWidth().padding(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (offline) Note("完全离线 · 仍可编辑连接")
         error?.let { Note(it) }
         val state = data
@@ -245,7 +272,7 @@ internal fun MeanModelPanel(engine: MeanEngine, modifier: Modifier = Modifier) {
                 if (!confirm) Action("移除此连接") { confirm = true }
                 else {
                     Note("将同时删除本机保存的密钥。关联的定时任务需要重新授权。")
-                    Row {
+                    ModelActions {
                         Action("取消") { confirm = false }
                         Action("确认移除", enabled = !busy) {
                             engine.cancelAll()
@@ -273,6 +300,7 @@ internal fun MeanModelPanel(engine: MeanEngine, modifier: Modifier = Modifier) {
                 }
             }
         }
+        TaskBudgetChoices(options, busy) { selection -> reload { it.copy(taskBudget = selection.taskBudget) } }
         Action("参考资料与支出上限", section == Section.BUDGET) { toggle(Section.BUDGET) }
         if (section == Section.BUDGET) {
             BudgetEditor(options, busy) { limits, amount -> reload { it.copy(limits = limits, contextBudget = amount) } }
@@ -301,7 +329,7 @@ private fun LengthEditor(lengths: OutputLengths, busy: Boolean, save: (OutputLen
         }
     }
     Note(if (invalid) "请输入 32 至 131072 之间的整数" else "上限受模型窗口和服务商限制。订阅不支持上限时，按本机估算停止接收。")
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+    ModelActions {
         Action("恢复默认", enabled = !busy) { save(OutputLengths()) }
         Action("保存长度", active = true, enabled = !busy) {
             fun read(index: Int): OutputLength {
@@ -355,7 +383,7 @@ private fun PriceEditor(rate: Price?, busy: Boolean, save: (Price?) -> Unit) {
     SettingsTextField("缓存命中", cache) { cache = it }
     SettingsTextField("缓存写入", write) { write = it }
     error?.let { Note(it) }
-    Row {
+    ModelActions {
         Action("保存单价", true, !busy) {
             try {
                 save(Price(input.money() ?: throw MeanFailure("请填写输入价"),

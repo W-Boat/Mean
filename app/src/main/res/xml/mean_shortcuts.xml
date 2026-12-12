@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="mean_chat"
+        android:icon="@drawable/mean_shortcut_chat"
+        android:shortcutShortLabel="@string/mean_shortcut_chat">
+        <intent
+            android:action="io.github.wboat.mean.shortcut.CHAT"
+            android:targetPackage="io.github.wboat.mean"
+            android:targetClass="io.github.mangi.eta.mean.shell.MeanActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="mean_write"
+        android:icon="@drawable/mean_shortcut_write"
+        android:shortcutShortLabel="@string/mean_shortcut_write">
+        <intent
+            android:action="io.github.wboat.mean.shortcut.WRITE"
+            android:targetPackage="io.github.wboat.mean"
+            android:targetClass="io.github.mangi.eta.mean.shell.MeanActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="mean_tasks"
+        android:icon="@drawable/mean_shortcut_tasks"
+        android:shortcutShortLabel="@string/mean_shortcut_tasks">
+        <intent
+            android:action="io.github.wboat.mean.shortcut.TASKS"
+            android:targetPackage="io.github.wboat.mean"
+            android:targetClass="io.github.mangi.eta.mean.shell.MeanActivity" />
+    </shortcut>
+</shortcuts>

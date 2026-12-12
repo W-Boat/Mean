@@ -171,7 +171,7 @@ internal class MeanTools private constructor(
     override fun execute(toolCall: AgentModelClient.ToolCall): AgentModelClient.ToolResult {
         controller.throwIfCancelled()
         val name = toolCall.name
-        if (closed.get() || stopped || definitions.none { it.name == name } || calls.size >= 8 ||
+        if (closed.get() || stopped || definitions.none { it.name == name } || calls.size >= options.taskBudget.calls ||
             !calls.add(toolCall.id) || toolCall.argumentsJson.length > 8_192
         ) return deny("未授权、重复或超过本轮限制")
         if (name in PermissionGroup.WEB.names && ++searchCount > options.searchDepth) return deny("达到检索次数上限")

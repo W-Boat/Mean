@@ -1,6 +1,8 @@
 package io.github.mangi.eta.mean.engine
 
 import io.github.mangi.eta.agent.model.AgentMessage
+import io.github.mangi.eta.agent.model.AgentUserContentPart
+import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.model.provider.EndpointKind
 import io.github.mangi.eta.agent.model.provider.ProviderRequest
 import io.github.mangi.eta.agent.runtime.AgentTokenUsage
@@ -133,6 +135,13 @@ internal object MeanLedger {
         val history = read(vault, month).map { if (it.id == row.id) row else it }
         vault.write(key(month), engineJson.encodeToString(history))
     }
+
+    @Synchronized
+    fun releaseUnsent(vault: MeanVault, row: Charge) {
+        val month = row.date.take(7)
+        val history = read(vault, month).filterNot { it.id == row.id && it.provisional }
+        vault.write(key(month), engineJson.encodeToString(history))
+    }
 }
 
 internal object ContextBudget {
@@ -149,12 +158,25 @@ internal object ContextBudget {
 
     fun estimate(value: String): Int = ((tokenWeight(value) + 3) / 4).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
 
-    fun estimate(request: ProviderRequest): Long {
+    // Use dimensions, never the length of the encoded JPEG. Provider usage replaces this estimate.
+    private fun imageTokens(image: AgentModelClient.ModelImage?): Int {
+        val width = (image?.width ?: 1600).coerceIn(1, 1600)
+        val height = (image?.height ?: 1600).coerceIn(1, 1600)
+        val patches = ((width + 31) / 32) * ((height + 31) / 32)
+        return maxOf(512, 256 + patches)
+    }
+
+    fun imageTokens(images: List<AgentModelClient.ModelImage>): Int = images.sumOf { imageTokens(it) }
+
+    fun estimate(request: ProviderRequest, images: List<AgentModelClient.ModelImage> = emptyList()): Long {
         val tools = request.tools.sumOf { estimate(it.toOpenAiToolJson().toString()).toLong() }
+        var imageIndex = 0
         return 48L + tools + request.messages.sumOf { message ->
             12L + when (message) {
                 is AgentMessage.System -> estimate(message.content)
-                is AgentMessage.User -> estimate(message.plainText())
+                is AgentMessage.User -> estimate(message.plainText()) + message.parts.sumOf { part ->
+                    if (part is AgentUserContentPart.Image) imageTokens(images.getOrNull(imageIndex++)) else 0
+                }
                 is AgentMessage.ToolResult -> estimate(message.content)
                 is AgentMessage.Assistant -> estimate(message.textContent) + estimate(message.reasoningContent) +
                     message.toolCalls.sumOf { estimate(it.argumentsJson) + estimate(it.name) }

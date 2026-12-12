@@ -1,5 +1,6 @@
 <resources>
     <color name="mean_paper">#F8F7F3</color>
+    <color name="mean_launch_ink">#205E4D</color>
     <string name="mean_no_updates" translatable="false">此安装包未配置 Mean 更新仓库</string>
     <string name="mean_editor" translatable="false">Mean 纸面</string>
     <string name="mean_sheet" translatable="false">上滑展开伙伴面板，向下深拉进入独写</string>

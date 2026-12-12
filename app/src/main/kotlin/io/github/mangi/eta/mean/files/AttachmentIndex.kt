@@ -23,7 +23,11 @@ internal data class Attachment(
     val count: Int = 0,
     val indexVersion: Int = 0,
     val createdAt: Long = System.currentTimeMillis(),
+    val ocrOnly: Boolean = false,
 ) {
+    val picture get() = mime.startsWith("image/") || name.substringAfterLast('.').lowercase(Locale.ROOT) in
+        setOf("jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "bmp", "avif")
+    val vision get() = picture && !ocrOnly
     val root get() = "files/$paperId/$id/"
     // Keep the display marker short while ensuring it cannot silently refer to a re-indexed source.
     val referenceId get() = if (indexVersion == 0) id.take(12) else
