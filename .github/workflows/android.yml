@@ -117,7 +117,7 @@ jobs:
           [[ $(apkanalyzer manifest application-id "$apk") == io.github.wboat.mean ]]
           [[ $(apkanalyzer manifest min-sdk "$apk") == 34 ]]
           [[ $(unzip -Z1 "$apk" | awk -F/ '$1 == "lib" && $3 ~ /\.so$/ {print $2}' | sort -u) == arm64-v8a ]]
-          for file in index.html desk/index.html desk/desk.js export/index.js guide/manual.css; do unzip -tq "$apk" "assets/$file"; done
+          for file in index.html desk/index.html desk/desk.js export/index.js guide/manual.css mobile/index.html mobile/mobile.css mobile/mobile.js; do unzip -tq "$apk" "assets/$file"; done
           "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 4 "$apk"
           mkdir candidate
           cp "$apk" candidate/

@@ -32,6 +32,23 @@ class QuickEntryDeviceTest {
         }
     }
 
+    @Test fun localWebPanelHandshakePreservesTheNativeEditorAndDoesNotStartARequest() {
+        val desk = openDraft()
+        val origin = ui.runOnIdle {
+            desk.configure(desk.options.copy(webPanel = true, autoFocus = false))
+            desk.show(1, .94f)
+            desk.paper
+        }
+        ui.waitUntil(15_000) { ui.onAllNodesWithTag("mean_mobile_ready").fetchSemanticsNodes().isNotEmpty() }
+        ui.runOnIdle {
+            assertEquals(origin.text, desk.editor.target?.text.toString())
+            assertEquals(origin.id, desk.paper.id)
+            assertTrue(desk.runs.isEmpty())
+            assertNull(desk.pending)
+            desk.height = 0f
+        }
+    }
+
     @Test fun launcherRoutesDoNotSubmitTextOrReopenAnOldTask() {
         val desk = openDraft()
         val manager = requireNotNull(ui.activity.getSystemService(ShortcutManager::class.java))

@@ -63,6 +63,7 @@ internal data class PaperOptions(
     val discovered: Boolean = false,
     val automaticSend: Boolean = false,
     val notificationAsked: Boolean = false,
+    val webPanel: Boolean = true,
 )
 
 internal data class Call(val paper: Paper, val decision: MindDecision, val question: String,
@@ -110,6 +111,9 @@ internal class Desk(val app: Application) : AndroidViewModel(app) {
     var echoes by mutableStateOf<List<Paper>>(emptyList())
     var feedbackInput by mutableStateOf("")
     var sheetCommand by mutableStateOf(0)
+    var mobileRoute by mutableStateOf("home")
+    var classicPanel by mutableStateOf(false)
+    var mobileDraft by mutableStateOf("")
     var wantNotification by mutableStateOf(false)
     private var debounce: Job? = null
     private var bookJob: Job? = null
@@ -188,6 +192,8 @@ internal class Desk(val app: Application) : AndroidViewModel(app) {
 
     fun notice(text: String, action: () -> Unit = {}) { message = Undo(text, action) }
     fun show(which: Int = 1, fraction: Float = .55f) {
+        classicPanel = which != 1
+        mobileRoute = if (which == 1 && focusChat) "chat" else "home"
         pane = which
         height = fraction
         sheetCommand++
@@ -234,6 +240,10 @@ internal class Desk(val app: Application) : AndroidViewModel(app) {
     }
 
     fun switch(to: Paper) {
+        mobileDraft = ""
+        mobileRoute = "home"
+        classicPanel = false
+        focusChat = false
         debounce?.cancel()
         persist?.cancel()
         bookJob?.cancel()

@@ -16,7 +16,7 @@ const docs = new Map()
 const dates = new Intl.DateTimeFormat('zh-CN', { month: 'short', day: 'numeric' })
 const stamp = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'long', day: 'numeric' })
 const num = new Intl.NumberFormat('zh-CN')
-const small = matchMedia('(max-width: 800px)')
+const small = matchMedia('(max-width: 800px), (pointer: coarse) and (max-width: 1024px) and (max-height: 500px)')
 const narrow = matchMedia('(max-width: 1130px)')
 let serial = 0, active, chosen = [], picking = false, reading = false, full = false, beforeFull = false
 let opening, pairing, listing, answering, exporting, exportKeys = [], objectUrl, session = 0
@@ -79,11 +79,14 @@ function compactShelf() {
   }
 }
 
+const handle = el('handle')
 function showTools(open) {
   el('tools').hidden = !open
   el('desk').classList.toggle('tools-open', open)
-  el('handle').setAttribute('aria-expanded', String(open))
-  el('handle').setAttribute('aria-label', open ? '收起工具' : '展开工具')
+  const label = open ? '收起工具' : '展开工具'
+  handle.setAttribute('aria-expanded', String(open))
+  handle.setAttribute('aria-label', label)
+  handle.title = `${label} · Ctrl + /`
   if (!open) {
     el('library').hidden = el('conversation').hidden = true
     syncPanels()
@@ -91,7 +94,37 @@ function showTools(open) {
   }
   requestAnimationFrame(syncCaret)
 }
-el('handle').onclick = () => showTools(el('tools').hidden)
+// Only the grabber owns this gesture. Text selection and scrolling stay native everywhere else.
+let drag, skipClick = false
+handle.onpointerdown = event => {
+  if (!event.isPrimary || event.button !== 0) return
+  skipClick = false
+  drag = { id: event.pointerId, x: event.clientX, y: event.clientY }
+  handle.setPointerCapture(drag.id)
+}
+handle.onpointermove = event => {
+  if (event.pointerId !== drag?.id) return
+  const dy = event.clientY - drag.y
+  if (Math.abs(dy) > 8 || Math.abs(event.clientX - drag.x) > 8) skipClick = true
+  if (skipClick) handle.style.setProperty('--pull', `${Math.max(-16, Math.min(16, dy / 2))}px`)
+}
+handle.onpointerup = event => {
+  if (event.pointerId !== drag?.id) return
+  const dy = event.clientY - drag.y
+  if (Math.abs(dy) >= 20 && Math.abs(dy) > Math.abs(event.clientX - drag.x)) {
+    skipClick = true
+    showTools(dy < 0)
+  }
+}
+handle.onlostpointercapture = handle.onpointercancel = event => {
+  if (event.pointerId !== drag?.id) return
+  drag = undefined
+  handle.style.removeProperty('--pull')
+}
+handle.onclick = event => {
+  if (!skipClick || event.detail === 0) showTools(el('tools').hidden)
+  skipClick = false
+}
 el('add-title').onclick = () => {
   el('title').hidden = false
   el('title').focus()
@@ -100,27 +133,60 @@ el('title').onkeydown = event => {
   if (!event.isComposing && event.key === 'Enter') { event.preventDefault(); el('body').focus() }
 }
 function panel(name, open) {
+  const closing = !open && !el(name).hidden
   if (open) showTools(true)
   if (open && narrow.matches) el(name === 'library' ? 'conversation' : 'library').hidden = true
   el(name).hidden = !open
   syncPanels()
+  if (small.matches && open) el(name).querySelector('[data-close-panel]').focus({ preventScroll: true })
+  if (small.matches && closing && el('veil').hidden) {
+    const trigger = el(name === 'library' ? 'browse' : 'chat-toggle')
+    const target = trigger.hidden ? handle : trigger
+    target.focus({ preventScroll: true })
+  }
 }
 function syncPanels() {
   const book = !el('library').hidden, chat = !el('conversation').hidden
   el('browse').setAttribute('aria-expanded', String(book))
   el('chat-toggle').setAttribute('aria-expanded', String(chat))
   el('veil').hidden = !(small.matches && (book || chat))
+  el('desk').classList.toggle('panel-open', !el('veil').hidden)
   el('page').inert = !el('veil').hidden
 }
 function collapse() {
-  if (small.matches) el('library').hidden = el('conversation').hidden = true
-  syncPanels()
-}
-function resizePanels() {
-  if (small.matches) collapse()
+  if (small.matches && !el('veil').hidden) panel(el('library').hidden ? 'conversation' : 'library', false)
   else syncPanels()
+}
+const foot = document.querySelector('.paper-foot')
+function resizePanels() {
+  if (small.matches) document.querySelector('.mast').append(foot)
+  else el('exit').before(foot)
+  if (narrow.matches && !el('library').hidden && !el('conversation').hidden) {
+    el(el('conversation').contains(document.activeElement) ? 'library' : 'conversation').hidden = true
+  }
+  syncPanels()
+  syncViewport()
   syncCaret()
 }
+
+// Safari can pan the visual viewport when the keyboard opens without changing 100dvh.
+const viewport = window.visualViewport
+let viewportFrame
+function syncViewport() {
+  cancelAnimationFrame(viewportFrame)
+  viewportFrame = requestAnimationFrame(() => {
+    const root = document.documentElement
+    const fit = small.matches && viewport && Math.abs(viewport.scale - 1) < .01
+    const height = fit ? Math.floor(viewport.height) : window.innerHeight
+    root.style.setProperty('--view-height', fit ? `${height}px` : '')
+    root.style.setProperty('--view-top', fit ? `${viewport.offsetTop}px` : '')
+    root.classList.toggle('short-view', small.matches && height <= 500)
+    root.classList.toggle('tiny-view', small.matches && height < 280)
+    syncCaret()
+  })
+}
+viewport?.addEventListener('resize', syncViewport)
+viewport?.addEventListener('scroll', syncViewport)
 small.addEventListener('change', resizePanels)
 narrow.addEventListener('change', resizePanels)
 el('browse').onclick = () => panel('library', el('library').hidden)
@@ -176,7 +242,8 @@ function drawShelf(preserve = true) {
   el('pick-all').disabled = !results.length
   el('batch').disabled = !chosen.length
   el('batch').textContent = `导出所选 · ${chosen.length}`
-  el('shelf-info').textContent = el('query').value ? `${results.length} 篇 · 正文仅搜索已打开的文稿` : '可拖入 Markdown、TXT 文件'
+  el('shelf-info').textContent = el('query').value ? `${results.length} 篇 · 正文仅搜索已打开的文稿` :
+    small.matches ? `${results.length} 篇 · 支持导入 Markdown 和 TXT` : '可拖入 Markdown、TXT 文件'
 }
 el('query').oninput = () => { clearTimeout(queryTimer); queryTimer = setTimeout(() => drawShelf(false), 90) }
 el('sort').onchange = el('origin').onchange = () => drawShelf(false)
@@ -317,6 +384,8 @@ function setReading(value) {
   }
 }
 el('mode').onclick = () => {
+  clearTimeout(countTimer)
+  syncCount()
   setReading(!reading)
   if (reading) el('reader').focus(); else el('body').focus()
 }
@@ -370,7 +439,7 @@ body.addEventListener('compositionstart', () => { composing = true; syncCaret() 
 body.addEventListener('compositionend', () => { composing = false; syncCaret() })
 for (const event of ['focus', 'blur', 'select', 'keyup', 'pointerup', 'scroll']) body.addEventListener(event, syncCaret)
 document.addEventListener('selectionchange', syncCaret)
-window.addEventListener('resize', syncCaret)
+window.addEventListener('resize', syncViewport)
 el('title').oninput = body.oninput = () => {
   if (active.source !== 'local') return
   active.text = body.value; active.title = el('title').value
@@ -479,6 +548,7 @@ function clearChat() {
 function chatButtons() {
   const busy = !!answering
   el('send').querySelector('use').setAttribute('href', busy ? '#s-close' : '#s-send')
+  el('send').querySelector('span').textContent = busy ? '停止' : '发送'
   el('send').setAttribute('aria-label', busy ? '停止回答' : '发送')
   el('send').title = busy ? '停止回答' : '发送'
   el('thread').setAttribute('aria-busy', String(busy))
@@ -553,14 +623,17 @@ function drawOrder() {
     const label = paperTitle(p)
     item.append(node('span', i + 1, 'order-no'), node('span', label, 'order-label'))
     for (const [step, icon, description] of [[-1, '↑', '上移'], [1, '↓', '下移']]) {
-      const button = node('button', icon)
+      const button = node('button')
+      button.append(node('span', icon, 'large-only'), node('span', description, 'small-only'))
       button.setAttribute('aria-label', `${description}《${label}》`)
       button.disabled = !exportKeys[i + step]
       button.onclick = () => {
         exportKeys = move(exportKeys, i, step); drawOrder()
         const target = el('order').children[i + step]
         target.scrollIntoView({ block: 'nearest' })
-        target.querySelector('button:not(:disabled)')?.focus({ preventScroll: true })
+        const same = target.querySelectorAll('button')[step < 0 ? 0 : 1]
+        const next = same.disabled ? target.querySelector('button:not(:disabled)') : same
+        next?.focus({ preventScroll: true })
       }
       item.append(button)
     }
@@ -576,9 +649,11 @@ function exportDialog() {
   const sharedBook = first.book && exportKeys.every(key => docs.get(key).book === first.book)
   el('collection').value = exportKeys.length === 1 ? paperTitle(first) : sharedBook ? first.book : 'Mean 文集'
   el('binding').value = 'together'; el('binding').disabled = exportKeys.length < 2
+  el('exporter').classList.toggle('single', exportKeys.length === 1)
   el('reply-option').hidden = !exportKeys.some(key => docs.get(key).source === 'phone')
   const remote = exportKeys.filter(key => typeof docs.get(key).text !== 'string').length
-  el('export-info').textContent = remote ? `生成时将从手机读取 ${remote} 篇文稿。` : '在本机生成。多份文件将打包为 ZIP。'
+  el('export-info').textContent = remote ? `生成时将从手机读取 ${remote} 篇文稿。` :
+    exportKeys.length === 1 ? '文件在本机生成。' : '在本机生成。多份文件将打包为 ZIP。'
   drawOrder(); el('exporter').showModal()
 }
 el('export').onclick = el('batch').onclick = exportDialog

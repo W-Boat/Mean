@@ -1,0 +1,170 @@
+:root {
+  color-scheme: light;
+  --paper: #fff;
+  --ink: #191919;
+  --muted: #686868;
+  --line: #e9e9e9;
+  --field: #f5f5f5;
+  --edge: clamp(16px, 5vw, 36px);
+  font: 100%/1.55 system-ui, sans-serif;
+  color: var(--ink);
+  background: var(--paper);
+  accent-color: var(--ink);
+  -webkit-tap-highlight-color: transparent;
+}
+:root.dark {
+  color-scheme: dark;
+  --paper: #141414;
+  --ink: #f3f3f3;
+  --muted: #b0b0b0;
+  --line: #303030;
+  --field: #242424;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; overflow: hidden; }
+body {
+  max-width: 44rem;
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  padding: 0 var(--edge) env(safe-area-inset-bottom);
+  overflow-wrap: anywhere;
+}
+button, input, textarea, select {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+button, summary, select {
+  cursor: pointer;
+  touch-action: manipulation;
+  min-height: 46px;
+  border-radius: 10px;
+}
+button, .row, header, .actions, .insert, .search-row, .tools, .field {
+  display: flex;
+  align-items: center;
+}
+button { justify-content: center; gap: 6px; text-align: start; }
+button:active:not(:disabled), summary:active { background-color: var(--field); }
+button:disabled { cursor: default; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+::placeholder { color: var(--muted); opacity: 1; }
+svg {
+  width: 21px;
+  height: 21px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+header { flex: none; min-height: 50px; margin: 0 -12px; }
+.icon { flex: none; width: 46px; border-radius: 50%; }
+h1, #open-chat { flex: 1; margin: 0; font-size: 1.08rem; }
+h1 { text-align: center; font-weight: 600; outline: 0; }
+#open-chat { min-height: 68px; padding: 6px 12px; gap: 15px; justify-content: start; }
+strong { font-weight: 600; }
+.stack { display: flex; flex-direction: column; min-width: 0; gap: 2px; }
+small, .hint, .note, h2, summary { color: var(--muted); font-size: .855rem; }
+.hint { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row .hint { margin-inline-start: auto; text-align: end; flex: 1; }
+main, section, #conversation { min-height: 0; flex: 1; }
+main { display: flex; }
+section, #conversation { overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+section { min-width: 0; padding-bottom: 18px; }
+nav, .insert { border-top: 1px solid var(--line); }
+.row {
+  justify-content: flex-start;
+  width: 100%;
+  gap: 14px;
+  padding: 11px 3px;
+  min-height: 52px;
+  text-align: start;
+}
+nav .row { padding-left: 0; }
+.next::after {
+  content: '';
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin: 0 3px 0 auto;
+  border: solid var(--muted);
+  border-width: 1.5px 1.5px 0 0;
+  transform: rotate(45deg);
+}
+.insert { gap: 18px; padding-top: 6px; margin-top: 6px; }
+.insert button, .tools button, .actions button, .search-row button { font-size: .9rem; min-width: 46px; }
+.insert button, .tools button { color: var(--muted); }
+.insert svg, .tools svg { width: 18px; height: 18px; }
+h2 { margin: 20px 0 5px; font-weight: 500; }
+h2:first-child { margin-top: 9px; }
+h2:not(:first-child) { border-top: 1px solid var(--line); padding-top: 20px; }
+.note, p { margin: 8px 0; }
+p:empty { display: none; }
+.advanced { font-weight: 550; border-top: 1px solid var(--line); border-radius: 0; }
+.search-row { gap: 16px; padding: 5px 0; }
+#search { flex: 1; background: var(--field); border-radius: 13px; min-height: 46px; padding: 8px 13px; }
+#recent .row + .row, #tasks .row + .row { border-top: 1px solid var(--line); border-radius: 0; }
+[aria-current] .stack { font-weight: 600; }
+[aria-current] small { font-weight: 400; }
+[aria-current]::after { transform: rotate(135deg); width: 11px; border-color: var(--ink); }
+
+/* Only the conversation scrolls. The composer stays within thumb reach. */
+[data-page="chat"] { display: flex; flex-direction: column; padding: 0; }
+#conversation { padding: 0 2px 10px; min-height: 48px; }
+summary { padding-block: 12px; }
+#question, #answer, #error { white-space: pre-wrap; user-select: text; }
+#question { color: var(--muted); font-size: .94rem; }
+#answer { line-height: 1.82; margin: 14px 0; }
+#error { border-left: 2px solid currentColor; padding-left: 10px; }
+.actions { gap: 16px; flex-wrap: wrap; }
+.pill, .send { background: var(--ink); color: var(--paper); border-radius: 24px; }
+.pill { padding: 0 16px; }
+.composer { flex: none; padding-top: 6px; }
+.field { background: var(--field); border-radius: 23px; padding: 4px; align-items: flex-end; }
+.field:focus-within { box-shadow: inset 0 0 0 1px var(--muted); }
+textarea { flex: 1; margin: 11px 12px; line-height: 24px; resize: none; max-height: 24vh; outline: none !important; }
+.send { width: 46px; flex: none; }
+.send:disabled { opacity: .36; }
+.send:active:not(:disabled), .pill:active:not(:disabled) { background: var(--muted); }
+.tools { gap: 14px; }
+.tools button { padding: 0 4px; }
+.tools button:last-child { margin-left: auto; }
+
+[role="switch"]::after {
+  content: '';
+  flex: none;
+  width: 40px;
+  height: 24px;
+  border-radius: 20px;
+  margin-left: auto;
+  background: radial-gradient(circle at 12px center, var(--paper) 8px, transparent 9px) var(--muted);
+}
+[aria-checked="true"]::after {
+  background: radial-gradient(circle at 28px center, var(--paper) 8px, transparent 9px) var(--ink);
+}
+select { margin-left: auto; text-align: right; }
+input[type="range"] { flex: 1; height: 44px; }
+output { min-width: 3em; text-align: right; font-variant-numeric: tabular-nums; }
+
+@media (max-height: 300px) {
+  #open-chat { min-height: 60px; }
+  nav .row { min-height: 47px; }
+  .insert { margin-top: 0; padding-top: 0; }
+  textarea { max-height: 48px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not(.still) section { animation: enter 160ms ease-out; }
+  :root:not(.still) button { transition: background-color 120ms, opacity 120ms; }
+  @keyframes enter {
+    from { opacity: .4; transform: translateY(4px); }
+    to { opacity: 1; transform: none; }
+  }
+}

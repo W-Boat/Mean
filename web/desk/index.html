@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
   <meta name="referrer" content="no-referrer">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="color-scheme" content="light dark">
   <title>书桌 · Mean</title>
   <link rel="icon" href="../mean.svg" type="image/svg+xml">
@@ -14,6 +14,8 @@
 <body>
   <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
     <symbol id="s-list" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></symbol>
+    <symbol id="s-title" viewBox="0 0 24 24"><path d="M4 8V5h16v3M12 5v14m-4 0h8"/></symbol>
+    <symbol id="s-device" viewBox="0 0 24 24"><rect x="5.5" y="2.5" width="13" height="19" rx="3"/><path d="M10 18h4"/></symbol>
     <symbol id="s-write" viewBox="0 0 24 24"><path d="m4 20 1.2-5.2L16 4a2.9 2.9 0 0 1 4 4L9.2 18.8 4 20Zm10-14 4 4"/></symbol>
     <symbol id="s-in" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5m-13 5v3q0 2 2 2h12q2 0 2-2v-3"/></symbol>
     <symbol id="s-out" viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5M4 15v3q0 2 2 2h12q2 0 2-2v-3"/></symbol>
@@ -28,23 +30,24 @@
   <noscript>请允许浏览器运行本站的 JavaScript 模块，以使用书桌。</noscript>
   <div id="desk">
     <header class="mast">
-      <button id="handle" aria-expanded="false" aria-controls="tools" aria-label="展开工具" title="展开工具 · Ctrl + /"><i></i></button>
+      <div id="notice" role="status" aria-live="polite" hidden></div>
+      <button id="handle" aria-expanded="false" aria-controls="tools" aria-label="展开工具" aria-keyshortcuts="Control+/ Meta+/" title="展开工具 · Ctrl + /"><i></i></button>
       <nav id="tools" aria-label="文稿与连接" hidden>
         <button id="browse" aria-controls="library" aria-label="文稿目录" title="文稿目录"><svg><use href="#s-list"/></svg>文稿</button>
-        <button id="add-title">标题</button>
+        <button id="add-title"><svg class="small-only"><use href="#s-title"/></svg>标题</button>
         <button id="mode"><svg><use href="#s-read"/></svg>阅读</button>
-        <button id="duplicate" title="在浏览器中另存可编辑的副本" hidden><svg><use href="#s-copy"/></svg>另存副本</button>
-        <button id="expand" aria-label="全屏阅读" title="全屏阅读" class="icon"><svg><use href="#s-expand"/></svg></button>
-        <button id="link" class="link"><span class="lamp"></span><span id="link-label">本地</span></button>
+        <button id="duplicate" aria-label="另存副本" title="在浏览器中另存可编辑的副本" hidden><svg><use href="#s-copy"/></svg><span><span class="large-only">另存</span>副本</span></button>
+        <button id="expand" aria-label="全屏阅读" title="全屏阅读" class="icon"><svg><use href="#s-expand"/></svg><span class="small-only">全屏</span></button>
+        <button id="link" class="link" aria-haspopup="dialog"><span class="lamp large-only"></span><svg class="small-only"><use href="#s-device"/></svg><span id="link-label">本地</span></button>
         <button id="chat-toggle" aria-label="对话" aria-controls="conversation" aria-expanded="false" hidden><svg><use href="#s-chat"/></svg><span>对话</span></button>
-        <button id="export" aria-label="导出"><svg><use href="#s-out"/></svg><span>导出</span></button>
+        <button id="export" aria-label="导出" aria-haspopup="dialog"><svg><use href="#s-out"/></svg><span>导出</span></button>
       </nav>
     </header>
     <div class="workspace">
-      <button class="veil" id="veil" hidden aria-label="收起侧栏"></button>
+      <button class="veil" id="veil" tabindex="-1" hidden aria-label="收起侧栏"></button>
       <aside id="library" aria-label="文稿目录" hidden>
         <div class="shelf-top">
-          <div class="row space"><h2>文稿</h2><button data-close-panel class="icon" aria-label="关闭目录"><svg><use href="#s-close"/></svg></button></div>
+          <div class="row space"><h2>文稿</h2><button data-close-panel class="icon" aria-label="关闭目录"><svg><use href="#s-close"/></svg><span class="small-only">关闭</span></button></div>
           <div class="row create">
             <button id="new"><svg><use href="#s-write"/></svg>新建</button>
             <button id="import"><svg><use href="#s-in"/></svg>导入</button>
@@ -60,7 +63,7 @@
         </div>
         <div id="shelf" role="list" aria-label="搜索结果"></div>
         <div class="shelf-foot">
-          <p id="shelf-info">可拖入 Markdown、TXT 文件</p>
+          <p id="shelf-info" role="status">可拖入 Markdown、TXT 文件</p>
           <div class="row space"><a href="../index.html" target="_blank" rel="noopener noreferrer">使用手册 ↗</a><button id="refresh" hidden>刷新目录</button></div>
         </div>
       </aside>
@@ -83,22 +86,21 @@
         <button id="exit" hidden>退出全屏 <kbd>Esc</kbd></button>
       </main>
       <aside id="conversation" aria-label="手机对话" hidden>
-        <div class="row space chat-head"><h2>对话</h2><div class="row"><button id="clear-chat">清空</button><button data-close-panel class="icon" aria-label="收起对话"><svg><use href="#s-close"/></svg></button></div></div>
+        <div class="row space chat-head"><h2>对话</h2><div class="row"><button id="clear-chat">清空</button><button data-close-panel class="icon" aria-label="收起对话"><svg><use href="#s-close"/></svg><span class="small-only">收起</span></button></div></div>
         <div id="thread" role="log" aria-label="本次对话"></div>
         <div class="composer">
           <label id="context-label"><input type="checkbox" id="context"><span>带上当前手机文稿</span><span id="context-title"></span></label>
-          <div class="prompt"><textarea id="question" maxlength="4000" rows="3" placeholder="向手机上的伙伴提问…" aria-label="提问" autocomplete="off" spellcheck="false"></textarea>
-            <div class="row space"><small>Enter 发送 · Shift + Enter 换行</small><button class="primary icon" id="send" aria-label="发送"><svg><use href="#s-send"/></svg></button></div>
+          <div class="prompt"><textarea id="question" maxlength="4000" rows="3" placeholder="向手机上的伙伴提问…" aria-label="提问" enterkeyhint="send" autocomplete="off" spellcheck="false"></textarea>
+            <div class="row space"><small>Enter 发送 · Shift + Enter 换行</small><button class="primary icon" id="send" aria-label="发送"><svg><use href="#s-send"/></svg><span class="small-only">发送</span></button></div>
           </div>
-          <p id="chat-note">问题和近期对话由手机处理。电脑无需填写模型密钥。</p>
+          <p id="chat-note">问题和近期对话由手机处理，模型密钥留在手机上。</p>
         </div>
       </aside>
     </div>
   </div>
   <div id="drop" hidden>放开，导入本地文稿</div>
-  <div id="notice" role="status" aria-live="polite" hidden></div>
   <dialog id="connection" aria-labelledby="connection-title">
-    <div class="row space"><h2 id="connection-title">连接手机</h2><button data-close class="icon" aria-label="关闭"><svg><use href="#s-close"/></svg></button></div>
+    <div class="row space"><h2 id="connection-title">连接手机</h2><button data-close class="icon" aria-label="关闭"><svg><use href="#s-close"/></svg><span class="small-only">关闭</span></button></div>
     <section id="static-copy">
       <p>这里可以新建、阅读和导出文稿。文稿只保留在当前标签页，刷新或关闭后会消失。</p>
       <p>要查看手机文稿或使用对话，请在手机上开启书桌，然后在本机浏览器打开手机给出的 HTTPS 地址。</p>
@@ -117,17 +119,19 @@
     </section>
   </dialog>
   <dialog id="exporter" aria-labelledby="export-title">
-    <div class="row space"><h2 id="export-title">导出文稿</h2><button data-close class="icon" aria-label="关闭导出"><svg><use href="#s-close"/></svg></button></div>
+    <div class="row space"><h2 id="export-title">导出文稿</h2><button data-close class="icon" aria-label="关闭导出"><svg><use href="#s-close"/></svg><span class="small-only">关闭</span></button></div>
     <fieldset id="settings">
       <div class="row fields"><label>标题<input id="collection" maxlength="160" autocomplete="off"></label><label>作者<input id="author" maxlength="80" placeholder="可选" autocomplete="off"></label></div>
       <div class="row fields"><label>格式<select id="format"><option value="md">Markdown</option><option value="html">HTML 网页</option><option value="docx">Word 文档</option><option value="epub">EPUB 电子书</option><option value="png">PNG 长图</option></select></label>
-      <label>装订<select id="binding"><option value="together">文集</option><option value="separate">分篇</option></select></label></div>
+      <label id="binding-field">装订<select id="binding"><option value="together">文集</option><option value="separate">分篇</option></select></label></div>
       <label id="reply-option"><input type="checkbox" id="include-replies">附带回答</label>
-      <div class="row space"><h3 id="order-title">篇目顺序</h3><small>用 ↑ ↓ 调整</small></div>
+      <div class="row space" id="order-heading"><h3 id="order-title">篇目顺序</h3><small class="large-only">用 ↑ ↓ 调整</small></div>
       <ol id="order"></ol>
     </fieldset>
-    <p id="export-info" role="status"></p><progress id="progress" value="0" max="1" hidden aria-label="导出进度"></progress>
-    <div class="row"><button id="generate" class="primary wide">生成文件</button><button id="cancel-export" hidden>取消</button><a id="download" class="button primary wide" hidden download>下载</a></div>
+    <div class="export-actions">
+      <p id="export-info" role="status"></p><progress id="progress" value="0" max="1" hidden aria-label="导出进度"></progress>
+      <div class="row"><button id="generate" class="primary wide">生成文件</button><button id="cancel-export" hidden>取消</button><a id="download" class="button primary wide" hidden download>下载</a></div>
+    </div>
   </dialog>
 </body>
 </html>

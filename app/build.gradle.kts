@@ -26,7 +26,8 @@ val meanRepository = System.getenv("GITHUB_REPOSITORY").orEmpty().takeIf { path 
 
 val meanWebAssets = tasks.register<Sync>("prepareMeanWebAssets") {
     from(rootProject.file("web")) {
-        include("index.html", "mean.svg", "desk/*.html", "desk/*.js", "desk/*.css", "guide/*.js", "guide/*.css", "export/*.js")
+        include("index.html", "mean.svg", "desk/*.html", "desk/*.js", "desk/*.css", "guide/*.js", "guide/*.css", "export/*.js",
+            "mobile/index.html", "mobile/mobile.js", "mobile/mobile.css")
     }
     into(layout.buildDirectory.dir("generated/meanWeb"))
 }

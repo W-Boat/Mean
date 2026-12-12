@@ -22,6 +22,7 @@
     return {
       chapter, title, lines, body,
       heading: normalize(title),
+      keywords: normalize(chapter.dataset.keywords || '').split(' '),
       full: normalize(`${title} ${chapter.dataset.keywords} ${body}`),
     };
   });
@@ -47,7 +48,7 @@
     }
     const words = [...new Set(query.split(' '))];
     const score = (entry) => words.reduce((sum, word) => sum +
-      (entry.heading.includes(word) ? 5 : entry.body.includes(word) ? 2 : 1), 0);
+      (entry.heading.includes(word) ? 5 : entry.keywords.includes(word) ? 3 : entry.body.includes(word) ? 2 : 1), 0);
     const found = index.filter((entry) => words.every((word) => entry.full.includes(word)))
       .sort((a, b) => score(b) - score(a));
     const summary = found.length ? `找到 ${found.length} 节` : '未找到相关章节，请换个词试试。';

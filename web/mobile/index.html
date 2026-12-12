@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'; connect-src 'none'; frame-src 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>纸面工具</title>
+  <link rel="stylesheet" href="mobile.css">
+  <script src="mobile.js" defer></script>
+</head>
+<body hidden>
+  <header>
+    <button id="open-chat" data-action="route" data-value="chat">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M7 18 3 21V9a6 6 0 0 1 6-6h6a6 6 0 0 1 6 6v3a6 6 0 0 1-6 6Z M8 10.5h8"/></svg>
+      <span class="stack"><strong id="chat-label">提问</strong><span class="hint" id="preview"></span></span>
+    </button>
+    <button hidden class="icon" id="back" data-action="route" data-value="home" aria-label="返回首页">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m14.5 5-7 7 7 7"/></svg>
+    </button>
+    <h1 id="title" tabindex="-1" hidden></h1>
+    <button class="icon" data-action="close" aria-label="收起面板">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m5 9 7 7 7-7"/></svg>
+    </button>
+  </header>
+
+  <main>
+    <section data-page="home" aria-label="纸面工具" hidden>
+      <nav aria-label="常用功能">
+        <button class="row next" data-action="route" data-value="library">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 3h9l4 4v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z M14 3v5h5 M8 12h7 M8 16h5"/></svg>
+          文稿<span id="recent-title" class="hint"></span>
+        </button>
+        <button class="row next" data-action="route" data-value="tasks">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6.5V12l3.5 2"/></svg>
+          任务<span id="task-title" class="hint"></span>
+        </button>
+        <button class="row next" data-action="route" data-value="settings">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7h5m5 0h8M3 17h9m5 0h4"/><circle cx="10.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/></svg>
+          设置<span id="mode" class="hint"></span>
+        </button>
+      </nav>
+      <div class="insert">
+        <button data-action="link"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m10 14 4-4M8 11 6 13a4 4 0 0 0 5.7 5.7l2-2M16 13l2-2a4 4 0 0 0-5.7-5.7l-2 2"/></svg>插入链接</button>
+        <button data-action="image"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9" r="1.5"/><path d="m7 20 8-9 6 7"/></svg>插入图片</button>
+      </div>
+    </section>
+
+    <section data-page="chat" aria-label="回答与提问" hidden>
+      <div id="conversation">
+        <details id="history" hidden>
+          <summary>本稿提问记录</summary>
+          <div id="replies"></div>
+        </details>
+        <p id="chat-note" class="note"></p>
+        <article id="reply" hidden aria-label="当前回答">
+          <p id="question" dir="auto"></p>
+          <p id="answer" dir="auto"></p>
+          <p id="error" role="alert"></p>
+          <p id="status" class="note" role="status"></p>
+          <div class="actions">
+            <button class="pill" data-action="accept" hidden>融入正文</button>
+            <button data-action="advancedReply">更多回答操作</button>
+          </div>
+        </article>
+      </div>
+      <div class="composer">
+        <div class="field">
+          <textarea id="draft" data-action="draft" rows="1" maxlength="8000" placeholder="写下问题…" aria-label="提问" dir="auto" autocomplete="off" spellcheck="false"></textarea>
+          <button class="send" data-action="ask" aria-label="发送提问" disabled>
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></svg>
+          </button>
+          <button class="send" data-action="stop" aria-label="停止回答" hidden>
+            <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></svg>
+          </button>
+        </div>
+        <div class="tools">
+          <button data-action="files"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m19 11-8 8a5 5 0 0 1-7-7l9-9a3.5 3.5 0 0 1 5 5l-9 9a2 2 0 0 1-3-3l8-8"/></svg>附件<span id="file-count"></span></button>
+          <button data-action="route" data-value="context">上下文</button>
+          <button data-action="model">模型</button>
+        </div>
+      </div>
+    </section>
+
+    <section data-page="library" aria-label="文稿" hidden>
+      <div class="search-row">
+        <input type="search" id="search" aria-label="搜索最近文稿" placeholder="搜索最近文稿" autocomplete="off" spellcheck="false">
+        <button data-action="new">新建文稿</button>
+      </div>
+      <button class="row next advanced" data-action="advancedLibrary">全部文稿、导入与导出</button>
+      <p id="results" class="note" role="status"></p>
+      <div id="recent"></div>
+    </section>
+
+    <section data-page="tasks" aria-label="任务" hidden>
+      <button class="row next advanced" data-action="advancedTasks">新建与管理任务</button>
+      <p class="note" id="empty-tasks">暂无任务</p>
+      <div id="tasks"></div>
+    </section>
+
+    <section data-page="context" aria-label="上下文" hidden>
+      <h2>下次提问可参考</h2>
+      <p id="context-note" class="note"></p>
+      <button class="row" role="switch" aria-checked="false" data-action="contextLocal">光标附近的正文</button>
+      <button class="row" role="switch" aria-checked="false" data-action="contextHistory">本稿近期讨论</button>
+      <button class="row" role="switch" aria-checked="false" data-action="contextBook">当前作品资料</button>
+      <button class="row next" data-action="files">选择附件范围</button>
+      <button class="row next" data-action="personality">记忆与学习</button>
+      <button class="row next advanced" data-action="advancedContext">回答依据与高级设置</button>
+    </section>
+
+    <section data-page="settings" aria-label="设置" hidden>
+      <h2>隐私与联网</h2>
+      <button class="row" role="switch" aria-checked="false" data-action="quiet">
+        <span class="stack">独写<small>暂停自动回应与学习</small></span>
+      </button>
+      <button class="row" role="switch" aria-checked="false" data-action="offline">
+        <span class="stack">完全离线<small id="offline-note">暂停联网回答与网络任务</small></span>
+      </button>
+      <button class="row next" data-action="setup">开始与权限</button>
+      <h2>纸面</h2>
+      <label class="row">主题<select data-action="theme" aria-label="纸面主题">
+        <option value="0">跟随系统</option><option value="1">纸</option><option value="2">雾</option>
+        <option value="3">墨</option><option value="4">纯黑</option><option value="5">茶夜</option><option value="6">青灰</option>
+      </select></label>
+      <label class="row" for="font">字号<input type="range" id="font" data-action="font" min="14" max="28"><output for="font"></output></label>
+      <label class="row" for="spacing">行高<input type="range" id="spacing" data-action="spacing" min="1.3" max="2.2" step="0.05"><output for="spacing"></output></label>
+      <button class="row" role="switch" aria-checked="false" data-action="markdown">Markdown 即时排版</button>
+      <button class="row" role="switch" aria-checked="false" data-action="autoPairs">成对补齐符号</button>
+      <button class="row" role="switch" aria-checked="false" data-action="shortcuts">键盘快捷栏</button>
+      <button class="row" role="switch" aria-checked="false" data-action="breathing">呼吸光标</button>
+      <button class="row" role="switch" aria-checked="false" data-action="hide">隐藏伙伴回答</button>
+      <h2>连接与偏好</h2>
+      <button class="row next" data-action="model">模型与输出长度</button>
+      <button class="row next" data-action="personality">人格与记忆</button>
+      <button class="row next" data-action="desktop">连接电脑</button>
+      <button class="row next advanced" data-action="advancedSettings">原生高级设置</button>
+      <button class="row next" data-action="classic">切换到原生面板</button>
+    </section>
+  </main>
+</body>
+</html>

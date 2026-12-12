@@ -200,6 +200,10 @@ internal fun Options(desk: Desk) {
         PaperLink("模型与输出长度") { desk.page = Page.WRITE; desk.show(0, .9f) }
         PaperLink("人格与记忆") { desk.page = Page.PERSONALITY }
         PaperSection("纸面")
+        Flag("使用内置网页面板", p.webPanel) {
+            desk.classicPanel = false
+            desk.configure(p.copy(webPanel = it))
+        }
         ThemePalette(p) { desk.configure(p.copy(theme = it)) }
         Step("字号", p.font.toInt().toString(), p.font > 13f, p.font < 36f) { desk.configure(p.copy(font = (p.font + it).coerceIn(13f, 36f))) }
         Step("行高", "%.2f".format(p.spacing), p.spacing > 1.1f, p.spacing < 2.5f) { desk.configure(p.copy(spacing = (p.spacing + it * .05f).coerceIn(1.1f, 2.5f))) }

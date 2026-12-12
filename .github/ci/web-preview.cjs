@@ -60,6 +60,7 @@ async function check() {
       await page.evaluate(() => Promise.all(document.getAnimations().map(a => a.finished.catch(() => {}))))
       await shot('search')
       await page.keyboard.press('Enter')
+      await page.waitForURL('**#desktop')
       await page.locator('#lookup').waitFor({state:'hidden'})
       await go('desk/index.html')
       await page.locator('#body').waitFor()
@@ -72,6 +73,7 @@ async function check() {
       await page.locator('#body').fill('日落以前，海边有一小段安静的时间。\n\n## 回程\n\n木船靠了岸，**灯一盏盏亮起来**。\n\n> 海鸟从远处经过。')
       await page.locator('#mode').click()
       await page.locator('#rendered strong').waitFor()
+      assert.notEqual(await page.locator('#count').textContent(), '0 字')
       await shot('reader')
       await page.locator('#export').click()
       await page.locator('#generate').waitFor()
@@ -124,6 +126,9 @@ async function check() {
     await paired.click('#link')
     await paired.fill('#code','00001234')
     await paired.click('#pair')
+    await paired.locator('#notice').waitFor()
+    assert.ok(await paired.evaluate(() => document.querySelector('#notice').getBoundingClientRect().bottom <=
+      document.querySelector('#handle').getBoundingClientRect().top), 'connection message covers desk controls')
     await paired.locator('#shelf').getByText('灯塔来信').first().click()
     await paired.locator('#rendered').getByText('第一封信从海岛寄来。').waitFor()
     await paired.click('#chat-toggle')
@@ -135,6 +140,7 @@ async function check() {
     await paired.click('#disconnect')
     await paired.locator('#chat-toggle').waitFor({state:'hidden'})
     assert.equal(await paired.locator('#shelf').getByText('灯塔来信').count(),0)
+    await require('./mobile-preview.cjs')(browser, previews, errors)
     assert.deepEqual(errors, [])
     console.log('Verified handbook search, writing, reading, export UI, native Canvas PNG and local file mode.')
   } finally { await browser.close() }

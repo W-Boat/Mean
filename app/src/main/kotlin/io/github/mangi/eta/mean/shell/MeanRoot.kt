@@ -226,7 +226,13 @@ private fun PaperHome(desk: Desk) {
     val desired = if (dragging) desk.height else settled
     val gripHint = stringResource(R.string.mean_sheet)
     val historyHint = stringResource(R.string.mean_library)
-    fun history() { desk.editor.hideKeyboard(); desk.leave { desk.page = Page.LIBRARY } }
+    fun history() {
+        desk.editor.hideKeyboard()
+        if (prefs.webPanel && !desk.classicPanel) {
+            desk.show(1, .94f)
+            desk.mobileRoute = "library"
+        } else desk.leave { desk.page = Page.LIBRARY }
+    }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val usable = maxHeight
         val stops = remember(usable) { PaperStops(usable) }
@@ -237,6 +243,7 @@ private fun PaperHome(desk: Desk) {
         val doc = desk.paper
         val display = desk.transient?.let { doc.copy(replies = doc.replies + it) } ?: doc
         val open = desired > .005f
+        val useWeb = prefs.webPanel && !desk.classicPanel && desk.pane == 1
         val edge = stops.height(desired)
         val panelState = key(doc.id) { rememberSaveableStateHolder() }
         val question = remember(doc.id) { mutableStateOf("") }
@@ -308,7 +315,7 @@ private fun PaperHome(desk: Desk) {
                     }
                     dragging = false
                 }), contentAlignment = Alignment.Center) {
-                val tools = open && desired > .18f
+                val tools = open && desired > .18f && !useWeb
                 Box(Modifier.fillMaxHeight().then(if (tools) Modifier.width(56.dp) else Modifier.fillMaxWidth())
                     .testTag("mean_handle").semantics {
                         contentDescription = gripHint
@@ -331,8 +338,15 @@ private fun PaperHome(desk: Desk) {
                 if (tools) PaperTools(desk, ::history)
             }
             if (open && edge > handleSize) {
-                Panel(desk, Modifier.weight(1f).align(Alignment.CenterHorizontally).widthIn(max = 720.dp),
-                    panelState, question, motion, desired <= .18f)
+                val area = Modifier.weight(1f).align(Alignment.CenterHorizontally).widthIn(max = 720.dp)
+                if (useWeb && desired > .18f) {
+                    key(doc.id) {
+                        MobilePanel(desk, area.fillMaxWidth(), colors.dark, motion,
+                            pickImage = { if (desk.chooseImage()) photo.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) },
+                            insertLink = { if (desk.draft == null) insertingLink = true else desk.notice("请先结束指令输入") },
+                            onClassic = { question.value = desk.mobileDraft })
+                    }
+                } else Panel(desk, area, panelState, question, motion, desired <= .18f)
             }
         }
     }
