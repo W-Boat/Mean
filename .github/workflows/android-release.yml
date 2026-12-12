@@ -183,8 +183,9 @@ jobs:
             "$signer" sign --ks "$key" --ks-type PKCS12 --ks-key-alias mean-debug \
               --ks-pass env:STORE_PASSWORD --key-pass env:STORE_PASSWORD --v4-signing-enabled false \
               --out "../debug/$file" "$file"
-            "$signer" verify --verbose --print-certs "../debug/$file" > "../debug/$file.txt"
-            actual=$(awk -F': ' '/^Signer #1 certificate SHA-256 digest:/ {print $2}' "../debug/$file.txt")
+            "$signer" verify --verbose --print-certs "../debug/$file" | tee "../debug/$file.txt"
+            "$signer" verify --print-certs --print-certs-pem "../debug/$file" > "$RUNNER_TEMP/signer.pem"
+            actual=$(openssl x509 -in "$RUNNER_TEMP/signer.pem" -outform DER | sha256sum | cut -d' ' -f1)
             [[ ${actual^^} == ${EXPECTED^^} ]]
           done
           cp COMMIT ../debug/
@@ -278,8 +279,9 @@ jobs:
             --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD --v4-signing-enabled false \
             --out "signed/$APK_NAME" "unsigned/$APK_NAME"
           cd signed
-          "$APK_SIGNER" verify --verbose --print-certs "$APK_NAME" > certificate.txt
-          actual=$(awk -F': ' '/^Signer #1 certificate SHA-256 digest:/ {print $2}' certificate.txt)
+          "$APK_SIGNER" verify --verbose --print-certs "$APK_NAME" | tee certificate.txt
+          "$APK_SIGNER" verify --print-certs --print-certs-pem "$APK_NAME" > "$RUNNER_TEMP/signer.pem"
+          actual=$(openssl x509 -in "$RUNNER_TEMP/signer.pem" -outform DER | sha256sum | cut -d' ' -f1)
           [[ "${actual,,}" == "${fingerprint,,}" ]] || { echo '::error::签名证书不一致。'; exit 1; }
           printf '%s\n' "$GITHUB_SHA" > COMMIT
           sha256sum "$APK_NAME" > SHA256SUMS

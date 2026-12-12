@@ -22,7 +22,9 @@ for report in root.rglob("*.xml"):
         skipped += int(case.find("skipped") is not None or case.get("status") == "notrun")
         failures += int(case.find("failure") is not None or case.find("error") is not None)
 
+result = f"`{prefix}*` 共 {count} 个用例，跳过 {skipped} 个，失败 {failures} 个。"
+print(result)
 with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
-    print(f"`{prefix}*` 共 {count} 个用例，跳过 {skipped} 个，失败 {failures} 个。", file=summary)
+    print(result, file=summary)
 if count == 0 or skipped or failures or len(report_dirs) < minimum_reports:
     raise SystemExit(f"Missing, skipped or failed Mean tests under {root}")
