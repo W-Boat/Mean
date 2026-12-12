@@ -29,20 +29,25 @@ p, h1, h2, h3, dl, dd, ol, ul, figure { margin: 0; }
 .skip:focus { position: fixed; z-index: 10; background: var(--panel); padding: .5rem; }
 .frame { width: min(100% - 2 * var(--edge), 41rem); margin-inline: auto; }
 .mast { background: var(--paper); position: sticky; top: 0; z-index: 2; }
+.mast::after { position: absolute; inset: 100% 0 auto; height: .75rem; background: linear-gradient(var(--paper), transparent); content: ''; pointer-events: none; }
 .bar, .result-head, footer { display: flex; align-items: center; gap: 1.5rem; min-height: var(--bar); color: var(--muted); font-size: .9rem; }
-.bar { width: min(100% - 2 * var(--edge), 72rem); }
+.bar { gap: clamp(.2rem, 1vw, .65rem); color: var(--ink); }
+.bar .desk, .bar .toc-link, #find { display: inline-flex; align-items: center; justify-content: center; min-width: 2.75rem; padding-inline: .4rem; height: 2.75rem; color: var(--muted); }
+#find { margin-right: -.75rem; }
 .bar a, nav a, footer a { display: inline-flex; align-items: center; min-height: 2.75rem; text-decoration: none; }
-.brand { gap: .55rem; margin-right: auto; color: var(--ink); font-size: 1.18rem; font-weight: 600; letter-spacing: -.04em; }
-.mark { width: 1.55rem; height: 1.55rem; background: url(../mean.svg) center / contain no-repeat; }
-.desk { gap: .32rem; }
-.search { position: relative; width: 9.5rem; }
-.search input { width: 100%; height: 2.4rem; border-radius: .75rem; padding-inline: .8rem 1.5rem; background: var(--wash); }
+.brand { margin-right: auto; color: var(--ink); font-size: 1.25rem; font-weight: 600; letter-spacing: -.055em; }
+.brand .cursor { margin-left: .19em; width: .105em; height: .9em; }
+.search-line { display: flex; align-items: center; gap: 1rem; }
+.search-line button { flex: none; font-size: .9rem; color: var(--accent); }
+.search input { flex: 1; height: 2.75rem; caret-color: var(--accent); font-size: 1.125rem; }
+.search input:focus { outline: 0; }
 .search input::placeholder { color: var(--muted); opacity: 1; }
-kbd { position: absolute; right: .8rem; top: 50%; transform: translateY(-50%); }
-input:focus + kbd, input:not(:placeholder-shown) + kbd { display: none; }
-#hits, nav { background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 1.25rem; width: min(27rem, 100% - 3rem); padding: .6rem 1.25rem 1.15rem; max-height: min(38rem, 75dvh); overflow: auto; overscroll-behavior: contain; font-size: 1rem; }
-nav::backdrop { background: #11141235; }
-#hits { position: fixed; top: var(--bar); right: max(var(--edge), (100vw - 72rem)/2); }
+nav, .search { background: var(--panel); color: var(--ink); border: 0; border-radius: 1.4rem; width: min(33rem, 100% - 1.5rem); padding: .75rem 1.5rem 1.25rem; max-height: min(40rem, 78dvh); overflow: auto; overscroll-behavior: contain; font-size: 1rem; margin-inline: auto; }
+nav { inset: auto 0 max(.75rem, env(safe-area-inset-bottom)); padding-top: .65rem; }
+nav::before { content: ''; display: block; margin-inline: auto; border-radius: 1rem; width: 2.8rem; height: .2rem; background: var(--muted); opacity: .5; }
+.search { inset: min(12vh, 6rem) 0 auto; padding-block: .8rem; }
+.search-line { position: sticky; top: -.8rem; background: var(--panel); }
+nav::backdrop, .search::backdrop { background: #15171638; }
 .result-head, footer { justify-content: space-between; min-height: 3rem; }
 nav ol, #matches { padding: 0; list-style: none; }
 nav a, #matches a { width: 100%; color: var(--ink); text-decoration: none; }
@@ -55,10 +60,23 @@ h1, h2, h3, caption { font-weight: 600; line-height: 1.4; letter-spacing: -.018e
 h1 { margin: clamp(2.3rem, 6vw, 5.5rem) 0 2.75rem; font-size: clamp(1.9rem, 4vw, 2.35rem); }
 .cursor { display: inline-block; width: .092em; height: 1.02em; background: var(--accent); border-radius: .12em; margin-inline: .1em; vertical-align: -.105em; }
 @media (prefers-reduced-motion: no-preference) {
-  h1 .cursor { animation: breathe 1.9s ease-in-out 2; }
+  .brand .cursor { animation: breathe 1.9s ease-in-out 2; }
+  .bar :is(button, a) { transition: color .16s ease, transform .16s ease; }
+  .bar :is(button, a):active { transform: scale(.96); }
+  nav, .search { transition: opacity .18s ease, transform .26s cubic-bezier(.2,.75,.25,1), display .26s allow-discrete, overlay .26s allow-discrete; }
+  nav:not(:popover-open) { transform: translateY(2.5rem); opacity: 0; }
+  .search:not(:popover-open) { transform: translateY(-.5rem); opacity: 0; }
+  @starting-style {
+    nav:popover-open { transform: translateY(2.5rem); opacity: 0; }
+    .search:popover-open { transform: translateY(-.5rem); opacity: 0; }
+  }
+  #hits:not([hidden]) { animation: appear .17s ease-out; }
+  section:target h2::before { content: ''; position: absolute; inset: .18em auto auto -.55em; width: .09em; height: 1em; background: var(--accent); border-radius: 1em; animation: locate 1.6s ease both; }
+  @keyframes locate { 0% { opacity: 0; transform: scaleY(.3); } 18%, 52% { opacity: 1; transform: scaleY(1); } 100% { opacity: 0; } }
+  @keyframes appear { from { opacity: 0; transform: translateY(.3rem); } }
   @keyframes breathe { 50% { opacity: .38; } }
 }
-h2 { font-size: 1.48rem; margin-bottom: 1rem; }
+h2 { position: relative; font-size: 1.48rem; margin-bottom: 1rem; }
 h3, caption { font-size: 1.125rem; margin: 2rem 0 .75rem; }
 section + section { margin-top: 4.2rem; }
 section p + p, section dl + p, section table + p { margin-top: 1rem; }
@@ -81,21 +99,15 @@ th, td { padding: .8rem .65rem .8rem 0; border-bottom: 1px solid var(--line); ve
 tbody th { width: 32%; font-weight: 500; }
 footer.frame { margin-block: 4rem; flex-wrap: wrap; }
 @media (max-width: 36rem) {
-  .bar { gap: .85rem; }
-  .brand { font-size: 1.06rem; gap: .35rem; }
-  .search { width: 4rem; }
-  .search input { padding: 0; background: none; font-size: 1rem; }
-  .search:focus-within { position: absolute; inset-inline: var(--edge); width: auto; background: var(--paper); }
-  .search:focus-within input { background: var(--wash); padding: .8rem; }
-  kbd { display: none; }
+  :root { --bar: 3.5rem; }
+  .brand { font-size: 1.15rem; }
   .gestures, .symbols { grid-template-columns: 5.5rem 1fr; }
   h1 { margin-bottom: 2rem; }
   h2 { font-size: 1.3rem; }
   section + section { margin-top: 3rem; }
 }
 @media (max-width: 23rem) {
-  .mark, .desk span { display: none; }
-  .bar { gap: .55rem; flex-wrap: wrap; }
+  .bar { gap: 0; flex-wrap: wrap; }
 }
 @media (forced-colors: active) { .cursor { border-left: 2px solid CanvasText; } }
 @page { margin: 18mm 17mm; }

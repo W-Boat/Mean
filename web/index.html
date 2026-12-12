@@ -16,25 +16,30 @@
   <a class="skip" href="#start">跳到使用步骤</a>
   <header class="mast">
     <div class="bar frame">
-      <a class="brand" href="#top" aria-label="Mean 手册首页"><span class="mark" aria-hidden="true"></span>Mean</a>
+      <a class="brand" href="#top" aria-label="Mean 手册首页">Mean<i class="cursor" aria-hidden="true"></i></a>
       <button class="toc-link" type="button" popovertarget="contents" aria-controls="contents">目录</button>
-      <div class="search" role="search" hidden>
+      <a class="desk" href="./desk/" aria-label="电脑书桌">书桌</a>
+      <button id="find" type="button" aria-label="搜索手册" title="搜索手册（/）" aria-keyshortcuts="/" popovertarget="lookup" hidden>
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.25"/><path d="m16 16 5 5"/></svg>
+      </button>
+      <div class="search" id="lookup" role="search" popover="auto">
         <label for="query" class="sr">搜索手册</label>
-        <input type="search" id="query" placeholder="搜索手册" autocomplete="off" spellcheck="false" maxlength="100" enterkeyhint="search" aria-controls="hits" aria-describedby="help" aria-keyshortcuts="/">
-        <kbd aria-hidden="true">/</kbd>
+        <div class="search-line">
+          <input type="search" id="query" placeholder="搜索手册" autocomplete="off" spellcheck="false" maxlength="100" enterkeyhint="search" aria-controls="hits" aria-describedby="help" autofocus>
+          <button type="button" id="close" popovertarget="lookup" popovertargetaction="hide">取消</button>
+        </div>
         <span class="sr" id="help">输入关键词，用 Tab 键浏览结果，回车打开第一项，Esc 关闭搜索。</span>
         <span class="sr" role="status" id="status"></span>
         <div id="hits" hidden>
-          <div class="result-head"><span id="count"></span><button type="button" id="close">关闭</button></div>
+          <div class="result-head"><span id="count"></span></div>
           <ul id="matches"></ul>
         </div>
       </div>
-      <a class="desk" href="./desk/">电脑书桌 <span aria-hidden="true">↗</span></a>
     </div>
   </header>
 
   <main class="frame">
-    <h1>使用手册<i class="cursor" aria-hidden="true"></i></h1>
+    <h1>使用手册</h1>
 
     <div class="spread">
       <nav id="contents" aria-label="手册目录" tabindex="-1" popover="auto">

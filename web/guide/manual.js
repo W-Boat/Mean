@@ -31,12 +31,6 @@
     $('status').textContent = '';
   }
 
-  function dismiss() {
-    field.focus({ preventScroll: true });
-    field.select();
-    closeResults();
-  }
-
   function snippet(entry, words) {
     const line = entry.lines.find((part) => words.every((term) => normalize(part).includes(term))) ||
       entry.lines.find((part) => words.some((term) => normalize(part).includes(term))) || entry.lines[0];
@@ -70,7 +64,7 @@
       excerpt.textContent = snippet(entry, words);
       link.append(name, excerpt);
       link.addEventListener('click', () => {
-        closeResults();
+        search.hidePopover();
         entry.chapter.focus({ preventScroll: true });
       });
       li.append(link);
@@ -80,32 +74,27 @@
     popover.scrollTop = 0;
   }
 
-  search.hidden = false;
+  $('find').hidden = false;
+  search.addEventListener('toggle', event => {
+    if (event.newState === 'closed') closeResults();
+    else { field.select(); showResults(); }
+  });
   field.addEventListener('input', (event) => { if (!event.isComposing) showResults(); });
   field.addEventListener('compositionend', showResults);
   field.addEventListener('focus', showResults);
   field.addEventListener('click', showResults);
-  $('close').addEventListener('click', dismiss);
-  search.addEventListener('focusout', (event) => {
-    if (event.relatedTarget && !search.contains(event.relatedTarget)) closeResults();
-  });
-  document.addEventListener('pointerdown', (event) => {
-    if (!search.contains(event.target)) closeResults();
-  });
   document.addEventListener('keydown', (event) => {
     if (event.isComposing || event.keyCode === 229 || event.altKey || event.ctrlKey || event.metaKey) return;
     if (event.key === '/' && !event.target.closest('input,textarea,[contenteditable]')) {
       event.preventDefault();
+      search.showPopover();
       field.focus();
       field.select();
       showResults();
       return;
     }
     if (popover.hidden || !search.contains(event.target)) return;
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      dismiss();
-    } else if (event.key === 'Enter' && event.target === field) {
+    if (event.key === 'Enter' && event.target === field) {
       event.preventDefault();
       results.querySelector('a')?.click();
     } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
