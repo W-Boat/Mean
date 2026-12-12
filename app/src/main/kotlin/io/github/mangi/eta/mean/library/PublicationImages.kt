@@ -61,7 +61,7 @@ private fun PrintBlock.layout(width: Int): StaticLayout {
     return StaticLayout.Builder.obtain(styled, 0, styled.length, brush, width)
         .setAlignment(Layout.Alignment.ALIGN_NORMAL).setIncludePad(true)
         .setLineSpacing(if (type == BlockType.CODE) 7f else 16f, 1f)
-        .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE).build()
+        .setBreakStrategy(android.graphics.text.LineBreaker.BREAK_STRATEGY_SIMPLE).build()
 }
 
 private data class ImageSlice(
