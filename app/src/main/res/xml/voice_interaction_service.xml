@@ -2,7 +2,7 @@
 <voice-interaction-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:recognitionService="io.github.mangi.eta.agent.voice.EtaRecognitionService"
     android:sessionService="io.github.mangi.eta.agent.voice.EtaVoiceInteractionSessionService"
-    android:settingsActivity="io.github.mangi.eta.ui.MainActivity"
+    android:settingsActivity="io.github.mangi.eta.mean.shell.MeanActivity"
     android:supportsAssist="true"
     android:usesAssistData="true"
     android:usesAssistScreenshots="true"

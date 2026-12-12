@@ -5,7 +5,11 @@ import io.github.mangi.eta.agent.model.AgentToolDefinition
 import io.github.mangi.eta.agent.model.format.CitationSource
 import io.github.mangi.eta.agent.runtime.AgentRunController
 import io.github.mangi.eta.agent.runtime.AgentTokenUsage
+import io.github.mangi.eta.data.model.CustomBody
 import io.github.mangi.eta.data.provider.ProviderConnectionProfile
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 internal interface AgentProviderClient {
     val id: String
@@ -45,6 +49,8 @@ internal data class ProviderRequest(
     val sessionId: String = java.util.UUID.randomUUID().toString(),
     val purpose: ProviderRequestPurpose = ProviderRequestPurpose.CHAT,
     val toolResultImages: Map<String, List<AgentModelClient.ModelImage>> = emptyMap(),
+    /** Trusted per-request ceiling. Apply only after dropping untrusted body overrides. */
+    val outputLimit: Int? = null,
 ) {
     val effectiveConfig: AgentModelClient.ModelConfig get() {
         val connected = ProviderConnectionProfile.forAuthMode(config.authMode)?.let { profile ->
@@ -56,9 +62,28 @@ internal data class ProviderRequest(
                 apiKey = "",
             )
         } ?: config
-        return if (!purpose.allowsTools && purpose != ProviderRequestPurpose.COMPACTION) {
+        val safe = if (!purpose.allowsTools && purpose != ProviderRequestPurpose.COMPACTION) {
             connected.copy(hostedWebSearchEnabled = false, extraBodyJson = "", customBody = emptyList())
         } else connected
+        val requested = outputLimit?.takeIf { it > 0 } ?: return safe
+        val limit = minOf(requested, safe.knownMaxOutputTokens ?: requested)
+        // Codex rejects max_output_tokens. Its caller must enforce the local streaming limit.
+        if (ProviderConnectionProfile.forAuthMode(safe.authMode) == ProviderConnectionProfile.OPENAI_CODEX) {
+            return safe.copy(maxOutputTokens = limit)
+        }
+        val number = JsonPrimitive(limit)
+        val cap = when (ProviderClientFactory.getClient(safe).capabilities.endpoint) {
+            EndpointKind.CHAT_COMPLETIONS -> {
+                val official = safe.baseUrl.toHttpUrlOrNull()?.host == "api.openai.com"
+                CustomBody(if (official) "max_completion_tokens" else "max_tokens", number)
+            }
+            EndpointKind.RESPONSES -> CustomBody("max_output_tokens", number)
+            EndpointKind.GEMINI_INTERACTIONS -> CustomBody("generation_config", JsonObject(mapOf("max_output_tokens" to number)))
+            EndpointKind.GEMINI_GENERATE_CONTENT, EndpointKind.VERTEX_GENERATE_CONTENT ->
+                CustomBody("generationConfig", JsonObject(mapOf("maxOutputTokens" to number)))
+            EndpointKind.ANTHROPIC_MESSAGES -> CustomBody("max_tokens", number)
+        }
+        return safe.copy(maxOutputTokens = limit, customBody = safe.customBody + cap)
     }
 
     val effectiveTools: List<AgentToolDefinition> get() =

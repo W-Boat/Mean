@@ -7,6 +7,8 @@ import android.content.Intent
 import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.core.safeLogType
 import io.github.mangi.eta.data.repository.ScheduledTaskRepository
+import io.github.mangi.eta.mean.time.MeanNotice
+import io.github.mangi.eta.mean.time.MeanTime
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -26,6 +28,8 @@ internal class ScheduledTaskAlarmReceiver : BroadcastReceiver() {
         receiverScope.launch {
             try {
                 when (action) {
+                    MeanNotice.ALARM -> MeanTime.onDue(appContext)
+                    MeanNotice.SNOOZE, MeanNotice.DONE -> MeanTime.action(appContext, intent)
                     ScheduledTaskAlarmScheduler.ACTION_ALARM_FIRE -> {
                         ScheduledTaskRunner.onAlarmFired(appContext)
                     }
@@ -45,7 +49,7 @@ internal class ScheduledTaskAlarmReceiver : BroadcastReceiver() {
     }
 
     companion object {
-        const val ACTION_RUN_TASK_NOW = "io.github.mangi.eta.action.RUN_SCHEDULED_TASK_NOW"
+        const val ACTION_RUN_TASK_NOW = "io.github.wboat.mean.action.RUN_SCHEDULED_TASK_NOW"
         const val EXTRA_TASK_ID = "scheduled_task_id"
         private val receiverScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     }
@@ -71,6 +75,8 @@ internal class ScheduledTaskSystemReceiver : BroadcastReceiver() {
                     action == Intent.ACTION_TIMEZONE_CHANGED ||
                     action == AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED
                 ) {
+                    runCatching { MeanTime.restore(appContext, clockChange = recomputeAll) }
+                        .onFailure { AndroidAgentLogger.warn("Mean time reconcile: type=${it.safeLogType()}") }
                     ScheduledTaskRepository.reconcileAfterRestartOrClockChange(
                         recomputeAllSchedules = recomputeAll,
                         rescheduleAlarm = true,

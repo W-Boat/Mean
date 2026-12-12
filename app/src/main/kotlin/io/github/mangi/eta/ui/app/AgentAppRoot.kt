@@ -186,11 +186,17 @@ fun AgentAppRoot(
     onSpeechSettingsOpened: () -> Unit = {},
     onMcpServerHostOpened: () -> Unit = {},
     onAssistantConversationOpened: (Boolean) -> Unit = {},
+    settingsOnly: Boolean = false,
+    permissionsOnly: Boolean = false,
 ) {
     val context = LocalContext.current
     val resources = LocalResources.current
     val uiScope = rememberCoroutineScope()
-    val backStack = rememberNavBackStack<AppRoute>(AppRoute.Home)
+    val backStack = rememberNavBackStack<AppRoute>(when {
+        permissionsOnly -> AppRoute.Permissions
+        settingsOnly -> AppRoute.Settings
+        else -> AppRoute.Home
+    })
     val settingsDetailStack = rememberNavBackStack<AppRoute>()
     val navigator = remember(backStack) { AgentNavigator(backStack) }
     val detailNavigator = remember(settingsDetailStack) { AgentNavigator(settingsDetailStack) }

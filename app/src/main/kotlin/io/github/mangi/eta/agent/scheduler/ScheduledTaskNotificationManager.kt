@@ -63,6 +63,7 @@ internal object ScheduledTaskNotificationManager {
         }
         val contentIntent = buildOpenRunIntent(context, task.id, run.archiveConversationKey)
         val notification = Notification.Builder(context, CHANNEL_RESULTS)
+            .setVisibility(Notification.VISIBILITY_SECRET)
             .setSmallIcon(R.drawable.ic_notification)
             .setColor(BRAND_COLOR)
             .setContentTitle(task.name.ifBlank { context.getString(R.string.route_scheduled_tasks) })
@@ -101,6 +102,7 @@ internal object ScheduledTaskNotificationManager {
         }
         val contentIntent = buildOpenTaskDetailIntent(context, task.id)
         val notification = Notification.Builder(context, CHANNEL_ALERTS)
+            .setVisibility(Notification.VISIBILITY_SECRET)
             .setSmallIcon(R.drawable.ic_notification)
             .setColor(BRAND_COLOR)
             .setContentTitle(title)
@@ -141,6 +143,7 @@ internal object ScheduledTaskNotificationManager {
         )
         val detailIntent = buildOpenTaskDetailIntent(context, task.id)
         val notification = Notification.Builder(context, CHANNEL_ALERTS)
+            .setVisibility(Notification.VISIBILITY_SECRET)
             .setSmallIcon(R.drawable.ic_notification)
             .setColor(BRAND_COLOR)
             .setContentTitle(context.getString(R.string.scheduled_notification_gui_ready_title, task.name))

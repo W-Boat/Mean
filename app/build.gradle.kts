@@ -5,29 +5,24 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
-val releaseStoreFile = System.getenv("ETA_RELEASE_STORE_FILE")
-val releaseStorePassword = System.getenv("ETA_RELEASE_STORE_PASSWORD")
-val releaseKeyAlias = System.getenv("ETA_RELEASE_KEY_ALIAS")
-val releaseKeyPassword = System.getenv("ETA_RELEASE_KEY_PASSWORD")
-val hasReleaseSigning = listOf(
-    releaseStoreFile,
-    releaseStorePassword,
-    releaseKeyAlias,
-    releaseKeyPassword
-).all { !it.isNullOrBlank() }
-
 java {
     toolchain {
         languageVersion = JavaLanguageVersion.of(25)
     }
 }
 
-// CI 对非发版构建传入提交号，按 SemVer 构建元数据追加为 +<sha>，不影响版本先后；本地与发版构建不传
-val buildMetadata = providers.gradleProperty("eta.buildMetadata").orNull?.takeIf { it.isNotBlank() }
+// 只在远程验证时标记候选提交，校验过的 Release APK 由隔离的签名作业签发。
+val buildMetadata = providers.gradleProperty("mean.buildMetadata").orNull?.takeIf { it.isNotBlank() }
 require(buildMetadata == null || buildMetadata.matches(Regex("[0-9A-Za-z.-]+"))) {
-    "eta.buildMetadata 只能包含字母、数字、点和连字符"
+    "mean.buildMetadata 只能包含字母、数字、点和连字符"
 }
 val buildMetadataSuffix = buildMetadata?.let { "+$it" }.orEmpty()
+// 更新只指向实际构建此 APK 的个人仓库，禁止回落到上游或注入 URL/转义字符。
+val meanRepository = System.getenv("GITHUB_REPOSITORY").orEmpty().takeIf { path ->
+    path.matches(Regex("[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?/[A-Za-z0-9_.-]{1,100}")) &&
+        "--" !in path.substringBefore('/') && path.substringAfter('/') !in setOf(".", "..") &&
+        !path.equals("Mangi-11/Eta", ignoreCase = true)
+}.orEmpty()
 
 android {
     namespace = "io.github.mangi.eta"
@@ -39,7 +34,9 @@ android {
     ndkVersion = libs.versions.ndk.get()
 
     defaultConfig {
-        applicationId = "io.github.mangi.eta"
+        applicationId = "io.github.wboat.mean"
+        buildConfigField("String", "MEAN_REPOSITORY", "\"$meanRepository\"")
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         minSdk = 34
         targetSdk = 37
         // versionCode 规则：yyyyMMdd + 两位当日序号（01 起），发版时随 versionName 一起手动递增。
@@ -52,17 +49,6 @@ android {
         }
     }
 
-    signingConfigs {
-        if (hasReleaseSigning) {
-            create("release") {
-                storeFile = file(requireNotNull(releaseStoreFile))
-                storePassword = releaseStorePassword
-                keyAlias = releaseKeyAlias
-                keyPassword = releaseKeyPassword
-            }
-        }
-    }
-
     buildTypes {
         debug {
             // 版本名带构建类型标记，设置页与 APK 文件名据此区分 Debug 包
@@ -72,7 +58,8 @@ android {
         }
         release {
             versionNameSuffix = buildMetadataSuffix
-            signingConfig = signingConfigs.findByName("release")
+            // 不把个人签名密钥交给 Gradle、构建插件或测试进程。
+            signingConfig = null
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
@@ -117,7 +104,10 @@ android {
 
     lint {
         abortOnError = true
-        checkReleaseBuilds = false
+        checkReleaseBuilds = true
+        htmlReport = true
+        xmlReport = true
+        sarifReport = true
         // versionCode 采用日期编码，已发布值只能递增；上限 2100000000 足够覆盖到 2099 年。
         disable += "HighAppVersionCode"
     }
@@ -146,12 +136,14 @@ androidComponents {
     onVariants { variant ->
         // 文件名只取 versionName：构建类型标记与 CI 构建元数据都由 versionNameSuffix 带出
         variant.outputs.forEach { output ->
-            output.outputFileName.set(output.versionName.map { "Eta-v$it.apk" })
+            output.outputFileName.set(output.versionName.map { "Mean-v$it.apk" })
         }
     }
 }
 
 dependencies {
+    lintChecks(project(":mean-lint"))
+    implementation(libs.mlkit.ocr)
     coreLibraryDesugaring(libs.desugar.jdk.libs.nio)
     implementation(libs.jsoup)
     implementation(libs.commons.compress)
@@ -204,4 +196,13 @@ dependencies {
     testImplementation(libs.json)
     testImplementation(libs.room.testing)
     testImplementation(libs.robolectric)
+
+    androidTestImplementation(libs.junit)
+    androidTestImplementation(libs.androidx.test.core)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.rules)
+    androidTestImplementation(libs.androidx.test.junit)
+    androidTestImplementation(libs.androidx.test.uiautomator)
+    androidTestImplementation(libs.compose.test.junit)
+    debugImplementation(libs.compose.test.manifest)
 }

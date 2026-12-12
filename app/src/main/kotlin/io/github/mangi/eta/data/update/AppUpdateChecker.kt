@@ -24,8 +24,12 @@ internal data class AppLatestRelease(
 internal object AppUpdateChecker {
 
     fun fetchLatest(): AppLatestRelease {
+        val repo = io.github.mangi.eta.BuildConfig.MEAN_REPOSITORY
+        if (repo.isBlank() || repo.equals("Mangi-11/Eta", ignoreCase = true)) {
+            throw IOException(AppStrings.get(R.string.mean_no_updates, "Mean updates are not configured"))
+        }
         val request = Request.Builder()
-            .url(LATEST_RELEASE_URL)
+            .url("https://api.github.com/repos/$repo/releases/latest")
             .header("Accept", "application/vnd.github+json")
             .header("User-Agent", USER_AGENT)
             .build()
@@ -87,6 +91,5 @@ internal object AppUpdateChecker {
         .readTimeout(8, TimeUnit.SECONDS)
         .build()
 
-    private const val LATEST_RELEASE_URL = "https://api.github.com/repos/Mangi-11/Eta/releases/latest"
-    private const val USER_AGENT = "Eta-Update-Checker"
+    private const val USER_AGENT = "Mean-Update-Checker"
 }

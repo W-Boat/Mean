@@ -1,0 +1,71 @@
+name: Mean ARM64 Test Lab
+description: 校验真机目录、执行远程矩阵并收集可追溯结果
+inputs:
+  mode:
+    description: instrumentation 或 robo
+    required: true
+  project:
+    description: 启用了 Firebase Test Lab 的 GCP 项目 ID
+    required: true
+  bucket:
+    description: 结果存储桶名称，不含 gs://
+    required: true
+  devices:
+    description: 以逗号分隔的 modelId:versionId 真机清单
+    required: true
+  provider:
+    description: Workload Identity Provider 资源名
+    required: true
+  account:
+    description: Test Lab 服务账号邮箱
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: 确认真机授权配置和候选版本
+      shell: bash
+      env:
+        PROJECT: ${{ inputs.project }}
+        BUCKET: ${{ inputs.bucket }}
+        DEVICES: ${{ inputs.devices }}
+        WIF: ${{ inputs.provider }}
+        ACCOUNT: ${{ inputs.account }}
+      run: |
+        set -euo pipefail
+        [[ -n "$PROJECT" && -n "$BUCKET" && -n "$DEVICES" && -n "$WIF" && -n "$ACCOUNT" ]] || {
+          echo '::error::mean-devices 缺少 Firebase 真机配置。请参阅 .github/RELEASING.md，当前提交未获真机通过记录。'
+          exit 1
+        }
+        cd candidate
+        [[ "$(<COMMIT)" == "$GITHUB_SHA" ]]
+        sha256sum --check SHA256SUMS
+    - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
+      with:
+        workload_identity_provider: ${{ inputs.provider }}
+        service_account: ${{ inputs.account }}
+        project_id: ${{ inputs.project }}
+    - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db
+    - name: 运行远程真机矩阵
+      shell: bash
+      env:
+        PROJECT: ${{ inputs.project }}
+        BUCKET: ${{ inputs.bucket }}
+        DEVICES: ${{ inputs.devices }}
+        MODE: ${{ inputs.mode }}
+      run: bash "$GITHUB_ACTION_PATH/run.sh"
+    - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      if: always()
+      with:
+        name: test-lab-${{ inputs.mode }}-${{ github.sha }}
+        path: |
+          evidence/selection.jsonl
+          evidence/run.log
+          evidence/**/*.xml
+          evidence/**/*.mp4
+          evidence/**/*.png
+          evidence/**/*.jpg
+          evidence/**/*.json
+          evidence/**/*.csv
+        if-no-files-found: warn
+        retention-days: 14
+        overwrite: true

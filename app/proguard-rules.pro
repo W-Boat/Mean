@@ -63,6 +63,11 @@
 # 保留源码与行号属性，便于使用 release mapping 还原线上堆栈。
 -keepattributes SourceFile,LineNumberTable
 
+# Desk is created by the AndroidViewModel factory through its Application constructor.
+-keepclassmembers class io.github.mangi.eta.mean.shell.Desk {
+    public <init>(android.app.Application);
+}
+
 # app_process 通过固定类名启动受控的一方应用与虚拟屏操作入口。
 -keep class io.github.mangi.eta.agent.phone.PhoneCommandMain {
     public static void main(java.lang.String[]);

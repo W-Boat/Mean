@@ -1,5 +1,5 @@
-name: 配置 Eta 构建环境
-description: 安装 JDK、Gradle 与 Android SDK，供 PR Check 和 Eta Build 共用
+name: 配置 Mean 验证环境
+description: 为远程验证的无签名作业安装 JDK、Gradle、Android SDK 与 NDK
 
 runs:
   using: composite
@@ -22,6 +22,9 @@ runs:
         packages: ""
         log-accepted-android-sdk-licenses: false
 
-    - name: 安装 Android SDK 37.2
+    - name: 安装 Android SDK 37.2 与项目指定 NDK
       shell: bash
-      run: sdkmanager --channel=3 "platforms;android-37.2"
+      run: |
+        set -euo pipefail
+        ndk=$(python3 -c 'import tomllib; print(tomllib.load(open("gradle/libs.versions.toml", "rb"))["versions"]["ndk"])')
+        sdkmanager --channel=3 "platforms;android-37.2" "ndk;$ndk" "build-tools;36.0.0"

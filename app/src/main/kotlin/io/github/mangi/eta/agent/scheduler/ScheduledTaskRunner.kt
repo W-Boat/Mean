@@ -24,6 +24,7 @@ import io.github.mangi.eta.data.model.ScheduledTaskSessionMode
 import io.github.mangi.eta.data.model.ScheduledTaskTriggerSource
 import io.github.mangi.eta.data.repository.RuntimeConfigRepository
 import io.github.mangi.eta.data.repository.ScheduledTaskRepository
+import io.github.mangi.eta.mean.time.MeanTime
 import io.github.mangi.eta.ui.MainActivity
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -156,6 +157,12 @@ internal object ScheduledTaskRunner {
     ): Boolean {
         val startedAt = System.currentTimeMillis()
         val runId = "sched-${UUID.randomUUID()}"
+        if (kotlinx.coroutines.withContext(Dispatchers.IO) { MeanTime.offline(context) }) {
+            if (advanceSchedule) {
+                recordSkippedAndAdvance(context, task, triggerSource, scheduledForAt, "离线模式，跳过本次模型任务")
+            }
+            return false
+        }
 
         // 若上次运行仍在进行，记为跳过并推进下次排期，防止重叠并发。
         if (activeByTaskId.containsKey(task.id)) {
@@ -396,6 +403,7 @@ internal object ScheduledTaskRunner {
             }
         }
         val runResult = try {
+            if (MeanTime.offline(context)) error("离线模式，已停止本次模型任务")
             AgentRuntimeClient(context, AndroidAgentLogger).run(request) { _ -> }
         } finally {
             watchdog.cancel()

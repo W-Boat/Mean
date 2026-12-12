@@ -1,0 +1,10 @@
+<resources>
+    <color name="mean_paper">#F8F7F3</color>
+    <string name="mean_no_updates" translatable="false">此安装包未配置 Mean 更新仓库</string>
+    <string name="mean_editor" translatable="false">Mean 纸面</string>
+    <string name="mean_sheet" translatable="false">上滑展开伙伴面板，向下深拉进入独写</string>
+    <string name="mean_library" translatable="false">文稿与作品</string>
+    <string name="mean_tasks" translatable="false">任务与约定</string>
+    <string name="mean_settings" translatable="false">纸面与交互</string>
+    <string name="mean_mind" translatable="false">人格与记忆</string>
+</resources>

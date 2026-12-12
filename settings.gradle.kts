@@ -22,5 +22,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Eta"
-include(":app")
+rootProject.name = "Mean"
+include(":app", ":mean-lint")

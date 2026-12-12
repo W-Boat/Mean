@@ -1,0 +1,176 @@
+package io.github.mangi.eta.mean.editor
+
+import java.util.ArrayDeque
+
+/** All offsets refer to the original UTF-16 source, even when a mark has no visible width. */
+internal data class EditorEdit(
+    val text: String,
+    val selection: Int,
+    val start: Int,
+    val before: Int,
+    val count: Int,
+    val composing: Boolean,
+    val pasted: Boolean,
+    val selectionStart: Int = selection,
+    val history: Boolean = false,
+)
+
+internal enum class ReplyGesture { OPEN, MENU, ACCEPT, RETRY, DELETE, LIKE, COLLECT }
+internal enum class Departure { DISSOLVE, REWIND, DUST, SHATTER, INK }
+
+internal data class PaperStyle(
+    val background: Int = 0xfff8f7f3.toInt(),
+    val ink: Int = 0xff292925.toInt(),
+    val accent: Int = 0xff53766d.toInt(),
+    val fontSize: Float = 18f,
+    val lineHeight: Float = 1.75f,
+    val margin: Float = 24f,
+    val shortcuts: Boolean = true,
+    val typewriter: Boolean = false,
+    val focusParagraph: Boolean = false,
+    val reduceMotion: Boolean = false,
+    val serif: Boolean = false,
+    val showReplies: Boolean = true,
+    val indent: Int = 0,
+    val paragraphGap: Float = 0f,
+    val fontFamily: String = "",
+    val departure: Departure? = null,
+    val markdown: Boolean = true,
+    val autoPairs: Boolean = true,
+    val breathMillis: Int = 1900,
+)
+
+internal data class Caret(val start: Int, val end: Int = start) {
+    val left get() = minOf(start, end)
+    val right get() = maxOf(start, end)
+    fun bounded(length: Int) = Caret(start.coerceIn(0, length), end.coerceIn(0, length))
+}
+
+/** One reversible splice. Neither the native selection handles nor reply streams enter history. */
+internal data class Splice(
+    val start: Int,
+    val removed: String,
+    val inserted: String,
+    val from: Caret,
+    val to: Caret,
+) {
+    fun inverse() = Splice(start, inserted, removed, to, from)
+    fun applyTo(source: String): String = source.replaceRange(start, start + removed.length, inserted)
+
+    companion object {
+        // Prefer the actual IME offset over longest-prefix diff when equal characters repeat.
+        fun between(old: String, new: String, from: Caret, to: Caret, hint: Int = Int.MAX_VALUE): Splice {
+            val n = minOf(old.length, new.length)
+            var a = 0
+            if (hint in 0..n && old.regionMatches(0, new, 0, hint)) a = hint
+            else while (a < n && old[a] == new[a]) a++
+            var suffix = 0
+            while (suffix < n - a && old[old.lastIndex - suffix] == new[new.lastIndex - suffix]) suffix++
+            while (a < n - suffix && old[a] == new[a]) a++
+            if (a > 0 && a < old.length && old[a].isLowSurrogate() && old[a - 1].isHighSurrogate()) a--
+            if (suffix > 0 && old[old.length - suffix].isLowSurrogate()) suffix--
+            return Splice(a, old.substring(a, old.length - suffix), new.substring(a, new.length - suffix), from, to)
+        }
+    }
+}
+
+internal class EditHistory(private val maxChars: Int = 1_500_000, private val maxOperations: Int = 250) {
+    private val past = ArrayDeque<Splice>()
+    private val future = ArrayDeque<Splice>()
+    private var chars = 0
+    private fun size(op: Splice) = op.removed.length + op.inserted.length
+    fun clear() { past.clear(); future.clear(); chars = 0 }
+    fun record(op: Splice) {
+        if (op.inserted == op.removed) return
+        future.clear()
+        past.addLast(op)
+        chars += size(op)
+        while (past.size > 1 && (past.size > maxOperations || chars > maxChars)) chars -= size(past.removeFirst())
+    }
+
+    fun take(redo: Boolean, source: String): Splice? {
+        val op = (if (redo) future else past).pollLast() ?: return null
+        val delta = if (redo) op else op.inverse()
+        if (!source.regionMatches(delta.start, delta.removed, 0, delta.removed.length)) {
+            clear()
+            return null
+        }
+        if (redo) { past.addLast(op); chars += size(op) }
+        else { future.addLast(op); chars -= size(op) }
+        return delta
+    }
+}
+
+internal fun CharSequence.lineBegin(at: Int): Int = lastIndexOf('\n', at.coerceIn(0, length) - 1) + 1
+internal fun CharSequence.lineLimit(at: Int): Int = indexOf('\n', at.coerceIn(0, length)).let { if (it < 0) length else it }
+
+internal object WritingRules {
+    private val pairs = mapOf(
+        '(' to ')', '[' to ']', '{' to '}', '（' to '）', '【' to '】', '“' to '”', '‘' to '’',
+        '《' to '》', '〈' to '〉', '「' to '」', '『' to '』', '"' to '"',
+    )
+    private val bullet = Regex("^(\\s*)([-+*] |[0-9]{1,8}[.)] |> )(\\[[xX ]\\] )?(.*)$")
+    val heading = Regex("^(#{1,6})[ \\t]+")
+
+    /** Called for a single committed character only. Never infer control keys from paste or preedit. */
+    fun completion(text: String, at: Int, char: Char, style: PaperStyle): Splice? {
+        if (at !in 1..text.length || text[at - 1] != char) return null
+        val caret = Caret(at)
+        fun extra(value: String, advance: Int = 0) = Splice(at, "", value, caret, Caret(at + advance))
+        if (style.markdown && char == '\n') {
+            val start = text.lineBegin(at - 1)
+            val previous = text.substring(start, at - 1)
+            val tail = text.substring(at, text.lineLimit(at))
+            if (previous.trimStart().startsWith("```") && tail.startsWith("```")) return extra("\n")
+            val match = if (insideFence(text, start)) null else bullet.matchEntire(previous)
+            if (match != null) {
+                val (indent, marker, task, body) = match.destructured
+                if (body.isBlank() && tail.isBlank()) return Splice(start, previous + "\n", "", caret, Caret(start))
+                val prefix = if (marker.first().isDigit()) {
+                    (marker.dropLast(2).toInt() + 1).toString() + marker.takeLast(2)
+                } else marker
+                val continuation = indent + prefix + if (task.isEmpty()) "" else "[ ] "
+                return extra(continuation, continuation.length)
+            }
+            val indent = previous.takeWhile { it == ' ' || it == '\t' }
+            if (indent.isNotEmpty() && indent != previous) return extra(indent, indent.length)
+        }
+        if (!style.autoPairs) return null
+        if (char in pairs.values && text.getOrNull(at) == char) return Splice(at, "$char", "", caret, caret)
+        if (style.markdown && char == '`' && at >= 3 && text.regionMatches(at - 3, "```", 0, 3) &&
+            text.lineBegin(at) == at - 3 && text.lineLimit(at) == at && !insideFence(text, at - 3)) {
+            return extra("```")
+        }
+        val close = pairs[char] ?: return null
+        if (text.getOrNull(at)?.isLetterOrDigit() == true || text.getOrNull(at) == close) return null
+        if (char == '"' && text.getOrNull(at - 2)?.isLetterOrDigit() == true) return null
+        return extra(close.toString())
+    }
+
+    fun pairedAt(source: CharSequence, at: Int): Boolean = at in 1 until source.length && pairs[source[at - 1]] == source[at]
+
+    fun insideFence(text: CharSequence, at: Int): Boolean {
+        var inside = false
+        var offset = 0
+        while (offset < at) {
+            val mark = text.indexOf("```", offset)
+            if (mark < 0 || mark >= at) break
+            if (mark == 0 || text[mark - 1] == '\n') inside = !inside
+            offset = mark + 3
+        }
+        return inside
+    }
+
+    fun moveLine(source: String, caret: Caret, up: Boolean): Splice? {
+        val start = source.lineBegin(caret.left)
+        val end = source.lineLimit(caret.right)
+        if (up && start == 0 || !up && end == source.length) return null
+        val before = if (up) source.lineBegin(start - 1) else start
+        val after = if (up) end else source.lineLimit(end + 1)
+        val adjacent = if (up) source.substring(before, start - 1) else source.substring(end + 1, after)
+        val body = source.substring(start, end)
+        val updated = if (up) "$body\n$adjacent" else "$adjacent\n$body"
+        val distance = if (up) before - start else after - end
+        return Splice(before, source.substring(before, after), updated, caret, Caret(caret.start + distance, caret.end + distance))
+    }
+}
