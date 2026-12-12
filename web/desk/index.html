@@ -28,21 +28,23 @@
   <noscript>请允许浏览器运行本站的 JavaScript 模块，以使用书桌。</noscript>
   <div id="desk">
     <header class="mast">
-      <div class="brandline">
-        <button id="browse" class="icon" aria-controls="library" aria-label="文稿目录" title="文稿目录"><svg><use href="#s-list"/></svg></button>
-        <a class="brand" href="../index.html" target="_blank" rel="noopener noreferrer" aria-label="Mean 使用手册"><span class="logo" aria-hidden="true"></span>Mean</a><span class="brand-sub">书桌</span>
-      </div>
-      <nav aria-label="文稿与连接">
+      <button id="handle" aria-expanded="false" aria-controls="tools" aria-label="展开工具" title="展开工具 · Ctrl + /"><i></i></button>
+      <nav id="tools" aria-label="文稿与连接" hidden>
+        <button id="browse" aria-controls="library" aria-label="文稿目录" title="文稿目录"><svg><use href="#s-list"/></svg>文稿</button>
+        <button id="add-title">标题</button>
+        <button id="mode"><svg><use href="#s-read"/></svg>阅读</button>
+        <button id="duplicate" title="在浏览器中另存可编辑的副本" hidden><svg><use href="#s-copy"/></svg>另存副本</button>
+        <button id="expand" aria-label="全屏阅读" title="全屏阅读" class="icon"><svg><use href="#s-expand"/></svg></button>
         <button id="link" class="link"><span class="lamp"></span><span id="link-label">本地</span></button>
         <button id="chat-toggle" aria-label="对话" aria-controls="conversation" aria-expanded="false" hidden><svg><use href="#s-chat"/></svg><span>对话</span></button>
-        <button id="export" class="primary" aria-label="导出"><svg><use href="#s-out"/></svg><span>导出</span></button>
+        <button id="export" aria-label="导出"><svg><use href="#s-out"/></svg><span>导出</span></button>
       </nav>
     </header>
     <div class="workspace">
       <button class="veil" id="veil" hidden aria-label="收起侧栏"></button>
-      <aside id="library" aria-label="文稿目录">
+      <aside id="library" aria-label="文稿目录" hidden>
         <div class="shelf-top">
-          <div class="row space"><h2>文稿</h2><button data-close-panel class="icon small-only" aria-label="关闭目录"><svg><use href="#s-close"/></svg></button></div>
+          <div class="row space"><h2>文稿</h2><button data-close-panel class="icon" aria-label="关闭目录"><svg><use href="#s-close"/></svg></button></div>
           <div class="row create">
             <button id="new"><svg><use href="#s-write"/></svg>新建</button>
             <button id="import"><svg><use href="#s-in"/></svg>导入</button>
@@ -63,18 +65,11 @@
         </div>
       </aside>
       <main id="page">
-        <div class="paper-head row space">
-          <div id="paper-meta" class="subtle"></div>
-          <div class="row">
-            <button id="duplicate" title="在浏览器中另存可编辑的副本" hidden><svg><use href="#s-copy"/></svg>另存副本</button>
-            <button id="mode"><svg><use href="#s-read"/></svg>阅读</button>
-            <button id="expand" aria-label="全屏阅读" title="全屏阅读" class="icon"><svg><use href="#s-expand"/></svg></button>
-          </div>
-        </div>
+        <div id="paper-meta" class="subtle" hidden></div>
         <div id="editor" class="paper">
-          <input id="title" maxlength="256" placeholder="无题" aria-label="文稿标题" autocomplete="off" spellcheck="false">
+          <input id="title" maxlength="256" placeholder="标题" aria-label="文稿标题" autocomplete="off" spellcheck="false" hidden>
           <div id="writing">
-            <textarea id="body" aria-label="Markdown 正文" placeholder="写下第一行…" autocomplete="off" autocorrect="off" spellcheck="false"></textarea>
+            <textarea id="body" aria-label="Markdown 正文" autocomplete="off" autocorrect="off" spellcheck="false"></textarea>
             <div id="mirror" aria-hidden="true"><span id="prefix"></span><span id="caret"></span><span id="suffix"></span></div>
           </div>
         </div>

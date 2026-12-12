@@ -10,6 +10,9 @@
   const popover = $('hits');
   const results = $('matches');
   const nav = $('contents');
+  nav.addEventListener('click', event => {
+    if (event.target.closest('a')) nav.hidePopover?.();
+  });
   const normalize = (value) => value.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
   const text = (element) => element.textContent.replace(/\s+/g, ' ').trim();
   const index = chapters.map((chapter) => {

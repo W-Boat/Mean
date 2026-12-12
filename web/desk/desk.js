@@ -79,11 +79,29 @@ function compactShelf() {
   }
 }
 
-function panel(name, open) {
-  if (open && narrow.matches) el(name === 'library' ? 'conversation' : 'library').hidden = true
-  if (!open && name === 'conversation' && !small.matches && narrow.matches && !el(name).hidden) {
-    el('library').hidden = false
+function showTools(open) {
+  el('tools').hidden = !open
+  el('desk').classList.toggle('tools-open', open)
+  el('handle').setAttribute('aria-expanded', String(open))
+  el('handle').setAttribute('aria-label', open ? '收起工具' : '展开工具')
+  if (!open) {
+    el('library').hidden = el('conversation').hidden = true
+    syncPanels()
+    if (!el('title').value) el('title').hidden = true
   }
+  requestAnimationFrame(syncCaret)
+}
+el('handle').onclick = () => showTools(el('tools').hidden)
+el('add-title').onclick = () => {
+  el('title').hidden = false
+  el('title').focus()
+}
+el('title').onkeydown = event => {
+  if (!event.isComposing && event.key === 'Enter') { event.preventDefault(); el('body').focus() }
+}
+function panel(name, open) {
+  if (open) showTools(true)
+  if (open && narrow.matches) el(name === 'library' ? 'conversation' : 'library').hidden = true
   el(name).hidden = !open
   syncPanels()
 }
@@ -100,7 +118,7 @@ function collapse() {
 }
 function resizePanels() {
   if (small.matches) collapse()
-  else panel('library', !narrow.matches || el('conversation').hidden)
+  else syncPanels()
   syncCaret()
 }
 small.addEventListener('change', resizePanels)
@@ -243,6 +261,7 @@ async function openPaper(paper) {
   el('context-label').hidden = !mobile
   el('context-title').textContent = mobile ? `《${paperTitle(active)}》` : ''
   el('title').value = mobile ? '' : active.title
+  el('title').hidden = !el('title').value
   el('body').value = mobile ? '' : active.text
   el('body').scrollTop = 0; el('body').setSelectionRange(0, 0)
   el('reader').scrollTop = 0
@@ -284,6 +303,7 @@ function render() {
 }
 
 function setReading(value) {
+  el('add-title').hidden = value
   reading = value || active.source === 'phone'
   el('editor').hidden = reading
   el('reader').hidden = !reading
@@ -614,10 +634,12 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape') {
     if (full) leaveFull()
     else if (!el('conversation').hidden) panel('conversation', false)
-    else if (small.matches) collapse()
+    else if (!el('library').hidden) panel('library', false)
+    else if (!el('tools').hidden) { showTools(false); (reading ? el('reader') : body).focus() }
     return
   }
   if (full || !(e.ctrlKey || e.metaKey)) return
+  if (e.key === '/') { e.preventDefault(); showTools(el('tools').hidden); el('handle').focus() }
   if (e.key.toLowerCase() === 'k') { e.preventDefault(); panel('library', true); el('query').focus(); el('query').select() }
   if (e.key.toLowerCase() === 's') { e.preventDefault(); exportDialog() }
 })
