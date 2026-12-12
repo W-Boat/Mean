@@ -29,7 +29,7 @@
     if (!Object.prototype.hasOwnProperty.call(pages, route)) route = 'home';
     const home = route === 'home';
     document.body.dataset.route = route;
-    $('#open-chat').hidden = !home;
+    $('#paper-name').hidden = $('#settings').hidden = !home;
     $('#back').hidden = home;
     $('#back').dataset.value = route === 'context' ? 'chat' : 'home';
     $('#back').setAttribute('aria-label', route === 'context' ? '返回提问' : '返回首页');
@@ -75,7 +75,7 @@
   }
 
   function updateComposer() {
-    ask.disabled = !draft.value.trim() || state.offline || Boolean(state.reply?.streaming);
+    ask.disabled = !draft.value.trim() || sentQuestion !== undefined || Boolean(state.reply?.streaming);
     draft.rows = 1;
     // A short panel still leaves room for the answer and the send control.
     if (draft.clientHeight && draft.scrollHeight > draft.clientHeight + 1) {
@@ -86,6 +86,7 @@
   function submit() {
     if (ask.disabled) return;
     sentQuestion = draft.value;
+    ask.disabled = true;
     send('ask', sentQuestion);
   }
 
@@ -98,7 +99,7 @@
       conversation.scrollTop = 0;
       $('#history').open = false;
     }
-    const notice = state.offline ? '完全离线中，联网回答已暂停。' :
+    const notice = state.offline ? '完全离线。仍可安排本地提醒。' :
       state.quiet ? '独写中，自动回应和学习已暂停。' : '';
     const hint = state.alias ? `也可以在纸上输入 ${state.alias} 提问。` : '在这里提问，回答会留在本稿中。';
     text('#chat-note', notice || (state.hide ? '回答已隐藏，可在设置中恢复显示。' : reply ? '' : hint));
@@ -120,7 +121,7 @@
     ask.hidden = Boolean(reply?.streaming);
     stop.hidden = !ask.hidden;
     draft.placeholder = reply && state.contextHistory && !state.quiet ? '继续追问…' : '写下问题…';
-    ask.disabled = !draft.value.trim() || state.offline || ask.hidden;
+    ask.disabled = !draft.value.trim() || sentQuestion !== undefined || ask.hidden;
     if (follow) conversation.scrollTop = conversation.scrollHeight;
   }
 
@@ -146,11 +147,14 @@
     try { next = JSON.parse(event.data); } catch { return; }
     if (next?.ack === 'ask') {
       // A later keystroke belongs to the next question, even if the host was slow.
-      if (draft.value === sentQuestion) {
-        draft.value = '';
-        updateComposer();
-      }
+      if (draft.value === sentQuestion) draft.value = '';
       sentQuestion = undefined;
+      updateComposer();
+      return;
+    }
+    if (next?.retry === 'ask') {
+      sentQuestion = undefined;
+      updateComposer();
       return;
     }
     if (typeof next?.paperId !== 'string' || !Number.isFinite(next.command) ||
@@ -160,6 +164,7 @@
     const newPaper = previous?.paperId !== state.paperId;
     const navigated = previous?.command !== state.command;
     document.documentElement.classList.toggle('dark', Boolean(state.dark));
+    document.documentElement.dataset.theme = String(state.theme);
     document.documentElement.classList.toggle('still', !state.motion);
     document.body.hidden = false;
     if (newPaper) {
@@ -171,9 +176,8 @@
     text('#chat-label', state.reply ? '查看回答' : '提问');
     text('#preview', state.reply?.text?.slice(0, 120) || state.reply?.error || state.reply?.question?.slice(0, 120) ||
       draft.value.slice(0, 120) || (state.alias ? `在纸上输入 ${state.alias} 也可提问` : '写下问题…'));
-    text('#recent-title', state.recent[0]?.title || '');
-    text('#task-title', state.tasks[0]?.title || '');
-    text('#mode', [state.quiet && '独写', state.offline && '完全离线'].filter(Boolean).join(' · '));
+    text('#sheet', state.paperTitle || (state.paperLength ? '当前文稿' : '新纸'));
+    text('#mode', state.quiet ? '独写' : state.offline ? '完全离线' : '');
     if (newPaper || JSON.stringify(previous.recent) !== JSON.stringify(state.recent)) filterLibrary();
     if (newPaper || JSON.stringify(previous.tasks) !== JSON.stringify(state.tasks)) {
       $('#empty-tasks').hidden = state.tasks.length > 0;

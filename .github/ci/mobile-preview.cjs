@@ -24,7 +24,7 @@ module.exports = async function mobilePreview(browser, dir, errors) {
     await page.goto('https://mean.invalid/mobile/index.html')
     await page.evaluate(({dark}) => {
       const link = new MessageChannel()
-      const state = {paperId:'sheet-1',route:'home',command:1,dark,motion:!dark,quiet:false,offline:false,
+      const state = {paperId:'sheet-1',paperTitle:'写在海风里',paperLength:84,route:'home',command:1,dark,motion:!dark,quiet:false,offline:false,
         font:18,spacing:1.75,theme:0,focusChat:false,alias:'@',draft:'',reply:null,recent:[],tasks:[],replies:[],files:0,
         contextBook:true,contextHistory:true,contextLocal:true,breathing:true,autoPairs:true,markdown:true,shortcuts:true,hide:false}
       const send = value => link.port1.postMessage(JSON.stringify(value))
@@ -40,6 +40,9 @@ module.exports = async function mobilePreview(browser, dir, errors) {
             {id:'sheet-3',title:'深夜的旧车站',detail:'星期一 · 2,467 字'}] : []
           state.tasks = cmd.value === 'tasks' ? [{id:'task-1',title:'读完这一章',detail:'明天 08:30'}] : []
           send(state)
+        } else if (cmd.action === 'stop') {
+          state.reply.streaming = false
+          send(state)
         } else if (cmd.action === 'ask') {
           send({ack:'ask'})
           state.reply = {id:'answer-1',question:cmd.value,text:'把远处的声音写进来。\n\n风从窗缝里钻进来，桌上的信纸轻轻翻过一页。',error:'',streaming:false,accepted:false,stale:false}
@@ -50,6 +53,10 @@ module.exports = async function mobilePreview(browser, dir, errors) {
         }
       }
       window.postMessage('mean:bind',location.origin,[link.port2])
+      window.simulateStream = () => {
+        state.reply.streaming = true
+        send(state)
+      }
       send(state)
     }, {dark})
     const shot = async route => {
@@ -63,14 +70,22 @@ module.exports = async function mobilePreview(browser, dir, errors) {
       await page.locator(`body[data-route="${route}"]`).waitFor()
     }
     await page.waitForFunction(() => window.received.some(cmd => cmd.action === 'ready'))
+    if (!dark) await page.setViewportSize({width,height:340})
     await shot('home')
+    if (!dark) await page.setViewportSize({width,height})
     await go('chat')
     await page.fill('#draft','怎么把这个夜晚写得安静一点？')
     await page.click('[data-action="ask"]')
     await page.waitForFunction(() => document.querySelector('#answer').textContent.includes('把远处的声音写进来'))
     assert.equal(await page.inputValue('#draft'),'')
     await shot('chat')
-    await go('context'); await shot('context'); await go('chat'); await go('home')
+    await page.evaluate(() => window.simulateStream())
+    await page.click('[data-action="stop"]')
+    await page.locator('[data-action="stop"]').waitFor({state:'hidden'})
+    await page.fill('#draft', '下一句，先留在这里。')
+    await go('context'); await shot('context'); await go('chat')
+    assert.equal(await page.inputValue('#draft'), '下一句，先留在这里。')
+    await go('home')
     await go('library'); await shot('library')
     await page.fill('#search', '海风')
     assert.equal(await page.locator('[data-action="load"]').count(),1)

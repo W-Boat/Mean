@@ -159,8 +159,17 @@ function collapse() {
 }
 const foot = document.querySelector('.paper-foot')
 function resizePanels() {
-  if (small.matches) document.querySelector('.mast').append(foot)
-  else el('exit').before(foot)
+  const remove = el('remove-local')
+  if (small.matches) {
+    document.querySelector('.mast').append(foot)
+    document.querySelector('.shelf-foot .row').append(remove)
+    remove.textContent = '移除当前文稿'
+  } else {
+    el('exit').before(foot)
+    el('count').after(remove)
+    remove.textContent = '移除'
+  }
+  if (active?.source === 'local') el('persistence').textContent = small.matches ? '仅此标签页保留，离开前请导出' : browserOnly
   if (narrow.matches && !el('library').hidden && !el('conversation').hidden) {
     el(el('conversation').contains(document.activeElement) ? 'library' : 'conversation').hidden = true
   }
@@ -334,7 +343,7 @@ async function openPaper(paper) {
   el('reader').scrollTop = 0
   el('paper-meta').textContent = [active.book, active.chapter > 0 && `第 ${active.chapter} 章`,
     active.updatedAt && stamp.format(active.updatedAt)].filter(Boolean).join('   /   ')
-  el('persistence').textContent = mobile ? '手机文稿 · 只读' : browserOnly
+  el('persistence').textContent = mobile ? '手机文稿 · 只读' : small.matches ? '仅此标签页保留，离开前请导出' : browserOnly
   el('remove-local').hidden = mobile
   el('duplicate').hidden = !mobile
   el('mode').hidden = mobile

@@ -1,12 +1,12 @@
 :root {
   color-scheme: light;
-  --paper: #fff;
-  --ink: #191919;
+  --paper: #f8f8f9;
+  --ink: #252527;
   --muted: #686868;
   --line: #e9e9e9;
-  --field: #f5f5f5;
+  --field: #fff;
   --edge: clamp(16px, 5vw, 36px);
-  font: 100%/1.55 system-ui, sans-serif;
+  font: 100%/1.55 system-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif;
   color: var(--ink);
   background: var(--paper);
   accent-color: var(--ink);
@@ -14,12 +14,16 @@
 }
 :root.dark {
   color-scheme: dark;
-  --paper: #141414;
-  --ink: #f3f3f3;
+  --paper: #202022;
+  --ink: #e8e8ea;
   --muted: #b0b0b0;
   --line: #303030;
-  --field: #242424;
+  --field: #303032;
 }
+:root[data-theme="2"] { --paper: #fdfdff; --ink: #242932; --field: #f4f6fa; }
+:root[data-theme="4"] { --paper: #111113; --field: #242426; }
+:root[data-theme="5"] { --paper: #302722; --ink: #eee1d1; --field: #453932; --muted: #c9bcb1; --line: #50453e; }
+:root[data-theme="6"] { --paper: #f8fbf7; --ink: #222d29; --field: #edf2ed; }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { height: 100%; overflow: hidden; }
@@ -28,7 +32,8 @@ body {
   margin: auto;
   display: flex;
   flex-direction: column;
-  padding: 0 var(--edge) env(safe-area-inset-bottom);
+  /* The containing Compose window consumes system bars and keyboard insets. */
+  padding: 0 var(--edge);
   overflow-wrap: anywhere;
 }
 button, input, textarea, select {
@@ -43,10 +48,10 @@ button, input, textarea, select {
 button, summary, select {
   cursor: pointer;
   touch-action: manipulation;
-  min-height: 46px;
+  min-height: 48px;
   border-radius: 10px;
 }
-button, .row, header, .actions, .insert, .search-row, .tools, .field {
+button, .row, header, .actions, .search-row, .tools, .field {
   display: flex;
   align-items: center;
 }
@@ -66,20 +71,29 @@ svg {
   stroke-linejoin: round;
 }
 header { flex: none; min-height: 50px; margin: 0 -12px; }
-.icon { flex: none; width: 46px; border-radius: 50%; }
-h1, #open-chat { flex: 1; margin: 0; font-size: 1.08rem; }
+.icon { flex: none; width: 48px; border-radius: 50%; }
+h1 { flex: 1; margin: 0; font-size: 1.08rem; }
 h1 { text-align: center; font-weight: 600; outline: 0; }
-#open-chat { min-height: 68px; padding: 6px 12px; gap: 15px; justify-content: start; }
+#paper-name { flex: 1; min-width: 0; padding-left: 12px; display: flex; align-items: baseline; gap: 12px; }
+#sheet { font-size: 1.22rem; letter-spacing: .02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#mode { flex: none; }
+[data-page="home"] { display: flex; flex-direction: column; padding: 0 0 8px; justify-content: space-evenly; gap: 12px; }
+#open-chat { flex: none; min-height: 82px; padding: 14px 18px; gap: 16px; justify-content: start; background: var(--field); border-radius: 21px; }
+#open-chat svg { margin-left: auto; }
+#open-chat .stack { gap: 5px; }
+.pen { width: 3px; flex: none; height: 24px; background: white; border-radius: 3px; box-shadow: 0 0 0 1px var(--ink); }
+.dark .pen { box-shadow: none; }
+nav { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+nav button { flex-direction: column; min-height: 72px; font-size: .85rem; gap: 9px; }
+nav svg { width: 23px; height: 23px; }
 strong { font-weight: 600; }
 .stack { display: flex; flex-direction: column; min-width: 0; gap: 2px; }
 small, .hint, .note, h2, summary { color: var(--muted); font-size: .855rem; }
 .hint { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.row .hint { margin-inline-start: auto; text-align: end; flex: 1; }
 main, section, #conversation { min-height: 0; flex: 1; }
 main { display: flex; }
 section, #conversation { overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 section { min-width: 0; padding-bottom: 18px; }
-nav, .insert { border-top: 1px solid var(--line); }
 .row {
   justify-content: flex-start;
   width: 100%;
@@ -88,7 +102,6 @@ nav, .insert { border-top: 1px solid var(--line); }
   min-height: 52px;
   text-align: start;
 }
-nav .row { padding-left: 0; }
 .next::after {
   content: '';
   flex: none;
@@ -99,10 +112,9 @@ nav .row { padding-left: 0; }
   border-width: 1.5px 1.5px 0 0;
   transform: rotate(45deg);
 }
-.insert { gap: 18px; padding-top: 6px; margin-top: 6px; }
-.insert button, .tools button, .actions button, .search-row button { font-size: .9rem; min-width: 46px; }
-.insert button, .tools button { color: var(--muted); }
-.insert svg, .tools svg { width: 18px; height: 18px; }
+.tools button, .actions button, .search-row button { font-size: .9rem; min-width: 48px; }
+.tools button { color: var(--muted); }
+.tools svg { width: 18px; height: 18px; }
 h2 { margin: 20px 0 5px; font-weight: 500; }
 h2:first-child { margin-top: 9px; }
 h2:not(:first-child) { border-top: 1px solid var(--line); padding-top: 20px; }
@@ -131,7 +143,7 @@ summary { padding-block: 12px; }
 .field { background: var(--field); border-radius: 23px; padding: 4px; align-items: flex-end; }
 .field:focus-within { box-shadow: inset 0 0 0 1px var(--muted); }
 textarea { flex: 1; margin: 11px 12px; line-height: 24px; resize: none; max-height: 24vh; outline: none !important; }
-.send { width: 46px; flex: none; }
+.send { width: 48px; flex: none; }
 .send:disabled { opacity: .36; }
 .send:active:not(:disabled), .pill:active:not(:disabled) { background: var(--muted); }
 .tools { gap: 14px; }
@@ -151,13 +163,15 @@ textarea { flex: 1; margin: 11px 12px; line-height: 24px; resize: none; max-heig
   background: radial-gradient(circle at 28px center, var(--paper) 8px, transparent 9px) var(--ink);
 }
 select { margin-left: auto; text-align: right; }
-input[type="range"] { flex: 1; height: 44px; }
+input[type="range"] { flex: 1; height: 48px; appearance: none; }
+input[type="range"]::-webkit-slider-runnable-track { height: 4px; border-radius: 4px; background: var(--line); }
+input[type="range"]::-webkit-slider-thumb { appearance: none; width: 20px; height: 20px; margin-top: -8px; border-radius: 50%; background: var(--ink); box-shadow: 0 0 0 3px var(--paper); }
+input[type="range"]:active::-webkit-slider-thumb { transform: scale(1.15); }
 output { min-width: 3em; text-align: right; font-variant-numeric: tabular-nums; }
 
 @media (max-height: 300px) {
-  #open-chat { min-height: 60px; }
-  nav .row { min-height: 47px; }
-  .insert { margin-top: 0; padding-top: 0; }
+  #open-chat { min-height: 64px; padding-block: 8px; }
+  nav button { min-height: 64px; }
   textarea { max-height: 48px; }
 }
 @media (prefers-reduced-motion: no-preference) {

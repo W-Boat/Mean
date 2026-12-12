@@ -91,6 +91,8 @@ internal fun Desk.mobileJson(
 ): String {
     val prefs = options
     return paper.mobileContent(route, prefs.hide, active, rows)
+        .put("paperTitle", if (route == "home") paper.title.clipped(72) else "")
+        .put("paperLength", if (route == "home") paper.text.length else 0)
         .put("route", route).put("command", command).put("dark", dark).put("motion", motion)
         .put("quiet", prefs.quiet).put("offline", offline).put("font", prefs.font).put("spacing", prefs.spacing)
         .put("theme", prefs.theme).put("focusChat", focusChat).put("draft", draft.clipped(INPUT_LIMIT))

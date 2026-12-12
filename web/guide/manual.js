@@ -10,6 +10,16 @@
   const popover = $('hits');
   const results = $('matches');
   const nav = $('contents');
+  const example = $('sample-handle');
+  const sample = $('sample-tools');
+  const caption = $('sample-caption');
+  example.hidden = caption.hidden = false;
+  example.addEventListener('click', () => {
+    sample.hidden = !sample.hidden;
+    example.setAttribute('aria-expanded', String(!sample.hidden));
+    example.setAttribute('aria-label', sample.hidden ? '展开示例工具' : '收起示例工具');
+    caption.textContent = sample.hidden ? '点一下纸张底边的细线' : '点选一项，跳到对应章节';
+  });
   nav.addEventListener('click', event => {
     if (event.target.closest('a')) nav.hidePopover?.();
   });
@@ -17,7 +27,7 @@
   const text = (element) => element.textContent.replace(/\s+/g, ' ').trim();
   const index = chapters.map((chapter) => {
     const title = text(chapter.querySelector('h2'));
-    const lines = Array.from(chapter.querySelectorAll('h3,p,li,dt,dd,tr,aside,figcaption'), text);
+    const lines = Array.from(chapter.querySelectorAll('h3,p,li,dt,dd,tr,aside,figcaption,summary'), text);
     const body = normalize(lines.join(' '));
     return {
       chapter, title, lines, body,
@@ -65,6 +75,9 @@
       excerpt.textContent = snippet(entry, words);
       link.append(name, excerpt);
       link.addEventListener('click', () => {
+        for (const detail of entry.chapter.querySelectorAll('details')) {
+          detail.open = words.some(word => normalize(detail.textContent).includes(word));
+        }
         search.hidePopover();
         entry.chapter.focus({ preventScroll: true });
       });

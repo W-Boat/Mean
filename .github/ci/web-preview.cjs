@@ -49,6 +49,11 @@ async function check() {
       }
       await go('index.html')
       await shot('guide')
+      await page.click('#sample-handle')
+      await page.locator('#sample-tools a[href="#ask"]').waitFor()
+      await shot('guide-sample')
+      await page.click('#sample-handle')
+      await page.locator('#sample-tools').waitFor({state:'hidden'})
       await page.click('.toc-link')
       await page.locator('#contents a[href="#writing"]').click()
       await page.waitForURL('**#writing')

@@ -1,7 +1,6 @@
 package io.github.mangi.eta.mean.shell
 
 import android.content.Context
-import android.net.Uri
 import android.view.View
 import android.view.inputmethod.InputMethodManager
 import android.webkit.RenderProcessGoneDetail
@@ -26,9 +25,11 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.net.toUri
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import java.io.ByteArrayInputStream
@@ -82,7 +83,7 @@ private class PanelHost(context: Context) : FrameLayout(context) {
                         if (ports[0] === pipe && !gone && view.url == ENTRY) message.data?.let(receive)
                     }
                 })
-                view.postWebMessage(WebMessage("mean:bind", arrayOf(ports[1])), Uri.parse(ORIGIN))
+                view.postWebMessage(WebMessage("mean:bind", arrayOf(ports[1])), ORIGIN.toUri())
                 send(snapshot)
             }.onFailure { failed() }
         }
@@ -162,6 +163,7 @@ internal fun MobilePanel(desk: Desk, modifier: Modifier, dark: Boolean, motion: 
     val files by desk.files.items.collectAsState()
     val colors = Ink.current
     var ready by remember { mutableStateOf(false) }
+    var showLoading by remember { mutableStateOf(false) }
     var rows by remember(route, command) { mutableStateOf(emptyList<MobileRow>()) }
     LaunchedEffect(route, command) {
         if (route == "library" || route == "tasks") {
@@ -189,12 +191,19 @@ internal fun MobilePanel(desk: Desk, modifier: Modifier, dark: Boolean, motion: 
         desk.notice("网页面板无法加载，已切回原生面板")
     }
     BackHandler(desk.page == Page.WRITE && route != "home") { navigate(if (route == "context") "chat" else "home") }
-    LaunchedEffect(ready) { if (!ready) { delay(6000); fallback() } }
+    LaunchedEffect(ready) {
+        if (!ready) {
+            delay(300)
+            showLoading = true
+            delay(5700)
+            fallback()
+        }
+    }
     // The page owns its active IME composition. Only restore draft text when a document is created.
     val initialDraft = remember(paperId) { desk.mobileDraft }
     val fileCount = files.count { it.paperId == paperId }
     val snapshot = remember(route, command, dark, motion, rows, offline, fileCount, desk.focusChat,
-        desk.options, desk.paper.replies, desk.active) {
+        desk.options, desk.paper.title, desk.paper.text.length, desk.paper.replies, desk.active) {
         desk.mobileJson(route, command, dark, motion, initialDraft, rows, offline, fileCount)
     }
     val onEvent by rememberUpdatedState<(PanelHost, String) -> Unit>(fun(host, raw) {
@@ -202,7 +211,10 @@ internal fun MobilePanel(desk: Desk, modifier: Modifier, dark: Boolean, motion: 
             desk.mobileRoute != route || desk.sheetCommand != command) return
         val cmd = mobileCommand(raw, paperId) ?: return
         if (cmd.action == "ready") { ready = true; return }
-        if (!ready || desk.pending != null || desk.incoming != null) return
+        if (!ready || desk.pending != null || desk.incoming != null) {
+            if (cmd.action == "ask") host.send("{\"retry\":\"ask\"}")
+            return
+        }
         when (cmd.action) {
             "route" -> navigate(cmd.value)
             "focused" -> if (desk.focusChat && route == "chat") {
@@ -211,11 +223,12 @@ internal fun MobilePanel(desk: Desk, modifier: Modifier, dark: Boolean, motion: 
             }
             "draft" -> if (route == "chat") desk.mobileDraft = cmd.value
             "ask" -> if (route == "chat" && cmd.value.isNotBlank()) {
-                if (desk.engine.offline.value) { desk.notice("完全离线，问题仍留在输入框里"); return }
+                // The native dispatcher handles offline reminders and locally answerable commands.
+                if (desk.active?.streaming == true) { host.send("{\"retry\":\"ask\"}"); return }
                 if (desk.ask(cmd.value, action = if (desk.active == null) "" else "请结合此前交流回答这次追问。") != null) {
                     desk.mobileDraft = ""
                     host.send("{\"ack\":\"ask\"}")
-                }
+                } else host.send("{\"retry\":\"ask\"}")
             }
             "new" -> desk.quickEntry(QuickEntry.WRITE)
             "close" -> { desk.focusChat = false; desk.height = 0f }
@@ -240,13 +253,13 @@ internal fun MobilePanel(desk: Desk, modifier: Modifier, dark: Boolean, motion: 
         }
     })
     Box(if (ready) modifier.testTag("mean_mobile_ready") else modifier, contentAlignment = Alignment.Center) {
-        AndroidView(modifier = Modifier.fillMaxSize(), factory = { context ->
+        AndroidView(modifier = Modifier.fillMaxSize().alpha(if (ready) 1f else 0f), factory = { context ->
             PanelHost(context).apply {
                 failed = { fallback() }
                 receive = { raw -> onEvent(this, raw) }
                 start(colors.sheet.toArgb())
             }
         }, onReset = null, onRelease = { it.release() }, update = { it.display(snapshot) })
-        if (!ready) Label("正在打开…", size = 14, color = colors.muted)
+        if (!ready && showLoading) Label("正在打开…", size = 14, color = colors.muted)
     }
 }

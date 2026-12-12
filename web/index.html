@@ -16,7 +16,7 @@
   <a class="skip" href="#start">跳到使用步骤</a>
   <header class="mast">
     <div class="bar frame">
-      <a class="brand" href="#top" aria-label="Mean 手册首页">Mean<i class="cursor" aria-hidden="true"></i></a>
+      <a class="brand" href="#top" aria-label="Mean 手册首页">Mean<i class="cursor" aria-hidden="true"></i><span>手册</span></a>
       <button class="toc-link" type="button" popovertarget="contents" aria-controls="contents">目录</button>
       <a class="desk" href="./desk/" aria-label="电脑书桌">书桌</a>
       <button id="find" type="button" aria-label="搜索手册" title="搜索手册（/）" aria-keyshortcuts="/" popovertarget="lookup" hidden>
@@ -39,7 +39,7 @@
   </header>
 
   <main class="frame">
-    <h1>使用手册</h1>
+    <h1 class="sr">使用手册</h1>
 
     <div class="spread">
       <nav id="contents" aria-label="手册目录" tabindex="-1" popover="auto">
@@ -63,17 +63,29 @@
       <article aria-label="使用步骤">
         <section id="start" tabindex="-1" data-keywords="下载 安装 APK Android ARM64 入门 首次启动 底栏 菜单 把手 无障碍 读屏 历史记录 保存">
           <h2>第一张纸</h2>
-          <p>打开 Mean，直接写下第一句。文稿会自动加密保存在手机上。你可以跳过首次设置，随时再连接模型。</p>
-          <h3>从底边开始</h3>
+          <p>打开就能写。每一篇都自动加密，存在手机里。<br>想请伙伴读稿时，再连接模型。</p>
+          <figure class="sample" aria-label="试用纸面底边">
+            <div class="sample-page">
+              <div class="sample-text">雨停了。<br>屋檐还在慢慢地滴水。<i class="cursor" aria-hidden="true"></i></div>
+              <button type="button" id="sample-handle" aria-label="展开示例工具" aria-controls="sample-tools" aria-expanded="false" hidden><i></i></button>
+              <div id="sample-tools" hidden><a href="#ask">提问</a><a href="#library">文稿</a><a href="#tools">任务</a><a href="#privacy">独写</a></div>
+            </div>
+            <figcaption id="sample-caption" hidden>点一下纸张底边的细线</figcaption>
+          </figure>
+          <h3 class="sr">底边手势</h3>
           <dl class="gestures">
-            <dt>轻点</dt><dd>展开工具面板，再点一下收起。</dd>
-            <dt>上拉</dt><dd>调高面板，读完一段回答。</dd>
-            <dt>长按</dt><dd>打开文稿库，接着写上次的稿子。</dd>
-            <dt>下拉到底</dt><dd>进入独写，暂停自动回应与学习。</dd>
+            <dt>轻点</dt><dd>打开或收起工具</dd>
+            <dt>上拉</dt><dd>展开面板，读完整段回答</dd>
+            <dt>长按</dt><dd>找到旧稿，接着写</dd>
+            <dt>拉到底</dt><dd>向下拉进入独写，暂停回应与学习</dd>
           </dl>
-          <p>点「文稿 → 新建文稿」开始下一篇。要找旧稿，输入标题里的几个字。要搜索正文、查看作品或备份，请点「全部文稿、导入与导出」。使用读屏时，聚焦底边细线，从自定义操作中选择文稿、键盘或独写。</p>
-          <p>手机面板内置在安装包里，断网也能打开。点「设置 → 原生高级设置」可调整全部书写选项。若切换到了原生面板，可在「设置 → 纸面」重新开启「使用内置网页面板」。</p>
-          <p class="fine">安装需要 Android 14 或更高版本的 ARM64 设备。更新时请使用同一签名渠道。</p>
+          <details><summary>新建文稿和找回旧稿</summary>
+            <p>点「文稿 → 新建文稿」开始下一篇。要找旧稿，输入标题里的几个字。要搜索正文、查看作品或备份，请点「全部文稿、导入与导出」。</p>
+          </details>
+          <details><summary>安装、读屏和切换面板</summary>
+            <p>安装需要 Android 14 或更高版本的 ARM64 设备。更新时请使用同一签名渠道。使用读屏时，聚焦底边细线，从自定义操作中选择文稿、键盘或独写。</p>
+            <p>手机面板内置在安装包里，断网也能打开。点「设置 → 原生高级设置」可调整全部书写选项。若切换到了原生面板，可在「设置 → 纸面」重新开启「使用内置网页面板」。</p>
+          </details>
         </section>
 
         <section id="writing" tabindex="-1" data-keywords="输入法 IME 删除 空括号 自动配对 对话框 回车 键盘手势 动画 呼吸光标 字体 行距 排版 Markdown 引号 退格">

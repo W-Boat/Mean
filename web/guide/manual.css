@@ -37,6 +37,7 @@ p, h1, h2, h3, dl, dd, ol, ul, figure { margin: 0; }
 .bar a, nav a, footer a { display: inline-flex; align-items: center; min-height: 2.75rem; text-decoration: none; }
 .brand { margin-right: auto; color: var(--ink); font-size: 1.25rem; font-weight: 600; letter-spacing: -.055em; }
 .brand .cursor { margin-left: .19em; width: .105em; height: .9em; }
+.brand span { margin-left: .85rem; color: var(--muted); font-size: .875rem; font-weight: 400; letter-spacing: normal; }
 .search-line { display: flex; align-items: center; gap: 1rem; }
 .search-line button { flex: none; font-size: .9rem; color: var(--accent); }
 .search input { flex: 1; height: 2.75rem; caret-color: var(--accent); font-size: 1.125rem; }
@@ -109,9 +110,44 @@ footer.frame { margin-block: 4rem; flex-wrap: wrap; }
 @media (max-width: 23rem) {
   .bar { gap: 0; flex-wrap: wrap; }
 }
+#start { padding-top: clamp(2rem, 5vw, 4rem); }
+#start h2 { font-size: clamp(1.85rem, 4vw, 2.35rem); font-weight: 550; letter-spacing: -.035em; }
+#start h2 + p { color: var(--muted); font-size: 1rem; line-height: 1.85; text-wrap: pretty; }
+.sample { margin: 2rem auto 1.5rem; }
+.sample-page { position: relative; overflow: hidden; background: var(--panel); border-radius: 1.1rem; box-shadow: 0 0 0 1px var(--line), 0 8px 28px #00000008; }
+.sample-text { padding: 1.65rem 1.65rem 6.5rem; min-height: 13rem; font: 1.15rem/1.9 'Songti SC', 'Source Han Serif SC', 'Noto Serif CJK SC', serif; }
+.sample-text i { display: inline-block; height: 1.12em; width: 2px; vertical-align: -.17em; }
+#sample-handle { position: absolute; inset: auto 0 0; width: 100%; display: grid; place-items: center; height: 48px; background: var(--panel); }
+#sample-handle i { display: block; width: 42px; height: 3px; border-radius: 3px; background: var(--muted); }
+#sample-handle[aria-expanded=true] { bottom: 3.25rem; }
+#sample-tools { display: flex; height: 3.25rem; background: var(--panel); position: absolute; inset: auto 0 0; }
+#sample-tools a { flex: 1; text-decoration: none; display: grid; place-items: center; font-size: .95rem; }
+#sample-caption { text-align: center; font-size: .8rem; margin-top: .8rem; }
+#start .gestures { grid-template-columns: 4.6rem 1fr; font-size: 1rem; row-gap: 1rem; }
+#start dd { color: var(--muted); }
+#start details { border-top: 1px solid var(--line); font-size: 1rem; }
+#start details p { margin-bottom: 1em; }
+#start summary { min-height: 3.5rem; cursor: pointer; display: flex; align-items: center; justify-content: space-between; list-style: none; }
+#start summary::-webkit-details-marker { display: none; }
+#start summary::after { content: '+'; font: 1.25rem system-ui; color: var(--muted); }
+#start details[open] summary::after { content: '−'; }
+@media (prefers-reduced-motion:no-preference) {
+  .sample-text i { animation: breathe 2s ease-in-out 2; }
+  #sample-tools, #start details[open] p { animation: appear .2s ease-out; }
+  #sample-handle[aria-expanded=true] { animation: lift .24s cubic-bezier(.18,.75,.22,1); }
+  @keyframes lift { from { transform: translateY(3.25rem); } }
+}
+@media (max-width:36rem) {
+  body { font-size: 1rem; line-height: 1.85; }
+  #start h2 + p br { display: none; }
+  .bar #find { margin-right: -.65rem; }
+  .sample { margin-top: 1.75rem; }
+}
 @media (forced-colors: active) { .cursor { border-left: 2px solid CanvasText; } }
 @page { margin: 18mm 17mm; }
 @media print {
+  .sample { display: none; }
+  #start details::details-content { content-visibility: visible; }
   :root { color-scheme: light; --paper: white; --ink: black; --muted: #444; --accent: #222; }
   .mast, .skip, footer, nav { display: none !important; }
   .frame { width: 100%; }
