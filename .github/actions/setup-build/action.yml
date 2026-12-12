@@ -14,7 +14,20 @@ runs:
     - name: 配置 Gradle
       uses: gradle/actions/setup-gradle@3f131e8634966bd73d06cc69884922b02e6faf92 # v6
       with:
-        cache-provider: basic
+        cache-disabled: true
+
+    # Save only successful jobs. A partial dependency resolution must not shadow a warm cache.
+    - name: 优先恢复已验证的依赖和编译缓存
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+      with:
+        path: |
+          /home/runner/.gradle/caches
+          /home/runner/.gradle/wrapper
+        key: mean-linux-jdk25-${{ hashFiles('**/*.gradle.kts', 'gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties') }}-${{ github.job }}-${{ github.sha }}
+        restore-keys: |
+          mean-linux-jdk25-${{ hashFiles('**/*.gradle.kts', 'gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties') }}-
+          mean-linux-jdk25-
+          setup-java-Linux-x64-gradle-da143bc4410949b9cf716f7100e65f86fb3e8be1f5a502fa115b64e3aa4fdb81
 
     - name: 配置 Android SDK 工具
       uses: android-actions/setup-android@40fd30fb8d7440372e1316f5d1809ec01dcd3699 # v4
