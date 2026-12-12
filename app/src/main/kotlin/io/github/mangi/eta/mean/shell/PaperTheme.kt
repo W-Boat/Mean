@@ -43,11 +43,11 @@ internal data class Inks(val paper: Color, val sheet: Color, val ink: Color, val
 
 internal fun inks(theme: Int, dark: Boolean): Inks = when (if (theme == 0) if (dark) 3 else 1 else theme) {
     2 -> Inks(Color(0xfff4f6fa), Color(0xfffdfdff), Color(0xff242932), Color(0xff3e5f86), false)
-    3 -> Inks(Color(0xff151716), Color(0xff202422), Color(0xffe5e6e1), Color(0xffa6d3c4), true)
-    4 -> Inks(Color.Black, Color(0xff111312), Color(0xffe3e5e1), Color(0xffabdbcb), true)
+    3 -> Inks(Color(0xff151516), Color(0xff202022), Color(0xffe8e8ea), Color.White, true)
+    4 -> Inks(Color.Black, Color(0xff111113), Color(0xffe8e8ea), Color.White, true)
     5 -> Inks(Color(0xff211b18), Color(0xff302722), Color(0xffeee1d1), Color(0xffe7b98a), true)
     6 -> Inks(Color(0xffedf2ed), Color(0xfff8fbf7), Color(0xff222d29), Color(0xff345f54), false)
-    else -> Inks(Color(0xfff8f7f3), Color(0xfffdfcf9), Color(0xff292925), Color(0xff3c6559), false)
+    else -> Inks(Color.White, Color(0xfff8f8f9), Color(0xff252527), Color(0xff171719), false)
 }
 
 internal val Ink = staticCompositionLocalOf { inks(1, false) }

@@ -3,7 +3,7 @@
     <string name="mean_shortcut_chat" translatable="false">对话</string>
     <string name="mean_shortcut_write" translatable="false">写作</string>
     <string name="mean_shortcut_tasks" translatable="false">任务</string>
-    <color name="mean_shortcut_base">#123A34</color>
-    <color name="mean_shortcut_outline">#E0F6EE</color>
-    <color name="mean_shortcut_caret">#87EBC2</color>
+    <color name="mean_shortcut_base">#FFFFFF</color>
+    <color name="mean_shortcut_outline">#464648</color>
+    <color name="mean_shortcut_caret">#171719</color>
 </resources>

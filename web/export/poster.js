@@ -4,7 +4,7 @@ import { checkpoint, yieldToUI } from './zip.js'
 // All dimensions are physical pixels. Render individual sheets directly instead of cropping a giant bitmap.
 const WIDTH = 1440, MARGIN = 112, BODY = WIDTH - 2 * MARGIN
 const TOP = 170, BOTTOM = 154
-const accent = '#426D5F', ink = '#222F29', secondary = '#61766D', hairline = '#CBD7CF'
+const accent = '#171719', ink = '#252527', secondary = '#656567', hairline = '#D6D6D8'
 const serif = '"Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", "SimSun", serif'
 const sans = '"PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif'
 const mono = 'Consolas, "SFMono-Regular", "Microsoft YaHei", monospace'
@@ -181,15 +181,15 @@ function draw(context, sheet, number, count, book) {
     context.fillStyle = type[style][2]
     context.fillText(text, x, y, width)
   }
-  rect('#FCFBF8', 0, 0, WIDTH, sheet.height)
+  rect('#FFFFFF', 0, 0, WIDTH, sheet.height)
   context.textBaseline = 'middle'
   rect(accent, MARGIN, 72, 7, 40)
   write('M E A N', MARGIN + 32, 92, 200, 'tag')
   rect(hairline, MARGIN + 230, 92, BODY - 230, 2)
   for (const row of sheet.rows) {
-    if (row.bg === 'code' || row.bg === 'th') rect('#ECF1ED', MARGIN, row.y, BODY, row.h)
-    if (row.bg === 'quote') rect('#88A798', MARGIN, row.y, 5, row.h)
-    if (row.bg === 'rule') rect('#88A798', WIDTH / 2 - 65, row.y + row.h / 2, 130, 3)
+    if (row.bg === 'code' || row.bg === 'th') rect('#F4F4F5', MARGIN, row.y, BODY, row.h)
+    if (row.bg === 'quote') rect('#969698', MARGIN, row.y, 5, row.h)
+    if (row.bg === 'rule') rect('#969698', WIDTH / 2 - 65, row.y + row.h / 2, 130, 3)
     if (row.border) rect(hairline, MARGIN, row.y + row.h - 2, BODY, 2)
     for (const f of row.fields) write(f.text, f.x, row.y + row.h / 2, f.width, f.style)
   }

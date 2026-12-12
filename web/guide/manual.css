@@ -1,17 +1,17 @@
 :root {
   color-scheme: light dark;
-  --paper: #f8f7f3;
-  --ink: #292925;
-  --muted: #646461;
-  --accent: #3c6559;
-  --panel: #fdfcf9;
-  --line: #29292520;
-  --wash: #2929250b;
+  --paper: #fff;
+  --ink: #252527;
+  --muted: #656567;
+  --accent: #171719;
+  --panel: #fff;
+  --line: #25252720;
+  --rim: 0 0 0 1px #252527;
   --edge: clamp(1.5rem, 4vw, 3.5rem);
   --bar: 4rem;
 }
 @media (prefers-color-scheme: dark) {
-  :root { --paper: #151716; --ink: #e5e6e1; --muted: #b3b7b3; --accent: #a6d3c4; --panel: #202422; --line: #e5e6e128; --wash: #e5e6e110; }
+  :root { --paper: #151516; --ink: #e8e8ea; --muted: #b7b7ba; --accent: #fff; --panel: #202022; --line: #ffffff28; --rim: none; }
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -47,7 +47,7 @@ nav { inset: auto 0 max(.75rem, env(safe-area-inset-bottom)); padding-top: .65re
 nav::before { content: ''; display: block; margin-inline: auto; border-radius: 1rem; width: 2.8rem; height: .2rem; background: var(--muted); opacity: .5; }
 .search { inset: min(12vh, 6rem) 0 auto; padding-block: .8rem; }
 .search-line { position: sticky; top: -.8rem; background: var(--panel); }
-nav::backdrop, .search::backdrop { background: #15171638; }
+nav::backdrop, .search::backdrop { background: #15151638; }
 .result-head, footer { justify-content: space-between; min-height: 3rem; }
 nav ol, #matches { padding: 0; list-style: none; }
 nav a, #matches a { width: 100%; color: var(--ink); text-decoration: none; }
@@ -58,7 +58,7 @@ nav a[aria-current]::after { content: ''; width: .16rem; height: 1rem; backgroun
 #matches span { font-size: .88rem; color: var(--muted); }
 h1, h2, h3, caption { font-weight: 600; line-height: 1.4; letter-spacing: -.018em; text-align: left; }
 h1 { margin: clamp(2.3rem, 6vw, 5.5rem) 0 2.75rem; font-size: clamp(1.9rem, 4vw, 2.35rem); }
-.cursor { display: inline-block; width: .092em; height: 1.02em; background: var(--accent); border-radius: .12em; margin-inline: .1em; vertical-align: -.105em; }
+.cursor { display: inline-block; width: .092em; height: 1.02em; background: #fff; box-shadow: var(--rim); border-radius: .12em; margin-inline: .1em; vertical-align: -.105em; }
 @media (prefers-reduced-motion: no-preference) {
   .brand .cursor { animation: breathe 1.9s ease-in-out 2; }
   .bar :is(button, a) { transition: color .16s ease, transform .16s ease; }

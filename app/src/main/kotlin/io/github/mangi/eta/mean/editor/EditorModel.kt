@@ -19,9 +19,9 @@ internal enum class ReplyGesture { OPEN, MENU, ACCEPT, RETRY, DELETE, LIKE, COLL
 internal enum class Departure { DISSOLVE, REWIND, DUST, SHATTER, INK }
 
 internal data class PaperStyle(
-    val background: Int = 0xfff8f7f3.toInt(),
-    val ink: Int = 0xff292925.toInt(),
-    val accent: Int = 0xff53766d.toInt(),
+    val background: Int = 0xffffffff.toInt(),
+    val ink: Int = 0xff252527.toInt(),
+    val accent: Int = 0xff171719.toInt(),
     val fontSize: Float = 18f,
     val lineHeight: Float = 1.75f,
     val margin: Float = 24f,

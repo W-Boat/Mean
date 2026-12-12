@@ -15,11 +15,11 @@ private const val XHTML = "http://www.w3.org/1999/xhtml"
 private const val BOOK_STYLE = """
 body{font-family:Georgia,'Noto Serif CJK SC',serif;line-height:1.92;overflow-wrap:anywhere;margin:0 auto;max-width:40em;padding:2.8em 6% 5em}
 h1,h2,h3,nav{font-family:system-ui,sans-serif;line-height:1.45}h1{font-size:1.9em;letter-spacing:.02em;margin:0 0 1.2em}h2{font-size:1.4em;margin:1.8em 0 .8em}h3{font-size:1.13em}
-article+article,nav+article{border-top:1px solid #a6b7b4;padding-top:3em;margin-top:3.5em;break-before:page}
+article+article,nav+article{border-top:1px solid #b6b6b8;padding-top:3em;margin-top:3.5em;break-before:page}
 p,blockquote{white-space:pre-wrap;margin:.8em 0;orphans:2;widows:2}.item{margin:.3em 0;padding-left:1.5em;text-indent:-1.5em}
-blockquote{border-left:.18em solid #819a96;padding-left:1.3em;opacity:.82}hr{width:16%;margin:2em auto;border:0;border-top:1px solid #819a96}
-a{color:inherit;text-decoration-color:#819a96;text-underline-offset:.2em}li{padding:.4em 0}pre{white-space:pre-wrap;background:rgba(132,154,150,.12);padding:.2em .8em;margin:0;line-height:1.55}
-code{font-family:monospace;font-size:.91em}.answer{margin-top:2.4em;border-top:1px solid #a6b7b4;padding-top:1.6em;font-size:.95em;letter-spacing:.08em}
+blockquote{border-left:.18em solid #969698;padding-left:1.3em;opacity:.82}hr{width:16%;margin:2em auto;border:0;border-top:1px solid #969698}
+a{color:inherit;text-decoration-color:#969698;text-underline-offset:.2em}li{padding:.4em 0}pre{white-space:pre-wrap;background:rgba(150,150,152,.12);padding:.2em .8em;margin:0;line-height:1.55}
+code{font-family:monospace;font-size:.91em}.answer{margin-top:2.4em;border-top:1px solid #b6b6b8;padding-top:1.6em;font-size:.95em;letter-spacing:.08em}
 """
 
 private fun Writer.htmlBlock(block: PrintBlock) {
@@ -54,7 +54,7 @@ internal fun Publication.writeHtml(out: Writer) {
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'" />
         <meta name="referrer" content="no-referrer" /><title>${name.xml()}</title><style>$BOOK_STYLE
-        html{background:#fbfaf7;color:#242b2a;font-size:clamp(16px,2.1vw,19px)}
+        html{background:#fff;color:#252527;font-size:clamp(16px,2.1vw,19px)}
         @media(prefers-color-scheme:dark){html{background:#171b1c;color:#eaebe7}}
         @media print{html{background:white;color:black;font-size:11pt}body{padding:0}h1,h2,h3{break-after:avoid}}
         </style></head><body>""")
@@ -175,7 +175,7 @@ internal fun Publication.writeWord(output: OutputStream) = output.archive {
     entry("word/styles.xml") {
         append("""$XML<w:styles xmlns:w="$WORD_XML"><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/>
             <w:pPr><w:widowControl/><w:spacing w:after="120" w:line="384" w:lineRule="auto"/></w:pPr>
-            <w:rPr><w:rFonts w:ascii="Cambria" w:hAnsi="Cambria" w:eastAsia="宋体"/><w:color w:val="232B2A"/><w:sz w:val="23"/><w:lang w:val="en-US" w:eastAsia="zh-CN"/></w:rPr></w:style>""")
+            <w:rPr><w:rFonts w:ascii="Cambria" w:hAnsi="Cambria" w:eastAsia="宋体"/><w:color w:val="252527"/><w:sz w:val="23"/><w:lang w:val="en-US" w:eastAsia="zh-CN"/></w:rPr></w:style>""")
         listOf(40, 32, 27).forEachIndexed { index, size ->
             val level = index + 1
             append("""<w:style w:type="paragraph" w:styleId="Heading$level"><w:name w:val="heading $level"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/>
@@ -205,9 +205,9 @@ private fun Writer.wordParagraph(block: PrintBlock, newPage: Boolean = false) {
     append("""<w:p><w:pPr><w:pStyle w:val="$style"/>""")
     if (newPage) append("<w:pageBreakBefore/>")
     when (block.type) {
-        BlockType.QUOTE -> append("""<w:pBdr><w:left w:val="single" w:sz="16" w:space="10" w:color="819A96"/></w:pBdr><w:ind w:left="420"/>""")
-        BlockType.RULE -> append("""<w:pBdr><w:bottom w:val="single" w:sz="6" w:color="99AFAB"/></w:pBdr>""")
-        BlockType.CODE -> append("""<w:shd w:val="clear" w:fill="F1F5F4"/><w:spacing w:after="0" w:line="300" w:lineRule="auto"/>""")
+        BlockType.QUOTE -> append("""<w:pBdr><w:left w:val="single" w:sz="16" w:space="10" w:color="969698"/></w:pBdr><w:ind w:left="420"/>""")
+        BlockType.RULE -> append("""<w:pBdr><w:bottom w:val="single" w:sz="6" w:color="B6B6B8"/></w:pBdr>""")
+        BlockType.CODE -> append("""<w:shd w:val="clear" w:fill="F4F4F5"/><w:spacing w:after="0" w:line="300" w:lineRule="auto"/>""")
         BlockType.LIST -> append("""<w:ind w:left="420" w:hanging="300"/>""")
         else -> Unit
     }
@@ -219,7 +219,7 @@ private fun Writer.wordParagraph(block: PrintBlock, newPage: Boolean = false) {
             RunType.STRONG -> append("<w:b/>")
             RunType.EMPHASIS -> append("<w:i/>")
             RunType.STRIKE -> append("<w:strike/>")
-            RunType.LINK -> append("""<w:color w:val="366C65"/><w:u w:val="single"/>""")
+            RunType.LINK -> append("""<w:color w:val="171719"/><w:u w:val="single"/>""")
             else -> Unit
         }
         append("""</w:rPr><w:t xml:space="preserve">""")

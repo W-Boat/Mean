@@ -1,18 +1,19 @@
 :root {
   color-scheme: light dark;
-  --paper: #f8f7f3;
-  --ink: #292925;
-  --quiet: #716f67;
-  --green: #3c6559;
+  --paper: #fff;
+  --ink: #252527;
+  --quiet: #656567;
+  --green: #171719;
+  --rim: 0 0 0 1px #252527;
   --blue: var(--green);
   --red: #9a4938;
-  --side: #f1f0eb;
-  --float: #fffefa;
-  --soft: #e4ece5;
-  --button: #33594f;
-  --button-text: #f7faf7;
-  --hair: rgb(51 57 45 / .12);
-  --mist: rgb(55 70 57 / .06);
+  --side: #f8f8f9;
+  --float: #fff;
+  --soft: #eeeef0;
+  --button: #171719;
+  --button-text: #fff;
+  --hair: rgb(37 37 39 / .12);
+  --mist: rgb(37 37 39 / .06);
   --serif: var(--sans);
   --sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', 'Noto Sans CJK SC', sans-serif;
   --edge: clamp(24px, 2.6vw, 44px);
@@ -25,18 +26,19 @@
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --paper: #151716;
-    --ink: #e5e6e1;
-    --quiet: #a9aca3;
-    --green: #a6d3c4;
+    --paper: #151516;
+    --ink: #e8e8ea;
+    --quiet: #b7b7ba;
+    --green: #fff;
+    --rim: none;
     --red: #eea08c;
-    --side: #171918;
-    --float: #242724;
-    --soft: #2b3934;
-    --button: #abd1c0;
-    --button-text: #142821;
-    --hair: rgb(235 235 220 / .13);
-    --mist: rgb(225 230 219 / .06);
+    --side: #19191b;
+    --float: #242426;
+    --soft: #303032;
+    --button: #fff;
+    --button-text: #151516;
+    --hair: rgb(255 255 255 / .13);
+    --mist: rgb(255 255 255 / .06);
   }
 }
 * { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: var(--hair) transparent; }
@@ -147,7 +149,8 @@ aside { display: flex; flex-direction: column; flex: none; height: 100%; backgro
 #caret { position: relative; display: inline; }
 #caret::before, .streaming::after {
   content: ''; width: 2px; height: 1.16em; border-radius: 2px;
-  background: var(--green);
+  background: #fff;
+  box-shadow: var(--rim);
   animation: breathe 1.9s ease-in-out infinite;
 }
 #caret::before { position: absolute; left: 0; top: .03em; }

@@ -2,7 +2,8 @@
     <aapt:attr name="android:drawable">
         <vector android:width="288dp" android:height="288dp" android:viewportWidth="288" android:viewportHeight="288">
             <group android:name="stem" android:pivotX="144" android:pivotY="144">
-                <path android:name="ink" android:fillColor="@color/mean_launch_ink"
+                <path android:name="ink" android:fillColor="@android:color/white"
+                    android:strokeWidth="2.8" android:strokeColor="@color/mean_launch_ink"
                     android:pathData="M139,119a5,5 0,0 1,10 0V169a5,5 0,0 1,-10 0Z" />
             </group>
         </vector>

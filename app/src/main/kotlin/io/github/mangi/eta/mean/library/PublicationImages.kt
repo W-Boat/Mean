@@ -22,10 +22,10 @@ private const val SIDE = 86
 private const val TOP = 126
 private const val FOOT = 114
 private const val BOTTOM = MAX_HEIGHT - FOOT
-private val ink = 0xff252e2d.toInt()
-private val subdued = 0xff546664.toInt()
-private val jade = 0xff3d756b.toInt()
-private val lineColor = 0xffcfd9d4.toInt()
+private val ink = 0xff252527.toInt()
+private val subdued = 0xff656567.toInt()
+private val accent = 0xff171719.toInt()
+private val lineColor = 0xffd6d6d8.toInt()
 
 private fun textBrush(size: Float, color: Int, face: Typeface = Typeface.DEFAULT) =
     TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
@@ -40,7 +40,7 @@ private fun PrintBlock.layout(width: Int): StaticLayout {
         BlockType.HEADING -> textBrush(49f, ink, Typeface.DEFAULT_BOLD)
         BlockType.SUBHEADING -> textBrush(42f, ink, Typeface.DEFAULT_BOLD)
         BlockType.QUOTE -> textBrush(37f, subdued)
-        BlockType.ANSWER -> textBrush(33f, jade, Typeface.DEFAULT_BOLD)
+        BlockType.ANSWER -> textBrush(33f, accent, Typeface.DEFAULT_BOLD)
         BlockType.CODE -> textBrush(32f, ink, Typeface.MONOSPACE)
         else -> textBrush(39f, ink)
     }
@@ -53,7 +53,7 @@ private fun PrintBlock.layout(width: Int): StaticLayout {
             RunType.EMPHASIS -> StyleSpan(Typeface.ITALIC)
             RunType.STRIKE -> StrikethroughSpan()
             RunType.MONO -> TypefaceSpan("monospace")
-            RunType.LINK -> ForegroundColorSpan(jade)
+            RunType.LINK -> ForegroundColorSpan(accent)
             RunType.NORMAL -> null
         }
         if (span != null) styled.setSpan(span, start, styled.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -73,11 +73,11 @@ private data class ImageSlice(
         val bottom = top + height
         when (type) {
             BlockType.QUOTE -> {
-                brush.color = jade
+                brush.color = accent
                 canvas.drawRoundRect(SIDE.toFloat(), top + 4f, SIDE + 5f, bottom - 4f, 3f, 3f, brush)
             }
             BlockType.CODE -> {
-                brush.color = 0xffedf2ee.toInt()
+                brush.color = 0xfff4f4f5.toInt()
                 canvas.drawRect(SIDE.toFloat(), top - 4f, WIDTH - SIDE.toFloat(), bottom + 4f, brush)
             }
             BlockType.RULE -> {
@@ -110,8 +110,8 @@ internal fun Publication.renderImages(target: (Int, (OutputStream) -> Unit) -> U
         val bitmap = Bitmap.createBitmap(WIDTH, height, Bitmap.Config.RGB_565)
         try {
             val canvas = Canvas(bitmap)
-            canvas.drawColor(0xfffcfbf7.toInt())
-            brush.color = jade
+            canvas.drawColor(0xffffffff.toInt())
+            brush.color = accent
             canvas.drawRoundRect(SIDE.toFloat(), 74f, SIDE + 70f, 81f, 3.5f, 3.5f, brush)
             for (piece in pieces) piece.draw(canvas, brush)
             brush.color = lineColor

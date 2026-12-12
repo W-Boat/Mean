@@ -28,18 +28,18 @@ function style(id, size, color, spacing, options = {}) {
 }
 
 const styles = `${xml}<w:styles xmlns:w="${ns}">${[
-  style('Normal', 23, '29312D', [0, 160, 385], { font: 'SimSun' }),
-  style('Title', 46, '203A31', [280, 380, 310], { bold: true }),
-  style('Meta', 19, '547065', [120, 60, 300]),
-  style('Quote', 22, '47675D', [120, 240, 375], { font: 'SimSun', indent: '<w:ind w:left="420" w:right="280"/>' }),
-  style('Code', 19, '284A42', [20, 120, 280], { mono: true }),
-  style('List', 23, '29312D', [0, 85, 355], { font: 'SimSun', indent: '<w:ind w:left="460" w:hanging="460"/>' }),
-  style('Cell', 20, '29312D', [70, 70, 310]),
-  ...[36, 31, 28, 26, 25, 24].map((size, i) => style(`Heading${i+1}`, size, '244438', [320, 175, 315], { bold: true, outline: i })),
+  style('Normal', 23, '252527', [0, 160, 385], { font: 'SimSun' }),
+  style('Title', 46, '171719', [280, 380, 310], { bold: true }),
+  style('Meta', 19, '656567', [120, 60, 300]),
+  style('Quote', 22, '535355', [120, 240, 375], { font: 'SimSun', indent: '<w:ind w:left="420" w:right="280"/>' }),
+  style('Code', 19, '252527', [20, 120, 280], { mono: true }),
+  style('List', 23, '252527', [0, 85, 355], { font: 'SimSun', indent: '<w:ind w:left="460" w:hanging="460"/>' }),
+  style('Cell', 20, '252527', [70, 70, 310]),
+  ...[36, 31, 28, 26, 25, 24].map((size, i) => style(`Heading${i+1}`, size, '171719', [320, 175, 315], { bold: true, outline: i })),
 ].join('')}</w:styles>`
 
 const wrap = (tag, body) => `<w:${tag}>${body}</w:${tag}>`
-const shade = '<w:shd w:val="clear" w:fill="EFF3F0"/>'
+const shade = '<w:shd w:val="clear" w:fill="F4F4F5"/>'
 function run(text, properties = '') {
   const content = text.split(/([\n\t])/).map(part => {
     if (part === '\n') return '<w:br/>'
@@ -56,7 +56,7 @@ function p(id, content, extra = '') {
 function table(rows, render) {
   const width = Math.floor(8800 / rows[0].length)
   const grid = rows[0].map(() => `<w:gridCol w:w="${width}"/>`).join('')
-  const properties = '<w:tblPr><w:tblW w:w="5000" w:type="pct"/><w:tblBorders><w:bottom w:val="single" w:sz="5" w:color="ACBBB4"/><w:insideH w:val="single" w:sz="4" w:color="D9E2DC"/></w:tblBorders><w:tblCellMar><w:left w:w="110" w:type="dxa"/><w:right w:w="110" w:type="dxa"/></w:tblCellMar></w:tblPr>'
+  const properties = '<w:tblPr><w:tblW w:w="5000" w:type="pct"/><w:tblBorders><w:bottom w:val="single" w:sz="5" w:color="B6B6B8"/><w:insideH w:val="single" w:sz="4" w:color="DEDEE0"/></w:tblBorders><w:tblCellMar><w:left w:w="110" w:type="dxa"/><w:right w:w="110" w:type="dxa"/></w:tblCellMar></w:tblPr>'
   return wrap('tbl', properties + wrap('tblGrid', grid) + rows.map((row, n) =>
     wrap('tr', (n ? '' : '<w:trPr><w:tblHeader/></w:trPr>') + row.map(cell =>
       wrap('tc', `<w:tcPr><w:tcW w:w="${width}" w:type="dxa"/>${n ? '' : shade}</w:tcPr>` + p('Cell', render(cell, n ? '' : '<w:b/>')))
@@ -74,7 +74,7 @@ export function docx(book, signal) {
         case 'code': return run(span.text, '<w:rFonts w:ascii="Consolas" w:hAnsi="Consolas"/>' + props + shade)
         case 'link': {
           if (!links.has(span.href)) links.set(span.href, `link${links.size + 1}`)
-          return `<w:hyperlink r:id="${links.get(span.href)}">${run(span.text, props + '<w:color w:val="305F53"/><w:u w:val="single"/>')}</w:hyperlink>`
+          return `<w:hyperlink r:id="${links.get(span.href)}">${run(span.text, props + '<w:color w:val="171719"/><w:u w:val="single"/>')}</w:hyperlink>`
         }
         default: return run(span.text, props)
       }
@@ -84,7 +84,7 @@ export function docx(book, signal) {
     return blocks.map(block => {
       switch (block.type) {
         case 'heading': return p('Heading' + Math.min(6, block.level + 1), render(block.spans))
-        case 'quote': return p('Quote', render(block.spans), '<w:pBdr><w:left w:val="single" w:sz="12" w:space="10" w:color="82A598"/></w:pBdr>')
+        case 'quote': return p('Quote', render(block.spans), '<w:pBdr><w:left w:val="single" w:sz="12" w:space="10" w:color="969698"/></w:pBdr>')
         case 'code': return p('Code', run(block.text), shade)
         case 'rule': return p('Meta', run('·　·　·'), '<w:jc w:val="center"/>')
         case 'list': return block.items.map((item, i) => p('List', run(bullet(block, item, i) + '\t') + render(item.spans))).join('')

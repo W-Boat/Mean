@@ -1,9 +1,8 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:pathData="M50.5,36.25a3.5,3.5 0,0 1,7 0V71.75a3.5,3.5 0,0 1,-7 0Z">
-        <aapt:attr name="android:fillColor">
-            <gradient android:startY="33" android:endY="75" android:startColor="#F6FFF8"
-                android:centerColor="#C6FFE7" android:endColor="#81E6BB" />
+    <path android:fillColor="#FFFFFF" android:strokeWidth="2" android:pathData="M50.5,36.25a3.5,3.5 0,0 1,7 0V71.75a3.5,3.5 0,0 1,-7 0Z">
+        <aapt:attr name="android:strokeColor">
+            <gradient android:startY="33" android:endY="75" android:startColor="#525255" android:endColor="#19191B" />
         </aapt:attr>
     </path>
 </vector>

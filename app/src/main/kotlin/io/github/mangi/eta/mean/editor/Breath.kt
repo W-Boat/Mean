@@ -29,7 +29,18 @@ internal fun Canvas.drawBreathingCaret(paint: Paint, x: Float, top: Float, botto
         paint.color = ink.opacity((.05f + pulse * .07f) * opacity)
         drawRoundRect(x - edge, top, x + edge, bottom, edge, edge, paint)
     }
-    val floor = if (companion) .36f else .46f
-    paint.color = ink.opacity((floor + (1f - floor) * pulse) * opacity)
+    val lightPaper = ink == 0xff252527.toInt() || ink == 0xff171719.toInt()
+    val floor = if (lightPaper) .65f else if (companion) .36f else .46f
+    val alpha = (floor + (1f - floor) * pulse) * opacity
+    paint.color = ink.opacity(alpha)
+    if (lightPaper) {
+        val outer = radius * 1.45f
+        drawRoundRect(x - outer, top, x + outer, bottom, outer, outer, paint)
+        val core = radius * .48f
+        paint.color = android.graphics.Color.WHITE.opacity(opacity)
+        drawRoundRect(x - core, top + radius, x + core, bottom - radius, core, core, paint)
+        return
+    }
+    if (ink == 0xffe8e8ea.toInt()) paint.color = android.graphics.Color.WHITE.opacity(alpha)
     drawRoundRect(x - radius, top, x + radius, bottom, radius, radius, paint)
 }
