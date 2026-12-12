@@ -16,7 +16,7 @@ import io.github.mangi.eta.mean.editor.EditorEdit
 import io.github.mangi.eta.mean.editor.ReplyGesture
 import io.github.mangi.eta.mean.engine.MeanEngine
 import io.github.mangi.eta.mean.files.AttachmentStore
-import io.github.mangi.eta.mean.files.inlineCaption
+import io.github.mangi.eta.mean.engine.inlineCaption
 import kotlinx.coroutines.flow.first
 import io.github.mangi.eta.mean.library.PaperLibrary
 import io.github.mangi.eta.mean.mind.*

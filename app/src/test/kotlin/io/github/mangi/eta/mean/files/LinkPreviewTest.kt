@@ -1,5 +1,8 @@
 package io.github.mangi.eta.mean.files
 
+import io.github.mangi.eta.mean.engine.LinkPreview
+import io.github.mangi.eta.mean.engine.linkAddress
+import io.github.mangi.eta.mean.engine.previewAddressAllowed
 import java.net.InetAddress
 import org.junit.Assert.*
 import org.junit.Test

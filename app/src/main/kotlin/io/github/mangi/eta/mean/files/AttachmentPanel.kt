@@ -1,5 +1,7 @@
 package io.github.mangi.eta.mean.files
 
+import io.github.mangi.eta.mean.engine.inlineCaption
+
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts

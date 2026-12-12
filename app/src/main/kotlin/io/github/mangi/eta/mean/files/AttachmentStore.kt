@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.OpenableColumns
 import io.github.mangi.eta.mean.MeanVault
+import io.github.mangi.eta.mean.engine.LinkPreview
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream

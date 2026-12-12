@@ -1,5 +1,7 @@
-package io.github.mangi.eta.mean.files
+package io.github.mangi.eta.mean.engine
 
+import io.github.mangi.eta.mean.files.prefixSafely
+import kotlinx.coroutines.flow.first
 import java.net.InetAddress
 import java.net.Proxy
 import java.net.UnknownHostException
@@ -39,7 +41,7 @@ internal fun previewAddressAllowed(address: InetAddress): Boolean {
 }
 
 /** Only quick-bar insertions enter this client. Never resolve links found in pasted or model text. */
-internal class LinkReader {
+private object LinkReader {
     private val client by lazy {
         OkHttpClient.Builder().proxy(Proxy.NO_PROXY).followRedirects(false).followSslRedirects(false)
             .callTimeout(10, TimeUnit.SECONDS).retryOnConnectionFailure(false).dns(object : Dns {
@@ -50,13 +52,16 @@ internal class LinkReader {
                 }
             }).build()
     }
-    suspend fun read(url: HttpUrl): LinkPreview = withContext(Dispatchers.IO) {
+    suspend fun read(engine: MeanEngine, url: HttpUrl): LinkPreview = withContext(Dispatchers.IO) {
+        check(!engine.offline.value)
         require(url.isHttps && url.port == 443 && '.' in url.host && !url.host.endsWith(".local"))
         // Numeric hosts can bypass the DNS hook. Reject them before any connection.
         require(url.host.any { it in 'a'..'z' } && ':' !in url.host)
         val request = Request.Builder().url(url).header("Accept", "text/html, text/plain").build()
         val call = client.newCall(request)
-        val watcher = launch(start = CoroutineStart.UNDISPATCHED) { try { awaitCancellation() } finally { call.cancel() } }
+        val watcher = launch(start = CoroutineStart.UNDISPATCHED) {
+            try { engine.offline.first { it } } finally { call.cancel() }
+        }
         try {
             call.execute().use { response ->
                 require(response.isSuccessful)
@@ -78,4 +83,9 @@ internal class LinkReader {
             }
         } finally { watcher.cancel() }
     }
+}
+
+internal suspend fun MeanEngine.readInsertedLink(url: HttpUrl, confirmed: Boolean): LinkPreview {
+    check(confirmed && !offline.value)
+    return LinkReader.read(this, url)
 }

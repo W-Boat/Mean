@@ -87,7 +87,7 @@ android {
         compose = true
     }
 
-    sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/meanWeb"))
+    sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/meanWeb").get().asFile)
 
     androidResources {
         localeFilters += listOf("en", "b+zh+Hans", "b+zh+Hant")

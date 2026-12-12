@@ -11,9 +11,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
-import io.github.mangi.eta.mean.files.LinkPreview
-import io.github.mangi.eta.mean.files.LinkReader
-import io.github.mangi.eta.mean.files.linkAddress
+import io.github.mangi.eta.mean.engine.LinkPreview
+import io.github.mangi.eta.mean.engine.readInsertedLink
+import io.github.mangi.eta.mean.engine.linkAddress
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
@@ -34,7 +34,7 @@ internal fun InsertLink(desk: Desk, close: () -> Unit) {
         scope.launch {
             val fallback = LinkPreview(url.toString(), url.host)
             val preview = if (parse && network && !desk.engine.offline.value) try {
-                LinkReader().read(url)
+                desk.engine.readInsertedLink(url, confirmed = parse && network)
             } catch (e: CancellationException) { throw e } catch (_: Exception) { fallback } else fallback
             ensureActive()
             val id = if (preview.content.isEmpty()) null else try {
