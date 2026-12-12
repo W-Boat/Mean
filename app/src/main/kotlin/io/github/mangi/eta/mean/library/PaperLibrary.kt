@@ -99,7 +99,7 @@ internal class PaperLibrary(internal val vault: LibraryStorage) {
         put(entry.copy(trashedAt = if (enabled) System.currentTimeMillis() else 0L))
     }
 
-    fun purge(id: String) = locked {
+    fun purge(id: String): Unit = locked {
         require(requireNotNull(journal(id)).trashedAt != 0L)
         vault.remove(key(id))
         epoch = ++libraryEpoch
