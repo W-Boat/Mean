@@ -32,8 +32,6 @@ import android.widget.EditText
 import io.github.mangi.eta.mean.Paper
 import io.github.mangi.eta.mean.Reply
 import io.github.mangi.eta.mean.files.AttachmentStore
-import kotlin.math.PI
-import kotlin.math.cos
 import kotlin.math.roundToInt
 
 internal fun Int.opacity(value: Float) = (this and 0x00ffffff) or ((255 * value.coerceIn(0f, 1f)).roundToInt() shl 24)
@@ -67,7 +65,8 @@ internal class PaperInput(context: Context) : EditText(context) {
     private var changing = false
     private var composing = false
     private var started = false
-    private var lastInputTime = 0L
+    private var lastInputTime = SystemClock.uptimeMillis()
+    private val resumeBreathing = Runnable { if (started && isShown && hasWindowFocus()) invalidate() }
     private var awaiting = false
     private var viewportDirty = true
     private var marker: WakeMarker? = null
@@ -98,7 +97,7 @@ internal class PaperInput(context: Context) : EditText(context) {
         textCursorDrawable = ColorDrawable(Color.TRANSPARENT)
         importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         importantForContentCapture = View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
-        breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
+        breakStrategy = android.graphics.text.LineBreaker.BREAK_STRATEGY_SIMPLE
         hyphenationFrequency = Layout.HYPHENATION_FREQUENCY_NONE
         customSelectionActionModeCallback = object : ActionMode.Callback {
             override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
@@ -473,7 +472,10 @@ internal class PaperInput(context: Context) : EditText(context) {
 
     override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
         super.onWindowFocusChanged(hasWindowFocus)
-        if (hasWindowFocus) invalidate()
+        if (!started) return
+        removeCallbacks(resumeBreathing)
+        if (hasWindowFocus) lastInputTime = SystemClock.uptimeMillis()
+        invalidate()
     }
 
     override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
@@ -503,18 +505,20 @@ internal class PaperInput(context: Context) : EditText(context) {
         canvas.translate(totalPaddingLeft.toFloat(), totalPaddingTop.toFloat())
         val caret = selectionEnd
         var animate = false
-        if (isFocused && isCursorVisible && caret == selectionStart && caret in 0..length()) {
+        if (isFocused && hasWindowFocus() && isCursorVisible && caret == selectionStart && caret in 0..length()) {
             val row = lines.getLineForOffset(caret)
             val baseline = lines.getLineBaseline(row).toFloat()
             val size = (baseline - lines.getLineTop(row)).coerceAtLeast(textSize * .84f)
             if (baseline > scrollY - paddingTop && baseline - size < scrollY + height) {
-                val delay = (time - lastInputTime - 360).coerceAtLeast(0)
-                val phase = delay.toDouble() * 2 * PI / 1900
-                val x = lines.getPrimaryHorizontal(caret)
-                brush.color = style.ink.opacity(if (motion) .66f + .34f * cos(phase).toFloat() else 1f)
-                val radius = dp(.84f)
-                canvas.drawRoundRect(x - radius, baseline - size * .91f, x + radius, baseline + textSize * .18f, radius, radius, brush)
-                animate = motion
+                val rest = time - lastInputTime - 360L
+                val breathe = motion && style.breathing && !composing
+                canvas.drawBreathingCaret(brush, lines.getPrimaryHorizontal(caret), baseline - size * .91f,
+                    baseline + textSize * .18f, style.ink, dp(.9f), breathAt(rest, 1900, breathe), breathe)
+                // No repeated full editor draws during continuous typing or held composition.
+                if (breathe && rest < 0) {
+                    removeCallbacks(resumeBreathing)
+                    postDelayed(resumeBreathing, -rest)
+                } else animate = breathe
             }
         }
         marker?.let { m ->
@@ -584,6 +588,7 @@ internal class PaperInput(context: Context) : EditText(context) {
     }
 
     internal fun release() {
+        removeCallbacks(resumeBreathing)
         started = false
         markup.dispose()
         replies.dispose()

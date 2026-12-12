@@ -38,6 +38,8 @@ internal data class PaperStyle(
     val markdown: Boolean = true,
     val autoPairs: Boolean = true,
     val breathMillis: Int = 1900,
+    val breathing: Boolean = true,
+    val dialogueEnter: Boolean = true,
 )
 
 internal data class Caret(val start: Int, val end: Int = start) {
@@ -107,7 +109,7 @@ internal fun CharSequence.lineLimit(at: Int): Int = indexOf('\n', at.coerceIn(0,
 internal object WritingRules {
     private val pairs = mapOf(
         '(' to ')', '[' to ']', '{' to '}', '（' to '）', '【' to '】', '“' to '”', '‘' to '’',
-        '《' to '》', '〈' to '〉', '「' to '」', '『' to '』', '"' to '"',
+        '《' to '》', '〈' to '〉', '「' to '」', '『' to '』', '"' to '"', '〔' to '〕', '〖' to '〗', '［' to '］',
     )
     private val bullet = Regex("^(\\s*)([-+*] |[0-9]{1,8}[.)] |> )(\\[[xX ]\\] )?(.*)$")
     val heading = Regex("^(#{1,6})[ \\t]+")
@@ -117,6 +119,26 @@ internal object WritingRules {
         if (at !in 1..text.length || text[at - 1] != char) return null
         val caret = Caret(at)
         fun extra(value: String, advance: Int = 0) = Splice(at, "", value, caret, Caret(at + advance))
+        if (char == '\n' && style.dialogueEnter && text.getOrNull(at) in listOf('”', '’', '」', '』', '"')) {
+            val start = text.lineBegin(at - 1)
+            var boundary = at
+            var left = at - 1
+            // Accept just the matching dialogue closers, from inner to outer. Never swallow prose.
+            while (boundary < text.length && text[boundary] in "”’」』\"") {
+                val close = text[boundary]
+                val open = pairs.entries.first { it.value == close }.key
+                val index = text.lastIndexOf(open, left - 1)
+                if (index < start || index >= left - 1 || text.getOrNull(index - 1) == '\\') break
+                if (open != close && text.lastIndexOf(close, left - 1) > index) break
+                left = index
+                boundary++
+            }
+            if (boundary > at && !insideFence(text, start) && text.indexOf('`', start).let { it < 0 || it > at }) {
+                val indent = text.substring(start, at - 1).takeWhile { it == ' ' || it == '\t' }
+                val quotes = text.substring(at, boundary)
+                return Splice(at - 1, "\n$quotes", "$quotes\n$indent", caret, Caret(boundary + indent.length))
+            }
+        }
         if (style.markdown && char == '\n') {
             val start = text.lineBegin(at - 1)
             val previous = text.substring(start, at - 1)

@@ -1,0 +1,30 @@
+package io.github.mangi.eta.mean.editor
+
+import android.graphics.Canvas
+import android.graphics.Paint
+import kotlin.math.PI
+import kotlin.math.cos
+
+/** Time based, independent of refresh rate. Both ends meet with zero velocity. */
+internal fun breathAt(elapsedMs: Long, period: Int, enabled: Boolean): Float {
+    if (!enabled || elapsedMs <= 0) return 1f
+    val cycle = period.coerceIn(800, 4000)
+    val phase = (elapsedMs % cycle).toDouble() / cycle
+    return (.5 + .5 * cos(phase * 2 * PI)).toFloat()
+}
+
+/** Keep the core centered on the exact layout position. Only the light around it expands. */
+internal fun Canvas.drawBreathingCaret(paint: Paint, x: Float, top: Float, bottom: Float,
+    ink: Int, radius: Float, pulse: Float, halo: Boolean, companion: Boolean = false) {
+    if (halo) {
+        val glow = radius * (1.6f + 1.9f * pulse)
+        paint.color = ink.opacity(.018f + pulse * .045f)
+        drawRoundRect(x - glow, top - radius, x + glow, bottom + radius, glow, glow, paint)
+        val edge = radius * (1.1f + .7f * pulse)
+        paint.color = ink.opacity(.05f + pulse * .07f)
+        drawRoundRect(x - edge, top, x + edge, bottom, edge, edge, paint)
+    }
+    val floor = if (companion) .36f else .46f
+    paint.color = ink.opacity(floor + (1f - floor) * pulse)
+    drawRoundRect(x - radius, top, x + radius, bottom, radius, radius, paint)
+}

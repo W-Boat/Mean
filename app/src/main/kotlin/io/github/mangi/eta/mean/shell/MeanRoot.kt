@@ -12,6 +12,8 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.gestures.rememberScrollableState
+import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
@@ -23,6 +25,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -133,6 +139,7 @@ internal fun MeanRoot(desk: Desk, bars: (Boolean) -> Unit) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PaperHome(desk: Desk) {
     val colors = Ink.current
@@ -151,7 +158,8 @@ private fun PaperHome(desk: Desk) {
         typewriter = prefs.typewriter, focusParagraph = prefs.focus, reduceMotion = !motion, serif = prefs.serif,
         showReplies = !prefs.hide, indent = prefs.indent, paragraphGap = prefs.gap, fontFamily = prefs.family,
         departure = Departure.entries.find { it.name == prefs.departure }, markdown = prefs.markdown,
-        autoPairs = prefs.autoPairs, breathMillis = 1900 + tone)
+        autoPairs = prefs.autoPairs, breathMillis = 1900 + tone, breathing = prefs.breathing,
+        dialogueEnter = prefs.dialogueEnter)
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
     var dragging by remember { mutableStateOf(false) }
@@ -167,12 +175,16 @@ private fun PaperHome(desk: Desk) {
         val heightPx = with(density) { maxHeight.toPx().coerceAtLeast(1f) }
         val handleSize = 48.dp
         val pulled = -delta - (startHeight * heightPx)
-    val close = dragging && pulled > reach && !prefs.quiet
+        val close = dragging && pulled > reach && !prefs.quiet
         LaunchedEffect(close) { if (close) haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
         val doc = desk.paper
         val display = desk.transient?.let { doc.copy(replies = doc.replies + it) } ?: doc
         val open = desired > .005f
-        val minimum = if (open && desk.height > 0f && !dragging) 96.dp else handleSize
+        val minimum = when {
+            desired <= 0f -> handleSize
+            desired < .16f -> handleSize + 48.dp * (desired / .16f)
+            else -> 96.dp
+        }
         val edge = (usable * desired).coerceIn(minOf(usable, minimum), usable)
         Box(Modifier.fillMaxSize().padding(bottom = if (open) minOf(edge, usable * .58f) else handleSize)) {
             PaperEditor(paper = display, onEdit = desk::edit, onReply = desk::gesture, onAsk = desk::selectionAction,
@@ -201,6 +213,13 @@ private fun PaperHome(desk: Desk) {
                         if (distance > 57.dp.toPx()) history()
                     }) { change, x -> distance += x; if (distance > 0) change.consume() }
                 })
+            // Let Android own insets, velocity and cancellation. The edge consumes no scroll itself.
+            if (!open && prefs.dragKeyboard) {
+                val edgeScroll = rememberScrollableState { 0f }
+                Box(Modifier.align(Alignment.CenterEnd).width(prefs.margins.coerceIn(16f, 32f).dp).fillMaxHeight(.9f)
+                    .testTag("mean_ime_drag").imeNestedScroll()
+                    .scrollable(edgeScroll, Orientation.Vertical))
+            }
         }
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(edge)
             .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
@@ -214,6 +233,8 @@ private fun PaperHome(desk: Desk) {
                     contentDescription = gripHint
                     onClick { if (open) desk.height = 0f else desk.show(); true }
                     customActions = listOf(CustomAccessibilityAction(historyHint) { history(); true },
+                        CustomAccessibilityAction("展开键盘") { desk.editor.focus(); true },
+                        CustomAccessibilityAction("收起键盘") { desk.editor.hideKeyboard(); true },
                         CustomAccessibilityAction(if (prefs.quiet) "恢复陪伴" else "独写") {
                             desk.configure(prefs.copy(quiet = !prefs.quiet)); true
                         })
@@ -243,7 +264,8 @@ private fun PaperHome(desk: Desk) {
                 else Box(Modifier.width(if (prefs.quiet) 24.dp else 42.dp).height(3.dp)
                     .background(if (prefs.quiet) colors.line else colors.muted.copy(alpha = .36f), RoundedCornerShape(3.dp)))
             }
-            if (open && edge > handleSize) Panel(desk, Modifier.weight(1f), ::history)
+            if (open && edge > handleSize) Panel(desk, Modifier.weight(1f).align(Alignment.CenterHorizontally)
+                .widthIn(max = 720.dp), ::history)
         }
     }
 }
@@ -259,43 +281,52 @@ private fun Panel(desk: Desk, modifier: Modifier, history: () -> Unit) {
     val pager = rememberPagerState(initialPage = desk.pane.coerceIn(0, count - 1)) { count }
     LaunchedEffect(desk.sheetCommand) { pager.scrollToPage(desk.pane.coerceIn(0, count - 1)) }
     LaunchedEffect(pager) { snapshotFlow { pager.settledPage }.collect { desk.pane = it } }
-    Column(modifier.fillMaxWidth()) {
-        if (desk.height < .25f) {
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val compact = maxHeight < 255.dp
+        if (desk.height < .25f || maxHeight < 102.dp) {
             val value = desk.active
             Action(value?.let { if (it.streaming) "正在书写…" else it.preview.take(30).ifBlank { "查看回答" } } ?: "展开", Modifier.fillMaxWidth()) {
-                desk.show(fraction = .56f)
+                desk.show(fraction = .88f)
+                desk.editor.hideKeyboard()
             }
-            return@Column
+            return@BoxWithConstraints
         }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-            listOf("模型", "回答", "上下文", if (fourth) "附件" else "＋").forEachIndexed { index, title ->
-                Action(title, chosen = pager.currentPage == index) {
-                    if (index == 3 && !fourth) desk.show(3, .78f)
-                    else scope.launch { pager.animateScrollToPage(index) }
-                }
-            }
-        }
-        HorizontalPager(state = pager, modifier = Modifier.weight(1f).fillMaxWidth(), verticalAlignment = Alignment.Top) { index ->
-            val fill = Modifier.fillMaxSize().padding(horizontal = 20.dp)
-            when (index) {
-                0 -> Column(fill.verticalScroll(rememberScrollState())) {
-                    MeanModelPanel(desk.engine, Modifier.fillMaxWidth())
-                    Action("开始与权限") { desk.page = Page.SETUP }
-                    if (!offline) Action("更多服务商与工具") {
-                        context.startActivity(Intent(context, MainActivity::class.java).setAction(MainActivity.ACTION_SETTINGS))
+        Column(Modifier.fillMaxSize()) {
+            val accent = Ink.current.accent
+            val divider = Ink.current.line
+            Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp).drawBehind {
+                val position = pager.currentPage + pager.currentPageOffsetFraction
+                val center = size.width * (position + .5f) / 4
+                drawLine(divider, Offset(0f, size.height), Offset(size.width, size.height), 1f)
+                drawRoundRect(accent, Offset(center - 9.dp.toPx(), size.height - 2.dp.toPx()),
+                    Size(18.dp.toPx(), 2.dp.toPx()), CornerRadius(2.dp.toPx()))
+            }) {
+                listOf("模型", "回答", "上下文", if (fourth) "附件" else "＋").forEachIndexed { index, title ->
+                    Action(title, Modifier.weight(1f).semantics { if (index == 3) contentDescription = "附件与讨论" },
+                        chosen = pager.currentPage == index) {
+                        if (index == 3 && !fourth) desk.show(3, .86f)
+                        else if (compact && index == pager.currentPage) { desk.editor.hideKeyboard(); desk.show(index, .9f) }
+                        else scope.launch { pager.animateScrollToPage(index) }
                     }
                 }
-                1 -> AnswerPanel(desk, fill)
-                2 -> ContextPanel(desk, fill)
-                3 -> AttachmentPanel(desk.files, desk.paper.id, desk.paper.replies, { desk.ask(it, chat = true) },
-                    { desk.insert(it) }, fill, !desk.options.quiet && !offline)
             }
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-            Action("新纸") { desk.leave { desk.switch(Paper()) } }
-            Action("文稿", click = history)
-            Action("约定") { desk.taskId = null; desk.page = Page.TASKS }
-            Action("设置") { desk.page = Page.APPEARANCE }
+            HorizontalPager(state = pager, modifier = Modifier.weight(1f).fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.Top) { index ->
+                val fill = Modifier.fillMaxSize().padding(horizontal = 22.dp)
+                when (index) {
+                    0 -> Column(fill.verticalScroll(rememberScrollState())) {
+                        MeanModelPanel(desk.engine, Modifier.fillMaxWidth())
+                        Action("开始与权限") { desk.page = Page.SETUP }
+                        if (!offline) Action("更多服务商与工具") {
+                            context.startActivity(Intent(context, MainActivity::class.java).setAction(MainActivity.ACTION_SETTINGS))
+                        }
+                    }
+                    1 -> AnswerPanel(desk, fill)
+                    2 -> ContextPanel(desk, fill)
+                    3 -> AttachmentPanel(desk.files, desk.paper.id, desk.paper.replies, { desk.ask(it, chat = true) },
+                        { desk.insert(it) }, fill, !desk.options.quiet && !offline)
+                }
+            }
+            if (!compact) PaperTools(desk, history)
         }
     }
 }

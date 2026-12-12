@@ -114,9 +114,12 @@ internal fun Options(desk: Desk) {
         Flag("专注当前段落", p.focus) { desk.configure(p.copy(focus = it)) }
         Flag("Markdown 即时排版", p.markdown) { desk.configure(p.copy(markdown = it)) }
         Flag("成对补齐符号", p.autoPairs) { desk.configure(p.copy(autoPairs = it)) }
+        Flag("对话回车时跳出引号", p.dialogueEnter) { desk.configure(p.copy(dialogueEnter = it)) }
+        Flag("沿纸面右侧滑动升降键盘", p.dragKeyboard) { desk.configure(p.copy(dragKeyboard = it)) }
         Spacer(Modifier.height(20.dp))
         Label("光标与陪伴", strong = true, size = 18)
-        Flag("动态光标与退场效果", p.motion) { desk.configure(p.copy(motion = it)) }
+        Flag("动态效果", p.motion) { desk.configure(p.copy(motion = it)) }
+        if (p.motion) Flag("呼吸光标", p.breathing) { desk.configure(p.copy(breathing = it)) }
         Flag("固定伙伴色", p.fixedColor) { desk.configure(p.copy(fixedColor = it)) }
         FlowRow {
             val effects = listOf("") + Departure.entries.map { it.name }

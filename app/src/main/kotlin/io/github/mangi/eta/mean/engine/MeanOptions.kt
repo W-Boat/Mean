@@ -169,8 +169,8 @@ internal data class EngineOptions(
         routes = routes.filterValues { it != id }, prices = prices - id,
     )
 
-    private companion object {
-        val writing = Regex("续写|扩写|润色|改写|仿写|章节|小说|写作|写诗|写一|重写|翻译|rewrite|continue writing", RegexOption.IGNORE_CASE)
+    companion object {
+        private val writing = Regex("续写|扩写|润色|改写|仿写|章节|小说|写作|写诗|写一|重写|翻译|rewrite|continue writing", RegexOption.IGNORE_CASE)
     }
 }
 

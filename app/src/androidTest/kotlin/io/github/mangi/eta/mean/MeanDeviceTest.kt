@@ -1,6 +1,5 @@
 package io.github.mangi.eta.mean
 
-import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.view.inputmethod.EditorInfo
@@ -8,6 +7,9 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeUp
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -78,6 +80,28 @@ class MeanDeviceTest {
             assertEquals(1, input.selectionStart)
             assertEquals(2, input.selectionEnd)
             assertEquals("你好，🌙", input.text.toString())
+        }
+    }
+
+    @Test fun dialogueAndKeyboardDragKeepTheNativeSelection() {
+        ui.runOnIdle {
+            val editor = requireNotNull(desk.editor.target)
+            val connection = requireNotNull(editor.onCreateInputConnection(EditorInfo()))
+            connection.commitText("「", 1)
+            assertEquals("「」", desk.paper.text)
+            connection.deleteSurroundingText(1, 0)
+            assertEquals("", desk.paper.text)
+            connection.commitText("“", 1)
+            connection.commitText("明天见。", 1)
+            connection.commitText("\n", 1)
+            assertEquals("“明天见。”\n", desk.paper.text)
+        }
+        ui.onNodeWithTag("mean_ime_drag").performTouchInput { swipeDown() }
+        ui.onNodeWithTag("mean_ime_drag").performTouchInput { swipeUp() }
+        ui.runOnIdle {
+            assertEquals("“明天见。”\n", desk.paper.text)
+            assertEquals(desk.paper.text.length, desk.editor.target?.selectionEnd)
+            assertTrue(desk.runs.isEmpty())
         }
     }
 

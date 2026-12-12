@@ -185,7 +185,7 @@ internal class AnswerLayer(private val view: PaperInput) {
         val count = if (reply.suggestion) 2 else 5
         val body = StaticLayout.Builder.obtain(row.label, 0, row.label.length, paint, width)
             .setIncludePad(false).setMaxLines(count).setEllipsize(TextUtils.TruncateAt.END)
-            .setLineSpacing(size * .32f, 1f).setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE).build()
+            .setLineSpacing(size * .32f, 1f).setBreakStrategy(android.graphics.text.LineBreaker.BREAK_STRATEGY_SIMPLE).build()
         row.body = body
         val reserve = if (reply.streaming && !reply.suggestion && !reply.waiting) size * 2.8f else size * 1.2f
         row.height = (max(body.height.toFloat(), reserve) + dp * 22f).roundToInt().coerceAtLeast((48 * dp).roundToInt())
@@ -214,7 +214,8 @@ internal class AnswerLayer(private val view: PaperInput) {
                     }
                 }
                 paintRow(canvas, row, now)
-                if ((row.reply.streaming || row.reply.waiting || row.revealing) && view.motion) animate = true
+                if (view.motion && (row.revealing || (row.reply.streaming || row.reply.waiting) && style.breathing ||
+                        row.reply.streaming && row.label.isEmpty() && now - row.started <= 300L)) animate = true
                 canvas.restoreToCount(save)
             }
         }
@@ -231,8 +232,8 @@ internal class AnswerLayer(private val view: PaperInput) {
         val body = row.body ?: return
         val reply = row.reply
         val age = now - row.started
-        val beat = style.breathMillis.coerceIn(800, 4000) * .90
-        val breath = if (view.motion) .68f + .29f * cos(age * 2 * PI / beat).toFloat() else 1f
+        val active = view.motion && style.breathing
+        val breath = breathAt(age, (style.breathMillis * .9f).roundToInt(), active)
         val y = row.rect.top + 9f * dp
         if (!reply.waiting && !reply.suggestion) {
             pen.color = style.accent.opacity(if (reply.favorite) .9f else .35f)
@@ -277,8 +278,8 @@ internal class AnswerLayer(private val view: PaperInput) {
         if (reply.streaming || reply.waiting || row.revealing) {
             val x = min(xAt + dp, body.width - dp * 1.5f)
             val base = body.getLineBaseline(line)
-            pen.color = style.accent.opacity(breath)
-            c.drawRoundRect(x, base - body.paint.textSize * .87f, x + 2.5f * dp, base + body.paint.textSize * .15f, dp, dp, pen)
+            c.drawBreathingCaret(pen, x + dp, base - body.paint.textSize * .87f,
+                base + body.paint.textSize * .15f, style.accent, dp, breath, active, companion = true)
         }
         c.restoreToCount(save)
     }

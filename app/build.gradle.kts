@@ -116,6 +116,7 @@ android {
         unitTests.isIncludeAndroidResources = true
         // Robolectric 在高版本 JDK 下需要访问内部 API，参数只作用于测试 JVM。
         unitTests.all {
+            it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2")
             it.jvmArgs(
                 "--add-opens=java.base/java.lang=ALL-UNNAMED",
                 "--add-opens=java.base/java.util=ALL-UNNAMED",
@@ -157,6 +158,8 @@ dependencies {
         // 锁定窗口尺寸与 AndroidX 核心组件版本，避免依赖传递版本漂移。
         implementation(libs.androidx.compose.window.size)
         implementation(libs.androidx.core.ktx)
+        // The test APK must share the app's resolved AndroidX runtime.
+        implementation("androidx.concurrent:concurrent-futures:1.2.0")
     }
     implementation(libs.miuix.ui)
     implementation(libs.miuix.blur)
