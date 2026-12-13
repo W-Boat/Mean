@@ -62,21 +62,30 @@ internal fun Panel(desk: Desk, modifier: Modifier, panelState: SaveableStateHold
     fun releasePanelFocus() { if (field) focus.clearFocus() }
     // Keep a route change separate from a gesture. Do not let the old settled page undo a command.
     val command = desk.sheetCommand
+    var appliedCommand by remember(pager) { mutableStateOf<Int?>(null) }
     LaunchedEffect(pager, command) {
         val requested = cards.indexOf(desk.route.current)
         if (requested < 0) return@LaunchedEffect
-        if (requested != pager.currentPage || pager.isScrollInProgress) {
-            releasePanelFocus()
-            if (motion && !pager.isScrollInProgress) pager.animateScrollToPage(requested,
-                animationSpec = spring(dampingRatio = .94f, stiffness = 430f))
-            else pager.scrollToPage(requested)
+        try {
+            if (requested != pager.currentPage || pager.isScrollInProgress) {
+                releasePanelFocus()
+                // A newly appended page is not in the previous measure's scroll bounds yet.
+                if (cards[requested] == PaperCard.READING) withFrameNanos { }
+                if (command != desk.sheetCommand) return@LaunchedEffect
+                if (motion && !pager.isScrollInProgress) pager.animateScrollToPage(requested,
+                    animationSpec = spring(dampingRatio = .94f, stiffness = 430f))
+                else pager.scrollToPage(requested)
+                if (command == desk.sheetCommand && pager.currentPage != requested) pager.scrollToPage(requested)
+            }
+        } finally {
+            if (command == desk.sheetCommand) appliedCommand = command
         }
     }
     LaunchedEffect(pager) {
         var seen: Int? = null
-        snapshotFlow { pager.isScrollInProgress to pager.settledPage }.collect { (moving, page) ->
-            if (moving) seen = desk.sheetCommand
-            else if (seen == desk.sheetCommand && desk.height > 0f) {
+        snapshotFlow { Triple(pager.isScrollInProgress, pager.settledPage, appliedCommand) }.collect { (moving, page, applied) ->
+            if (moving) seen = applied
+            else if (applied == desk.sheetCommand && seen == applied && desk.height > 0f) {
                 val entry = desk.route.cards.getOrNull(page) ?: return@collect
                 if (entry != desk.route.current) {
                     releasePanelFocus()
