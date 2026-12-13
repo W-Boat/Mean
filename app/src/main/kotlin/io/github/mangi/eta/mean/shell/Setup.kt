@@ -47,9 +47,8 @@ internal fun Discovery(desk: Desk, modifier: Modifier, motion: Boolean) {
     if (hint && !desk.options.quiet) Box(modifier.graphicsLayer {
         translationY = -lift.value.dp.toPx()
         alpha = (1f + lift.value / 6f).coerceIn(0f, 1f)
-    }.testTag("mean_discover").heightIn(min = 48.dp).clickable(onClickLabel = "开始与权限") {
-        done(); desk.editor.hideKeyboard(); desk.page = Page.SETUP
-    }.padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
+    }.testTag("mean_discover").heightIn(min = 48.dp).clickable(onClickLabel = "收起提示") { done() }
+        .padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
         Label("写下 ${personality.alias} 叫我，${personality.alias}~ 只陪着", size = 14, color = Ink.current.muted)
     }
 }

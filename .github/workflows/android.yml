@@ -94,6 +94,7 @@ jobs:
           path: |
             tests.log
             app/build/test-results/**/*.xml
+            app/build/reports/mean-paper/*.png
             mean-lint/build/test-results/**/*.xml
           retention-days: 14
           overwrite: true

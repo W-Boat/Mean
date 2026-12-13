@@ -44,6 +44,10 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.unit.Velocity
 import kotlin.math.sin
 import kotlin.math.PI
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -198,6 +202,8 @@ internal class PaperStops(usable: Dp, toolbar: Dp = 0.dp) {
     }
 
     fun nearest(height: Dp) = levels[edges.indices.minBy { kotlin.math.abs((edges[it] - height).value) }]
+
+    fun lower(current: Float): Float = levels.lastOrNull { it < current - .015f } ?: 0f
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -264,6 +270,30 @@ private fun PaperHome(desk: Desk) {
         val keyboard = WindowInsets.isImeVisible
         val toolbar = if (prefs.shortcuts && keyboard && usable >= 144.dp) 48.dp else 0.dp
         val stops = remember(usable, toolbar) { PaperStops(usable, toolbar) }
+        // Only consume motion that a reader at the top of a page could not scroll.
+        // Keep the child mounted until the fling starts, even on a long downward pull.
+        val scrollEdge = remember(stops, desk, density) {
+            object : NestedScrollConnection {
+                var down = 0f
+                override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                    if (source != NestedScrollSource.UserInput || dragging || desk.height <= .18f) return Offset.Zero
+                    if (consumed.y < 0f || available.y < 0f) down = 0f
+                    if (available.y <= 0f || kotlin.math.abs(available.x) > available.y) return Offset.Zero
+                    down += available.y
+                    return Offset(0f, available.y)
+                }
+                override suspend fun onPreFling(available: Velocity): Velocity {
+                    val travel = down
+                    down = 0f
+                    if (travel < with(density) { 12.dp.toPx() } || available.y < 0f || dragging || desk.height <= .18f) return Velocity.Zero
+                    val distance = with(density) { (travel + available.y * .09f).toDp() }
+                    if (distance < 42.dp) return Velocity.Zero
+                    val next = minOf(stops.lower(desk.height), stops.nearest(stops.height(desk.height) - distance))
+                    if (next == 0f || next <= .18f && desk.toolsHome) desk.closeSheet() else desk.height = next
+                    return Velocity(0f, available.y)
+                }
+            }
+        }
         val useWeb = prefs.webPanel && !desk.classicPanel && desk.pane == 1
         val panelState = key(doc.id) { rememberSaveableStateHolder() }
         val question = remember(doc.id) { mutableStateOf("") }
@@ -393,7 +423,7 @@ private fun PaperHome(desk: Desk) {
                 }
             }
             if (open) {
-                val area = Modifier.weight(1f).align(Alignment.CenterHorizontally).widthIn(max = 720.dp).graphicsLayer {
+                val area = Modifier.weight(1f).align(Alignment.CenterHorizontally).widthIn(max = 720.dp).nestedScroll(scrollEdge).graphicsLayer {
                     val p = if (preview) (desired() / .16f).coerceIn(0f, 1f) else ((desired() - .18f) / .15f).coerceIn(0f, 1f)
                     alpha = p
                     translationY = if (motion) (12f * (1f - p)).dp.toPx() else 0f
@@ -460,23 +490,24 @@ private fun Panel(desk: Desk, modifier: Modifier, panelState: SaveableStateHolde
             .height(bodyHeight)) {
             val accent = Ink.current.accent
             val home = desk.toolsHome && desk.quote == null
-            if (pager.currentPage != 1 || (!home && desk.quote == null && desk.height >= .75f))
-            Row(Modifier.fillMaxWidth().selectableGroup().padding(horizontal = 8.dp).drawBehind {
-                val position = pager.currentPage + pager.currentPageOffsetFraction
-                val center = size.width * (position + .5f) / count
-                drawRoundRect(accent, Offset(center - 9.dp.toPx(), size.height - 2.dp.toPx()),
-                    Size(18.dp.toPx(), 2.dp.toPx()), CornerRadius(2.dp.toPx()))
-            }) {
-                listOf("模型", "回答", "上下文", "共读").take(count).forEachIndexed { index, title ->
-                    val current = pager.currentPage == index
-                    Box(Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp))
-                        .semantics { if (index == 3) contentDescription = "附件与讨论" }
-                        .selectable(current, role = Role.Tab) {
-                            if (compact && current) { desk.editor.hideKeyboard(); desk.show(index, .94f) }
-                            else scope.launch { if (motion) pager.animateScrollToPage(index) else pager.scrollToPage(index) }
-                        }, contentAlignment = Alignment.Center) {
-                        Label(title, size = tabSize,
-                            color = if (current) accent else Ink.current.muted, strong = current, lines = 1)
+            if (pager.currentPage != 1 || (!home && desk.quote == null && desk.height >= .75f)) {
+                Row(Modifier.fillMaxWidth().selectableGroup().padding(horizontal = 8.dp).drawBehind {
+                    val position = pager.currentPage + pager.currentPageOffsetFraction
+                    val center = size.width * (position + .5f) / count
+                    drawRoundRect(accent, Offset(center - 9.dp.toPx(), size.height - 2.dp.toPx()),
+                        Size(18.dp.toPx(), 2.dp.toPx()), CornerRadius(2.dp.toPx()))
+                }) {
+                    listOf("模型", "回答", "上下文", "共读").take(count).forEachIndexed { index, title ->
+                        val current = pager.currentPage == index
+                        Box(Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp))
+                            .semantics { if (index == 3) contentDescription = "附件与讨论" }
+                            .selectable(current, role = Role.Tab) {
+                                if (compact && current) { desk.editor.hideKeyboard(); desk.show(index, .94f) }
+                                else scope.launch { if (motion) pager.animateScrollToPage(index) else pager.scrollToPage(index) }
+                            }, contentAlignment = Alignment.Center) {
+                            Label(title, size = tabSize,
+                                color = if (current) accent else Ink.current.muted, strong = current, lines = 1)
+                        }
                     }
                 }
             }

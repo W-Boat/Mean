@@ -118,8 +118,8 @@ internal fun AnswerBody(id: String, text: String, streaming: Boolean, motion: Bo
             return@key
         }
         val colors = Ink.current
-        var entries by rememberSaveable(id) { mutableStateOf(ArrayList(List(card.rows.size) { "" })) }
-        var marked by rememberSaveable(id) { mutableStateOf(arrayListOf<Int>()) }
+        var entries by rememberSaveable(id) { mutableStateOf<List<String>>(List(card.rows.size) { "" }) }
+        var marked by rememberSaveable(id) { mutableStateOf<List<Int>>(emptyList()) }
         Column(Modifier.fillMaxWidth().padding(vertical = 14.dp).background(colors.paper, RoundedCornerShape(16.dp))
             .padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Label(card.title, size = 18, strong = true)

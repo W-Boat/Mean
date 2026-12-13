@@ -87,7 +87,8 @@ internal fun PaperDrawer(desk: Desk, modifier: Modifier, question: MutableState<
     val empty = paper.text.isBlank() && paper.replies.isEmpty() && !desk.withAttachments
     val title = if (empty) "新纸" else paper.label()
     var more by remember(paper.id) { mutableStateOf(false) }
-    BackHandler(more) { more = false }
+    fun collapse() { more = false; desk.height = .43f }
+    BackHandler(more && desk.pane == 1) { collapse() }
     Column(modifier.testTag("mean_native_drawer").verticalScroll(rememberScrollState()).heightIn(min = 252.dp)
         .padding(bottom = 12.dp)) {
         Row(Modifier.fillMaxWidth().padding(start = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -103,10 +104,11 @@ internal fun PaperDrawer(desk: Desk, modifier: Modifier, question: MutableState<
                     else -> "正在保存…"
                 }, Modifier.padding(top = 2.dp), size = 13, color = colors.muted)
             }
+            if (previous != null && empty) Action("继续上篇") { desk.leave { desk.load(previous) } }
+            else if (desk.active?.waiting == false) Action("看回答") { desk.show(1, .56f) }
             Box(Modifier.size(48.dp).clip(RoundedCornerShape(20.dp)).semantics { contentDescription = "更多纸面选项" }
                 .clickable(role = Role.Button) {
-                    more = !more
-                    if (more) { desk.height = .94f; desk.editor.hideKeyboard() }
+                    if (more) collapse() else { more = true; desk.height = .94f; desk.editor.hideKeyboard() }
                 }, contentAlignment = Alignment.Center) {
                 Canvas(Modifier.size(22.dp)) {
                     for (i in -1..1) drawCircle(colors.muted, 1.5.dp.toPx(), center + Offset(i*6.dp.toPx(), 0f))
@@ -115,8 +117,6 @@ internal fun PaperDrawer(desk: Desk, modifier: Modifier, question: MutableState<
         }
         Box(Modifier.padding(horizontal = 6.dp).padding(top = 16.dp).height(1.dp).fillMaxWidth().background(colors.line))
         PaperTools(desk, history)
-        if (previous != null && empty) PaperLink("继续上篇") { desk.load(previous) }
-        if (desk.active != null && desk.active?.waiting == false) PaperLink("回到刚才的回答") { desk.show(1, .56f) }
         if (more) {
             PaperLink("模型与陪伴") { desk.show(0, .94f) }
             PaperLink("本次参考范围") { desk.show(2, .94f) }
