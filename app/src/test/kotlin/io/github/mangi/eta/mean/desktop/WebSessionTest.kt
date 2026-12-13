@@ -4,6 +4,31 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WebSessionTest {
+    @Test fun timeoutReasonSurvivesTokenErasureButExplicitDisconnectDoesNotBecomeTimeout() {
+        var time = 0L
+        val grant = WebSession { time }
+        val revoked = WebSession { time }
+        val locked = WebSession { time }
+        val unused = WebSession { time }
+        assertEquals(180_000L, unused.remainingMs())
+        repeat(5) { locked.pair("bad") }
+        revoked.pair(revoked.code)
+        revoked.revoke()
+        grant.pair(grant.code)
+        assertEquals(900_000L, grant.remainingMs())
+        time = 180_000L
+        unused.revoke()
+        assertTrue(unused.timedOut())
+        assertFalse(grant.timedOut())
+        time = 900_000L
+        grant.revoke()
+        grant.revoke()
+        assertTrue(grant.timedOut())
+        assertFalse(locked.timedOut())
+        assertFalse(revoked.timedOut())
+        assertEquals(0L, revoked.remainingMs())
+    }
+
     @Test fun codeIsSingleUseAndExpiryCannotBeRenewedByFailedRequests() {
         var time = 0L
         val grant = WebSession { time }
@@ -33,6 +58,7 @@ class WebSessionTest {
         val live = WebSession { time }
         val token = live.pair(live.code)
         repeat(5) { time += 600000; assertTrue(live.authorize("Bearer $token")) }
+        assertEquals(600_000L, live.remainingMs())
         time += 600000
         assertFalse(live.authorize("Bearer $token"))
     }

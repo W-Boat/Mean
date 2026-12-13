@@ -282,7 +282,7 @@ Mean 用同一条细线表达三件事。竖在文字里时是你的光标，落
 
 **全部功能、迁移、交互、权限处理、工作流、Lint 规则、测试代码和合成样本写完之前，不执行任何测试。** 本地仅编辑和阅读源码、文档及 Git 差异。禁止本地 Gradle 同步或任务、编译、Lint、单元测试、脚本检查、模拟器、真机试跑、打包和本地模拟 Actions。开发中不推送会自动触发检查的半成品。完成后只把完整提交送到用户指定的个人 GitHub 仓库，记录候选 SHA，手动触发一次统一工作流。所有验证都在 GitHub Actions 编排的远程环境中运行。
 
-已移除上游 PR 自动检查。[个人仓库](https://github.com/W-Boat/Mean) 默认分支仅保留[手动验证工作流](../.github/workflows/android-release.yml)，配置见[远程验证说明](../.github/RELEASING.md)。[环境配置](../.github/actions/setup-build/action.yml) 使用 JDK 25、Android SDK 37.2 及项目指定 NDK。Debug 和 Release 分别固定证书，密钥只进入各自独立签名作业。Release 在 R8、资源裁剪和 ABI 过滤后重压缩，比较每项哈希，记录包体大项与节省量。
+已移除上游 PR 自动检查。[个人仓库](https://github.com/W-Boat/Mean) 默认分支保留[日常验证](../.github/workflows/android.yml)和[完整远程验证](../.github/workflows/android-release.yml)两个手动入口。配置见[远程验证说明](../.github/RELEASING.md)，逐页证据和回退步骤见[纸面验收表](MEAN_PAPER_ACCEPTANCE.md)。[环境配置](../.github/actions/setup-build/action.yml) 使用 JDK 25、Android SDK 37.2 及项目指定 NDK。Debug 和 Release 分别固定证书，密钥只进入各自独立签名作业。Release 在 R8、资源裁剪和 ABI 过滤后重压缩，比较每项哈希，记录包体大项与节省量。
 
 | 远程作业与依赖 | 在同一候选提交上执行 | 通过依据 |
 |---|---|---|

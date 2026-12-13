@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -54,6 +55,20 @@ internal class ShortcutDock {
     var pulled by mutableFloatStateOf(0f)
     var dragging by mutableStateOf(false)
     var lastKeyboard = 0f
+    private var lastPage = ToolPage.FORMAT
+    private var document: String? = null
+    private var hadSelection = false
+
+    fun choose(next: ToolPage) {
+        if (next != ToolPage.SELECTION) lastPage = next
+        page = next
+    }
+
+    fun selectionChanged(selected: Boolean) {
+        if (selected && !hadSelection) page = ToolPage.SELECTION
+        if (!selected && page == ToolPage.SELECTION) page = lastPage
+        hadSelection = selected
+    }
 
     fun open(id: String, keyboard: Float, usable: Float, selection: Boolean) {
         extent = when {
@@ -61,7 +76,10 @@ internal class ShortcutDock {
             lastKeyboard >= 132f -> lastKeyboard
             else -> 336f
         }.coerceAtMost((usable + keyboard - 144f).coerceAtLeast(0f))
-        page = if (selection) ToolPage.SELECTION else ToolPage.FORMAT
+        if (document != id) lastPage = ToolPage.FORMAT
+        document = id
+        hadSelection = selection
+        page = if (selection) ToolPage.SELECTION else lastPage
         returning = false
         sawHidden = keyboard <= 0f
         pulled = 0f
@@ -85,8 +103,7 @@ private fun keyboardDp(): Float {
     return with(density) { (keyboard - bars).coerceAtLeast(0).toDp().value }
 }
 
-/** Called once by the host, which already consumes safeDrawing. The strip remains available for
- * an upward gesture even after the keyboard has completely disappeared. */
+/** The host already consumed safeDrawing. No empty strip remains when the IME closes. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun editorToolbarHeight(controller: EditorController, id: String, usable: Dp, enabled: Boolean): Dp {
@@ -94,8 +111,12 @@ internal fun editorToolbarHeight(controller: EditorController, id: String, usabl
     val owned = enabled && tools.owner == id
     val keyboard = keyboardDp()
     val visible = WindowInsets.isImeVisible
+    val configuration = LocalConfiguration.current
+    val hardware = controller.keyboardOwner == id || configuration.keyboard == android.content.res.Configuration.KEYBOARD_QWERTY
+    val writing = controller.writingOwner == id
+    val selection = controller.selectionOwner == id
     val returning = tools.returning
-    val reduced = controller.target?.style?.reduceMotion == true
+    val reduced = controller.target?.motion == false
     val activeHeight = if (owned) (tools.extent - tools.pulled).coerceAtLeast(0f) else 0f
     val limit = (usable.value + keyboard - 144f).coerceAtLeast(0f)
     LaunchedEffect(owned, limit) {
@@ -122,7 +143,7 @@ internal fun editorToolbarHeight(controller: EditorController, id: String, usabl
         if (!visible || keyboard + 1f < tools.extent) delay(if (visible && keyboard > 0f) 160L else 720L)
         if (tools.returning && tools.owner == id) tools.dismiss()
     }
-    if (!enabled) return 0.dp
+    if (!enabled || !showShortcutStrip(writing, visible || keyboard > 0f, hardware, selection, owned)) return 0.dp
     return shortcutHeight(usable.value, keyboard, if (immediate) activeHeight else animation).dp
 }
 
@@ -191,12 +212,13 @@ internal fun EditorShortcuts(
     val selected = controller.selectionOwner == paper.id
     val loaded by ShortcutStore.state.collectAsState()
     val config = loaded ?: remember { ShortcutConfig() }
+    val privateInput = style.privateTyping || controller.promptActive
     val context = when {
-        style.privateTyping || !config.recommend -> WritingContext.TEXT
+        privateInput || !config.recommend -> WritingContext.TEXT
         selected -> WritingContext.SELECTION
         else -> WritingContext.at(paper.text, Caret(paper.selection))
     }
-    val suggested = remember(config, context, style.privateTyping) { config.suggestions(context, style.privateTyping) }
+    val suggested = remember(config, context, privateInput) { config.suggestions(context, privateInput) }
     val tools = controller.tools
     val opened = tools.owner == paper.id
     val keyboard = keyboardDp()
@@ -207,13 +229,12 @@ internal fun EditorShortcuts(
     val status = WindowInsets.statusBars.getTop(density)
     var hint by remember(paper.id) { mutableStateOf<String?>(null) }
     LaunchedEffect(hint) { if (hint != null) { delay(1500); hint = null } }
-    LaunchedEffect(selected, opened) {
-        if (opened && !selected && tools.page == ToolPage.SELECTION) tools.page = ToolPage.FORMAT
-    }
+    LaunchedEffect(tools, opened, selected) { if (opened) tools.selectionChanged(selected) }
     DisposableEffect(controller, paper.id) {
         onDispose { if (controller.tools.owner == paper.id) controller.dismissTools() }
     }
     fun toggle() {
+        if (controller.busy) { hint = "请先完成组词"; return }
         if (opened) controller.focus()
         else {
             val usable = (maxOf(surface.height, surface.rootView.height) - nav - status) / density.density - keyboard
@@ -224,6 +245,7 @@ internal fun EditorShortcuts(
     }
     fun dispatch(key: Shortcut) {
         val input = controller.target?.takeIf { it.idOfPaper == paper.id } ?: return
+        if (input.busy) { hint = "请先完成组词"; return }
         if (key.tool in listOf(Tool.IMAGE, Tool.LINK, Tool.CHAT, Tool.WRITE, Tool.TASKS, Tool.WAKE)) controller.dismissTools()
         input.useShortcut(key)
     }
@@ -232,7 +254,10 @@ internal fun EditorShortcuts(
         controller.dismissTools()
         input.command(action)
     }
-    BackHandler(enabled = opened) { controller.dismissTools() }
+    // MeanRoot owns its own BackHandler while standalone editors provide the fallback here.
+    if (controller.target?.style?.hideShortcuts != true) {
+        BackHandler(enabled = opened) { controller.dismissTools() }
+    }
     Column(Modifier.fillMaxWidth().background(Color(style.background))) {
         Box(Modifier.fillMaxWidth().keyboardGestures(controller, dragKeyboard).semantics {
             customActions = listOf(
@@ -247,7 +272,8 @@ internal fun EditorShortcuts(
                 Box(Modifier.fillMaxWidth().height(48.dp).background(Color(style.background))
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null,
                         onClickLabel = "关闭提示") { hint = null }, contentAlignment = Alignment.Center) {
-                    BasicText(it, style = TextStyle(fontSize = 14.sp, color = Color(style.ink)), maxLines = 1)
+                    BasicText(it, Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+                        style = TextStyle(fontSize = 14.sp, color = Color(style.ink)), maxLines = 1)
                 }
             }
         }
@@ -271,11 +297,26 @@ internal fun ShortcutStrip(
     onKey: (StripSlot) -> Unit, onAsk: (String) -> Unit, toggle: () -> Unit, hint: (String) -> Unit,
     onDelete: () -> Unit, editing: Int? = null,
 ) {
-    BoxWithConstraints(Modifier.fillMaxWidth().height(48.dp).background(Color(style.background)).testTag("mean_shortcuts")) {
+    var held by remember { mutableStateOf<List<Tool>?>(null) }
+    val latest by rememberUpdatedState(suggested)
+    BoxWithConstraints(Modifier.fillMaxWidth().height(48.dp).background(Color(style.background)).testTag("mean_shortcuts")
+        .pointerInput(Unit) {
+            try {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    held = latest
+                    do {
+                        val event = awaitPointerEvent(PointerEventPass.Final)
+                    } while (event.changes.any { it.pressed })
+                    held = null
+                }
+            } finally { held = null }
+        }) {
         val density = LocalDensity.current
         val slots = (maxWidth.value / 48f).toInt().coerceIn(2, 12)
         val slotWidth = maxWidth / slots
-        val layout = remember(config.pinned, suggested, slots) { shortcutStrip(config, suggested, slots) }
+        val stable = held ?: suggested
+        val layout = remember(config.pinned, stable, slots) { shortcutStrip(config, stable, slots) }
         val menu = if (opened) ToolIcon.KEYBOARD else ToolIcon.MORE
         val menuLabel = if (opened) "返回键盘" else "更多"
         val canDelete = slots >= 8 && !selection

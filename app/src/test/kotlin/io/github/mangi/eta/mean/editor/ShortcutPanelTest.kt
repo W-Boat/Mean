@@ -7,6 +7,46 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ShortcutPanelTest {
+    @Test fun toolbarRequiresActiveWritingOrAnExplicitPanelAndPreservesThePageAcrossSelection() {
+        assertFalse(showShortcutStrip(false, true, true, true, false))
+        assertFalse(showShortcutStrip(true, false, false, false, false))
+        assertTrue(showShortcutStrip(true, true, false, false, false))
+        assertTrue(showShortcutStrip(true, false, true, false, false))
+        assertTrue(showShortcutStrip(true, false, false, true, false))
+        assertTrue(showShortcutStrip(false, false, false, false, true))
+        val dock = ShortcutDock()
+        dock.open("纸", 280f, 450f, false)
+        dock.choose(ToolPage.CURSOR)
+        dock.selectionChanged(true)
+        assertEquals(ToolPage.SELECTION, dock.page)
+        dock.choose(ToolPage.CURSOR)
+        dock.selectionChanged(true)
+        assertEquals(ToolPage.CURSOR, dock.page)
+        dock.choose(ToolPage.SELECTION)
+        dock.selectionChanged(false)
+        assertEquals(ToolPage.CURSOR, dock.page)
+        dock.dismiss()
+        dock.open("纸", 0f, 730f, true)
+        dock.selectionChanged(false)
+        assertEquals(ToolPage.CURSOR, dock.page)
+        dock.open("另一张", 0f, 730f, false)
+        assertEquals(ToolPage.FORMAT, dock.page)
+    }
+
+    @Test fun narrowDefaultGivesBackWidthButExplicitInsetsAndTabletMeasureAreRespected() {
+        assertEquals(16, paperInsetPx(320, 18f, 24f, 1f))
+        assertEquals(48, paperInsetPx(780, 36f, 24f, 2f))
+        assertEquals(40, paperInsetPx(320, 30f, 40f, 1f))
+        assertEquals(176, paperInsetPx(1000, 18f, 24f, 1f))
+    }
+
+    @Test fun hintsKeepTheSyntaxOnLongPress() {
+        assertTrue(formatFaces.single { it.tool == Tool.BOLD }.hint.contains("**│**"))
+        assertTrue(formatFaces.single { it.tool == Tool.HEADING3 }.hint.contains("###"))
+        assertTrue(formatFaces.single { it.tool == Tool.IMAGE }.hint.contains("![]()"))
+        assertTrue(formatFaces.all { it.hint.isNotBlank() })
+    }
+
     @Test fun gridContainsAllThirtyRealOperationsAndReflowsAtLargeScale() {
         assertEquals(30, formatFaces.size)
         assertEquals(30, formatFaces.map { it.tool }.distinct().size)

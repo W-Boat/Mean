@@ -126,6 +126,12 @@ export function bridgeAvailable(marker, location) {
     !location.username && !location.password && /^\/desk\/(?:index\.html)?$/.test(location.pathname)
 }
 
+export function sessionDeadline(started, now, serviceRemainingMs) {
+  const remaining = Number.isFinite(serviceRemainingMs) ? Math.max(0, serviceRemainingMs) : 3_600_000
+  const limit = Math.min(started + 3_600_000, now + remaining)
+  return { limit, expires: Math.min(limit, now + 900_000) }
+}
+
 export class BridgeError extends Error {
   constructor(status, fallback) {
     super(({
@@ -198,7 +204,7 @@ export function requestBody(question, history, context) {
 export function createBridge({ marker, location, transport = globalThis.fetch, onActivity = () => {} }) {
   const available = bridgeAvailable(marker, location)
   let token = '', session = new AbortController()
-  let generation = 0, chatAllowed = false
+  let generation = 0, chatAllowed = false, repliesAllowed = false
   const request = async (path, data, signal) => {
     const pair = path === 'pair'
     if (!available || (!pair && !token)) throw new BridgeError(0, '请从手机提供的书桌地址连接')
@@ -209,6 +215,7 @@ export function createBridge({ marker, location, transport = globalThis.fetch, o
       headers['X-Mean'] = '1'
     }
     const current = generation
+    const started = Date.now()
     const response = await transport(`/api/${path}`, {
       method: data === undefined ? 'GET' : 'POST', headers,
       body: data === undefined ? undefined : JSON.stringify(data),
@@ -217,31 +224,36 @@ export function createBridge({ marker, location, transport = globalThis.fetch, o
     })
     if (current !== generation) throw new DOMException('连接已更改', 'AbortError')
     if (!response.ok) throw new BridgeError(response.status)
-    if (!pair) onActivity(false)
+    if (!pair) onActivity(false, started)
     return response
   }
   return {
     available,
     get connected() { return Boolean(token) },
     get canChat() { return Boolean(token) && chatAllowed },
+    get includesReplies() { return Boolean(token) && repliesAllowed },
     async pair(code, signal) {
       if (typeof code !== 'string' || !/^\d{8}$/.test(code) || token) throw new Error('请填写手机上的 8 位配对码')
       const current = generation
+      const started = Date.now()
       const data = await (await request('pair', { code }, signal)).json()
       signal?.throwIfAborted()
       if (current !== generation || typeof data.token !== 'string' || !data.token || /[\r\n]/.test(data.token)) {
         throw new BridgeError(0, '配对已过期，请重试')
       }
       token = data.token
-      chatAllowed = data.chat !== false
-      onActivity(true)
+      chatAllowed = data.chat === true
+      repliesAllowed = data.includeReplies === true
+      onActivity(true, started, data.serviceRemainingMs)
     },
     async list(signal) {
       const current = generation
       const data = await (await request('papers', undefined, signal)).json()
+      signal?.throwIfAborted()
       if (current !== generation) throw new DOMException('连接已更改', 'AbortError')
       if (!Array.isArray(data.papers)) throw new BridgeError(0, '文稿目录格式有误')
       if (typeof data.chat === 'boolean') chatAllowed = data.chat
+      if (typeof data.includeReplies === 'boolean') repliesAllowed = data.includeReplies
       return data.papers.map(item => phoneRecord(item))
     },
     async open(id, signal) {
@@ -249,17 +261,23 @@ export function createBridge({ marker, location, transport = globalThis.fetch, o
       const data = await (await request(`paper?id=${encodeURIComponent(id)}`, undefined, signal)).json()
       if (current !== generation) throw new DOMException('连接已更改', 'AbortError')
       signal?.throwIfAborted()
-      return phoneRecord(data.paper, id)
+      const record = phoneRecord(data.paper, id)
+      if (!repliesAllowed) record.replies = []
+      return record
     },
     async chat(question, history, context, onText, signal) {
       if (!chatAllowed) throw new BridgeError(403)
+      const current = generation
+      const connection = session.signal
       const response = await request('chat', requestBody(question, history, context), signal)
-      return readChat(response.body, onText, AbortSignal.any([session.signal, signal].filter(Boolean)))
+      if (current !== generation || !chatAllowed) throw new DOMException('授权已变更', 'AbortError')
+      return readChat(response.body, onText, AbortSignal.any([connection, signal].filter(Boolean)))
     },
     disconnect(notify = true) {
       const key = token
       token = ''
       chatAllowed = false
+      repliesAllowed = false
       generation++
       session.abort()
       session = new AbortController()

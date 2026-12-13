@@ -2,7 +2,8 @@
   'use strict';
 
   const $ = selector => document.querySelector(selector);
-  const pages = { home: '纸面工具', chat: '提问', library: '文稿', tasks: '任务', settings: '设置', context: '上下文' };
+  const pages = { home: '纸面工具', chat: '回答', library: '文稿', tasks: '任务', settings: '设置', context: '上下文' };
+  const answerPage = route => route === 'chat' || route === 'home';
   const draft = $('#draft');
   const search = $('#search');
   const ask = $('[data-action="ask"]');
@@ -14,6 +15,44 @@
   let port;
   let state;
   let sentQuestion;
+  let composing = false;
+  let restoredDraft = false;
+  let restoredSearch = false;
+  let lastReply;
+  let lastDraft;
+  let scrollTimer;
+  const positions = new Map();
+  const short = matchMedia('(max-height: 235px), (max-height: 15em)');
+  const tiny = matchMedia('(max-height: 112px)');
+
+  function surface() {
+    if (tiny.matches) return document.body;
+    if (!answerPage(state.route)) return $(`[data-page="${state.route}"]`);
+    return short.matches ? $('[data-page="chat"]') : conversation;
+  }
+
+  function savePosition() {
+    clearTimeout(scrollTimer);
+    if (!state || state.listStatus === 'loading') return;
+    const y = Math.max(0, Math.round(surface().scrollTop));
+    positions.set(state.route, y);
+    send('position', y);
+  }
+
+  document.addEventListener('scroll', event => {
+    if (!state || event.target !== surface()) return;
+    clearTimeout(scrollTimer);
+    scrollTimer = setTimeout(savePosition, 120);
+  }, true);
+
+  function fitViewport() {
+    if (!state || !answerPage(state.route)) return;
+    const y = positions.get(state.route);
+    if (y !== undefined) surface().scrollTop = y;
+    updateComposer();
+  }
+  short.addEventListener('change', fitViewport);
+  tiny.addEventListener('change', fitViewport);
 
   function send(action, value = '') {
     if (!port || !state) return;
@@ -26,19 +65,18 @@
   }
 
   function navigate(route, first) {
-    if (!Object.prototype.hasOwnProperty.call(pages, route)) route = 'home';
-    const home = route === 'home';
+    clearTimeout(scrollTimer);
     document.body.dataset.route = route;
-    $('#paper-name').hidden = $('#settings').hidden = !home;
-    $('#back').hidden = home;
-    $('#back').dataset.value = route === 'context' ? 'chat' : 'home';
-    $('#back').setAttribute('aria-label', route === 'context' ? '返回提问' : '返回首页');
-    $('#title').hidden = home;
+    $('#more').hidden = route !== 'chat';
+    $('#back').hidden = route === 'chat';
+    const toAnswer = route === 'context' || route === 'home';
+    $('#back').dataset.value = toAnswer ? 'chat' : 'home';
+    $('#back').setAttribute('aria-label', toAnswer ? '返回回答' : '返回工具');
     text('#title', pages[route]);
     for (const page of document.querySelectorAll('[data-page]')) {
-      page.hidden = page.dataset.page !== route;
+      page.hidden = page.dataset.page !== route && !(route === 'home' && page.dataset.page === 'chat');
     }
-    if (!first) (home ? $('#open-chat') : $('#title')).focus({ preventScroll: true });
+    if (!first && document.activeElement !== draft) $('#title').focus({ preventScroll: true });
   }
 
   function renderList(selector, items, action, current) {
@@ -66,6 +104,13 @@
   }
 
   function filterLibrary() {
+    const status = state.listStatus;
+    $('[data-page="library"] [data-action="reload"]').hidden = status !== 'error';
+    if (status === 'error' || status === 'loading') {
+      text('#results', status === 'error' ? '无法读取文稿，请重试。' : '正在读取文稿…');
+      $('#recent').replaceChildren();
+      return;
+    }
     const query = search.value.trim().toLocaleLowerCase();
     const items = state.recent.filter(item =>
       !query || `${item.title} ${item.detail}`.toLocaleLowerCase().includes(query));
@@ -75,16 +120,17 @@
   }
 
   function updateComposer() {
-    ask.disabled = !draft.value.trim() || sentQuestion !== undefined || Boolean(state.reply?.streaming);
+    ask.disabled = composing || Boolean(state.mismatch) || !draft.value.trim() || sentQuestion !== undefined || Boolean(state.reply?.streaming);
     draft.rows = 1;
     // A short panel still leaves room for the answer and the send control.
     if (draft.clientHeight && draft.scrollHeight > draft.clientHeight + 1) {
-      draft.rows = Math.min(4, Math.ceil(draft.scrollHeight / draft.clientHeight));
+      draft.rows = Math.min(4, Math.ceil((draft.scrollHeight - 24) / parseFloat(getComputedStyle(draft).lineHeight)));
     }
   }
 
   function submit() {
-    if (ask.disabled) return;
+    if (ask.disabled || composing || sentQuestion !== undefined || !answerPage(state.route)) return;
+    syncDraft();
     sentQuestion = draft.value;
     ask.disabled = true;
     send('ask', sentQuestion);
@@ -92,19 +138,24 @@
 
   function renderChat(previous) {
     const reply = state.reply;
-    const changed = previous?.reply?.id !== reply?.id;
-    const follow = !changed && previous?.reply?.streaming &&
-      conversation.scrollHeight - conversation.clientHeight - conversation.scrollTop < 32;
+    const changed = lastReply !== reply?.id;
+    const scroller = surface();
+    const stayAtEnd = !changed && previous?.reply?.streaming && !short.matches &&
+      scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop < 32;
     if (changed) {
-      conversation.scrollTop = 0;
+      lastReply = reply?.id;
+      positions.delete('home');
+      positions.delete('chat');
+      scroller.scrollTop = 0;
       $('#history').open = false;
     }
-    const notice = state.offline ? '完全离线。仍可安排本地提醒。' :
-      state.quiet ? '独写中，自动回应和学习已暂停。' : '';
-    const hint = state.alias ? `也可以在纸上输入 ${state.alias} 提问。` : '在这里提问，回答会留在本稿中。';
-    text('#chat-note', notice || (state.hide ? '回答已隐藏，可在设置中恢复显示。' : reply ? '' : hint));
-    text('#context-note', state.quiet ? '独写中，提问不会附上附近正文、讨论、作品或附件。' :
-      notice || '按需选取片段。更改范围只影响之后的提问。');
+    const notices = [];
+    if (state.hide) notices.push('回答已隐藏，可在设置中恢复显示。');
+    if (state.offline) notices.push('完全离线，仍可安排本地提醒。');
+    if (state.quiet) notices.push('独处中，发送前会请你确认。');
+    if (state.mismatch) notices.push('这段追问属于另一条回答。请回到原回答，或改为新问。');
+    if (!notices.length && !reply && state.alias && state.route === 'chat') notices.push(`也可以在纸上输入 ${state.alias} 提问。`);
+    text('#chat-note', notices.join(''));
     text('#file-count', state.files ? String(state.files) : '');
     $('#reply').hidden = !reply;
     text('#question', reply?.question || '');
@@ -115,21 +166,42 @@
     else if (reply && !reply.text && !reply.error) labels.push('暂无回答');
     else if (previous?.reply?.streaming && !changed && !reply?.error) labels.push('回答结束');
     if (reply?.stale) labels.push('基于修改前的原文');
-    if (reply?.accepted) labels.push('已融入正文');
+    if (reply?.accepted) labels.push('已写进正文');
     text('#status', labels.join(' · '));
-    accept.hidden = !reply?.text?.trim() || reply.streaming || reply.accepted || reply.stale || Boolean(reply.error);
+    accept.hidden = !reply?.text?.trim() || reply.selection || reply.streaming || reply.accepted || reply.stale || Boolean(reply.error);
+    text('[data-action="advancedReply"]', reply?.selection ? '查看原句与改写' : reply?.error ? '查看详情与重试' : '更多操作');
     ask.hidden = Boolean(reply?.streaming);
     stop.hidden = !ask.hidden;
-    draft.placeholder = reply && state.contextHistory && !state.quiet ? '继续追问…' : '写下问题…';
-    ask.disabled = !draft.value.trim() || sentQuestion !== undefined || ask.hidden;
-    if (follow) conversation.scrollTop = conversation.scrollHeight;
+    const follow = state.follow ?? Boolean(reply && state.contextHistory && !state.quiet);
+    const target = $('[data-action="target"]');
+    target.hidden = !state.canFollow && !state.mismatch;
+    target.dataset.value = state.mismatch || follow ? '' : reply?.id || '';
+    target.textContent = state.mismatch ? '改为新问' : follow ? '追问' : '新问';
+    target.setAttribute('aria-label', state.mismatch ? '改为新问' : follow ? '正在追问，点按改为新问题' : '正在新问，点按追问这次回答');
+    draft.placeholder = follow ? '继续追问…' : '写给伙伴…';
+    ask.disabled = composing || Boolean(state.mismatch) || !draft.value.trim() || sentQuestion !== undefined || ask.hidden;
+    if (stayAtEnd) scroller.scrollTop = scroller.scrollHeight;
   }
 
   function renderSettings() {
     for (const element of switches) {
+      if (element.closest('section').hidden) continue;
       element.setAttribute('aria-checked', String(Boolean(state[element.dataset.action])));
     }
-    $('[data-action="breathing"]').hidden = !state.motion;
+    if (state.route === 'context') {
+      const limited = state.limited || state.quiet;
+      const linked = state.linked !== false;
+      text('#sources', !state.hasReply ? '暂无可查看的回答' : state.sourceCount ? `本轮记录了 ${state.sourceCount} 条来源` : '本轮没有标注来源');
+      text('#context-note', limited ? '本稿受保护，不附加正文、讨论或资料。' : '只影响下一次提问，默认范围不变。');
+      text('#book-note', linked ? '' : '本稿尚未关联作品');
+      for (const element of document.querySelectorAll('[data-page="context"] [role="switch"]')) {
+        element.disabled = Boolean(limited || (!linked && element.dataset.action === 'contextBook'));
+        if (element.disabled) element.setAttribute('aria-checked', 'false');
+      }
+      $('[data-action="resetScope"]').hidden = limited || !state.customScope;
+      return;
+    }
+    $('[data-action="breathing"]').disabled = !state.motion;
     $('[data-action="offline"]').disabled = Boolean(state.offline);
     text('#offline-note', state.offline ? '要恢复联网，请打开「开始与权限」' : '暂停联网回答与网络任务');
     $('[data-action="theme"]').value = String(state.theme);
@@ -145,9 +217,9 @@
     if (typeof event.data !== 'string') return;
     let next;
     try { next = JSON.parse(event.data); } catch { return; }
-    if (next?.ack === 'ask') {
+    if (next?.ack === 'ask' && sentQuestion !== undefined) {
       // A later keystroke belongs to the next question, even if the host was slow.
-      if (draft.value === sentQuestion) draft.value = '';
+      if (!composing && draft.value === sentQuestion) draft.value = lastDraft = '';
       sentQuestion = undefined;
       updateComposer();
       return;
@@ -157,42 +229,66 @@
       updateComposer();
       return;
     }
-    if (typeof next?.paperId !== 'string' || !Number.isFinite(next.command) ||
+    if (typeof next?.paperId !== 'string' || !Number.isSafeInteger(next.command) ||
+        !Object.prototype.hasOwnProperty.call(pages, next.route) ||
         ![next.recent, next.tasks, next.replies].every(Array.isArray)) return;
     const previous = state;
+    if (previous && previous.paperId === next.paperId && next.command < previous.command) return;
     state = next;
     const newPaper = previous?.paperId !== state.paperId;
-    const navigated = previous?.command !== state.command;
+    const navigated = newPaper || previous?.command !== state.command || previous.route !== state.route;
     document.documentElement.classList.toggle('dark', Boolean(state.dark));
     document.documentElement.dataset.theme = String(state.theme);
     document.documentElement.classList.toggle('still', !state.motion);
+    document.documentElement.style.setProperty('--size', `${Math.min(28, Math.max(14, Number(state.font) || 18)) / 16}rem`);
+    document.documentElement.style.setProperty('--leading', String(Math.min(2.2, Math.max(1.3, Number(state.spacing) || 1.75))));
     document.body.hidden = false;
     if (newPaper) {
-      draft.value = (state.draft || '').slice(0, draft.maxLength);
+      draft.value = lastDraft = '';
+      restoredDraft = restoredSearch = composing = false;
+      lastReply = undefined;
       sentQuestion = undefined;
       search.value = '';
+      positions.clear();
+      $('#history').open = false;
+    }
+    if (!restoredDraft && answerPage(state.route)) {
+      draft.value = lastDraft = (state.draft || '').slice(0, draft.maxLength);
+      restoredDraft = true;
+    }
+    if (!restoredSearch && state.route === 'library') {
+      search.value = (state.search || '').slice(0, search.maxLength);
+      restoredSearch = true;
     }
     if (navigated) navigate(state.route, !previous);
-    text('#chat-label', state.reply ? '查看回答' : '提问');
-    text('#preview', state.reply?.text?.slice(0, 120) || state.reply?.error || state.reply?.question?.slice(0, 120) ||
-      draft.value.slice(0, 120) || (state.alias ? `在纸上输入 ${state.alias} 也可提问` : '写下问题…'));
-    text('#sheet', state.paperTitle || (state.paperLength ? '当前文稿' : '新纸'));
-    text('#mode', state.quiet ? '独写' : state.offline ? '完全离线' : '');
-    if (newPaper || JSON.stringify(previous.recent) !== JSON.stringify(state.recent)) filterLibrary();
-    if (newPaper || JSON.stringify(previous.tasks) !== JSON.stringify(state.tasks)) {
+    text('#sheet', state.route === 'home' ? [state.paperTitle || '当前文稿', `${state.paperLength || 0} 字`].join(' · ') : '');
+    const listChanged = navigated || previous?.listStatus !== state.listStatus;
+    if (state.route === 'library' && (listChanged || JSON.stringify(previous.recent) !== JSON.stringify(state.recent))) filterLibrary();
+    if (state.route === 'tasks' && (listChanged || JSON.stringify(previous.tasks) !== JSON.stringify(state.tasks))) {
       $('#empty-tasks').hidden = state.tasks.length > 0;
+      text('#empty-tasks', state.listStatus === 'loading' ? '正在读取任务…' : state.listStatus === 'error' ? '无法读取任务，请重试。' : '暂无任务');
+      $('[data-page="tasks"] [data-action="reload"]').hidden = state.listStatus !== 'error';
       renderList('#tasks', state.tasks, 'task');
     }
+    if (state.route !== 'library' && previous?.route === 'library') $('#recent').replaceChildren();
+    if (state.route !== 'tasks' && previous?.route === 'tasks') $('#tasks').replaceChildren();
     if (newPaper || previous.reply?.id !== state.reply?.id || JSON.stringify(previous.replies) !== JSON.stringify(state.replies)) {
       $('#history').hidden = state.replies.length === 0 || (state.replies.length === 1 && Boolean(state.reply));
       renderList('#replies', state.replies, 'reply', state.reply?.id);
     }
-    renderChat(previous);
+    if (answerPage(state.route)) renderChat(previous);
+    else {
+      for (const selector of ['#answer', '#question', '#error', '#status']) text(selector, '');
+      $('#replies').replaceChildren();
+    }
     const route = document.body.dataset.route;
     if (route === 'settings' || route === 'context') renderSettings();
     if (newPaper || navigated) updateComposer();
+    if (listChanged && state.listStatus !== 'loading') {
+      surface().scrollTop = positions.get(route) ?? (state.position || 0);
+    }
     if (!previous) send('ready');
-    if (state.focusChat && route === 'chat' && (navigated || !previous?.focusChat)) {
+    if (state.focusChat && answerPage(route) && (navigated || !previous?.focusChat)) {
       draft.focus();
       if (document.activeElement === draft) send('focused');
     }
@@ -200,8 +296,9 @@
 
   document.addEventListener('click', event => {
     const button = event.target.closest('button[data-action]');
-    if (!button || button.disabled || !state) return;
+    if (!button || button.disabled || !state || button.closest('[hidden]')) return;
     const { action, value } = button.dataset;
+    if (action !== 'ask') savePosition();
     if (action === 'ask') submit();
     else if (action === 'stop' || action === 'accept') send(action, state.reply.id);
     else if (button.getAttribute('role') === 'switch') {
@@ -211,17 +308,34 @@
       send(action, value);
     }
   });
-  draft.addEventListener('input', () => {
+  function syncDraft() {
+    if (composing || !state || !answerPage(state.route) || draft.value === lastDraft) return;
+    lastDraft = draft.value;
+    send('draft', lastDraft);
+  }
+  draft.addEventListener('compositionstart', () => { composing = true; ask.disabled = true; });
+  draft.addEventListener('compositionend', () => {
+    composing = false;
     updateComposer();
-    send('draft', draft.value);
+    syncDraft();
+  });
+  draft.addEventListener('input', event => {
+    updateComposer();
+    if (!event.isComposing) syncDraft();
   });
   draft.addEventListener('keydown', event => {
-    if (event.key === 'Enter' && !event.isComposing && (event.ctrlKey || event.metaKey)) {
+    if (event.key === 'Enter' && !event.isComposing && !composing && event.keyCode !== 229 && !event.repeat && (event.ctrlKey || event.metaKey)) {
       event.preventDefault();
       submit();
     }
   });
-  search.addEventListener('input', filterLibrary);
+  function query() {
+    if (state?.route !== 'library') return;
+    filterLibrary();
+    send('search', search.value);
+  }
+  search.addEventListener('input', event => { if (!event.isComposing) query(); });
+  search.addEventListener('compositionend', query);
   for (const range of ranges) {
     range.addEventListener('input', () => { range.nextElementSibling.value = range.value; });
     range.addEventListener('change', () => send(range.id, range.value));

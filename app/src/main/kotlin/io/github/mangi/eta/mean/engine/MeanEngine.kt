@@ -89,6 +89,7 @@ internal class MeanEngine(context: Context) {
     fun stream(request: MeanRequest): Flow<MeanReply> = channelFlow<MeanReply> {
         val controller = AgentRunController()
         val output = ReplyWriter { trySend(it) }
+        if (request.referenceSources.isNotEmpty()) output.references(emptyList())
         try {
             if (request.id.isBlank() || request.question.isBlank()) throw MeanFailure("问题不能为空")
             EngineGate.admit(request.id, controller)
@@ -129,6 +130,7 @@ internal class MeanEngine(context: Context) {
 
     private suspend fun generate(request: MeanRequest, controller: AgentRunController, output: ReplyWriter, options: EngineOptions) {
         request.requireImageConsent()
+        request.requireReferenceConsent()
         val catalog = availableModels(options)
         if (request.scheduled && (request.scheduledApproval == null ||
                 request.scheduledApproval != MeanTime.identity(options, catalog)?.second)) {
@@ -176,6 +178,7 @@ internal class MeanEngine(context: Context) {
         output: ReplyWriter, detailed: Boolean, brief: Boolean, provisional: Boolean,
     ) {
         controller.throwIfCancelled()
+        request.requireReferenceConsent()
         val lane = options.lane(request, detailed)
         val selected = catalog.idFor(options, lane)
         val config = restrictConfig(catalog.config(selected), options, brief, detailed || request.scheduled)
@@ -184,7 +187,7 @@ internal class MeanEngine(context: Context) {
         val modelId = requireNotNull(selected)
         output.model(config, lane)
         val tools = if (request.mayUseTools) MeanTools.open(
-            request, app, vault, controller, options, config.providerName + " / " + config.model, output::event,
+            request, app, vault, controller, options, config.providerName + " / " + config.model, output::event, output::sources,
         ) else null
         try {
             val definitions = tools?.definitions.orEmpty()
@@ -218,12 +221,16 @@ internal class MeanEngine(context: Context) {
             val budget = minOf(room, options.contextBudget, if (brief) 2400 else 48_000)
             val excerpts = ContextBudget.select(request.context, budget)
             if (request.context.isNotEmpty() && excerpts.items.isEmpty()) throw MeanFailure("模型窗口没有空间容纳参考资料")
+            val included = ContextBudget.includedSources(request.context.firstOrNull().orEmpty(), excerpts, request.referenceSources)
+            if (request.referenceSources.isNotEmpty() && included.isEmpty() && request.images.isEmpty()) {
+                throw MeanFailure("当前窗口放不下资料原文，请提高参考资料上限或减少引用后重试")
+            }
             val input = JSONObject().put("reference_material", JSONArray(excerpts.items)).put("user_request", request.question)
             output.event("参考 ${excerpts.items.size} 段" + if (excerpts.reduced) " · 已按窗口裁剪或去重" else "")
             val messages = mutableListOf<AgentMessage>(AgentMessage.system(guidance),
                 AgentMessage.user(input.toString(), request.images, isRunStart = true))
             val provider = MeteredProvider(ProviderClientFactory.getClient(config), vault, modelId, request,
-                options, lane, output, detailed)
+                options, lane, output, detailed, included)
             controller.throwIfCancelled()
             if (tools == null) {
                 // A purpose with allowsTools=false also strips hosted search and injected body fields.
@@ -275,18 +282,27 @@ internal class ReplyWriter(private val send: (MeanReply) -> Unit) {
     private var unpriced = false
     private var accumulated = 0.0
 
-    private fun publish(value: MeanReply) { snapshot = value; send(value) }
+    private fun publish(value: MeanReply) {
+        if (snapshot.done) return
+        snapshot = value
+        send(value)
+    }
 
     @Synchronized fun event(label: String) = publish(snapshot.copy(status = label, events = (snapshot.events + label).takeLast(80)))
     @Synchronized fun text(detail: Boolean, value: String) = publish(if (detail) snapshot.copy(detail = value) else snapshot.copy(quick = value))
     @Synchronized fun model(config: AgentModelClient.ModelConfig, lane: Lane) {
+        if (snapshot.done) return
         snapshot = snapshot.copy(model = config.model, contextWindow = config.knownContextWindow, contextTokens = null)
         event("${lane.label} · ${config.providerName} / ${config.model} · ${config.effectiveReasoningEffort.displayName} · 输出上限 ${config.knownMaxOutputTokens}")
     }
     @Synchronized fun sources(urls: List<String>) {
         if (urls.isNotEmpty()) publish(snapshot.copy(sources = (snapshot.sources + urls).distinct().take(64)))
     }
+    @Synchronized fun references(labels: List<String>) {
+        publish(snapshot.copy(referenceSources = (snapshot.referenceSources.orEmpty() + labels).distinct()))
+    }
     @Synchronized fun account(row: Charge, context: Int?) {
+        if (snapshot.done) return
         if (row.price == null) unpriced = true else accumulated += row.price
         snapshot = snapshot.copy(inputTokens = snapshot.inputTokens + row.prompt, outputTokens = snapshot.outputTokens + row.reply,
             cachedTokens = snapshot.cachedTokens + row.cached, cost = if (unpriced) null else accumulated,

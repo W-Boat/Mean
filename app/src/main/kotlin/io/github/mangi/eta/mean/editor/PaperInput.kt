@@ -2,7 +2,10 @@ package io.github.mangi.eta.mean.editor
 
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -10,6 +13,7 @@ import android.graphics.PointF
 import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
 import android.icu.text.BreakIterator
+import android.os.PowerManager
 import android.os.SystemClock
 import android.text.Editable
 import android.text.InputType
@@ -23,6 +27,7 @@ import android.view.Menu
 import android.view.MenuItem
 import android.view.MotionEvent
 import android.view.View
+import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.animation.AnimationUtils
 import android.view.inputmethod.BaseInputConnection
@@ -39,6 +44,14 @@ import io.github.mangi.eta.mean.shell.resolvePaperTypeface
 import kotlin.math.roundToInt
 
 internal fun Int.opacity(value: Float) = (this and 0x00ffffff) or ((255 * value.coerceIn(0f, 1f)).roundToInt() shl 24)
+
+internal fun paperInsetPx(viewportWidth: Int, textSize: Float, margin: Float, density: Float): Int {
+    val preferred = (margin.coerceIn(4f, 70f) * density).roundToInt()
+    if (viewportWidth <= 0) return preferred
+    val readable = (viewportWidth - maxOf(560f * density, textSize * 36f).roundToInt()) / 2
+    val compact = if (margin == 24f) (viewportWidth / 2 - textSize * 8).roundToInt().coerceAtLeast((16f * density).roundToInt()) else preferred
+    return maxOf(readable, minOf(preferred, compact, viewportWidth / 5))
+}
 
 /** One native input connection for the source. An answer never enters this Editable. */
 @SuppressLint("AppCompatCustomView")
@@ -57,10 +70,21 @@ internal class PaperInput(context: Context) : EditText(context) {
     internal var openChat: () -> Unit = {}
     internal var openWrite: () -> Unit = {}
     internal var openTasks: () -> Unit = {}
+    internal var activityListener: () -> Unit = {}
+    internal var hardwareTools: () -> Unit = {}
+    internal var resumeAt: EditorPosition? = null
+    internal var initialPromptBase: String? = null
     private var invokingTool = false
     internal val replies = AnswerLayer(this)
     private val markup = PaperMarkdown(this)
-    private val history = EditHistory()
+    private var manuscript = EditHistory()
+    private var prompt: EditHistory? = null
+    private var promptBase: String? = null
+    internal val promptActive get() = prompt != null
+    private var deferredDiscard: Paper? = null
+    private val history get() = prompt ?: manuscript
+    private var isRedo = false
+    private var committed: String? = null
     private val brush = Paint(Paint.ANTI_ALIAS_FLAG)
     private val quotePath = android.graphics.Path()
     private val quotePaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -76,13 +100,16 @@ internal class PaperInput(context: Context) : EditText(context) {
             invalidate()
             if (value != null) post { if (quotedRange == value && !composingNow()) reveal(value.last + 1) }
         }
-    private val light = CursorLight()
     private val current get() = Caret(selectionStart.coerceAtLeast(0), selectionEnd.coerceAtLeast(0))
     private var lastCaret = Caret(0)
     private var originalCaret = Caret(0)
     private var compositionStart: Pair<String, Caret>? = null
     private var source = ""
+    private var lastBound = ""
+    private var unacknowledged = false
     private var changedAt = Int.MAX_VALUE
+    private var nativeBefore = -1
+    private var nativeCount = -1
     private var batchDepth = 0
     private var muted = false
     private var pasting = false
@@ -111,13 +138,27 @@ internal class PaperInput(context: Context) : EditText(context) {
     private var consumed: WakeMarker? = null
     private var extraBottom = 0
     internal val densityPx get() = resources.displayMetrics.density
-    internal val motion get() = !style.reduceMotion && ValueAnimator.areAnimatorsEnabled()
+    private val accessibility = context.getSystemService(AccessibilityManager::class.java)
+    private val power = context.getSystemService(PowerManager::class.java)
+    private var savingPower = power?.isPowerSaveMode == true
+    private val lowRam = context.getSystemService(android.app.ActivityManager::class.java)?.isLowRamDevice == true
+    private var observing = false
+    private val powerChanges = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            savingPower = power?.isPowerSaveMode == true
+            refreshInk()
+        }
+    }
+    private val explorationChanges = AccessibilityManager.TouchExplorationStateChangeListener { refreshInk() }
+    internal val motion get() = !style.reduceMotion && !savingPower && !lowRam &&
+        accessibility?.isTouchExplorationEnabled != true && ValueAnimator.areAnimatorsEnabled()
     internal fun landingAt(anchor: Int) = marker?.index == anchor
     internal val canAnimate get() = started && visible && isAttachedToWindow && hasWindowFocus() && isShown
     internal val availableWidth get() = (width - totalPaddingLeft - totalPaddingRight).coerceAtLeast(1)
     internal fun dp(value: Float) = value * densityPx
     private fun composingNow(): Boolean = BaseInputConnection.getComposingSpanStart(editableText) >= 0
     private var composingRequest = false
+    internal val busy get() = changing || batchDepth > 0 || composing || composingRequest || composingNow()
     private var mayTapCheckbox = false
     private var pressX = 0f
     private var pressY = 0f
@@ -160,7 +201,11 @@ internal class PaperInput(context: Context) : EditText(context) {
         addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {
                 if (muted) return
-                if (changedAt == Int.MAX_VALUE) originalCaret = current
+                if (changedAt == Int.MAX_VALUE) {
+                    originalCaret = current
+                    nativeBefore = count
+                    nativeCount = after
+                } else nativeBefore = -1
                 changing = true
                 changedAt = minOf(changedAt, start)
                 pasteBatch = pasteBatch || pasting
@@ -175,11 +220,67 @@ internal class PaperInput(context: Context) : EditText(context) {
         started = true
     }
 
-    internal fun bind(paper: Paper, appearance: PaperStyle) {
+    internal fun setPrompt(active: Boolean) {
+        if (active == (prompt != null)) return
+        promptBase = if (active) source else null
+        prompt = if (active) EditHistory() else null
+    }
+
+    internal fun discardPrompt(paper: Paper): Boolean {
+        if (!promptActive || paper.id != idOfPaper) return false
+        if (batchDepth > 0 || changing) {
+            deferredDiscard = paper
+            return true
+        }
+        deferredDiscard = null
+        val restart = busy
+        silent { BaseInputConnection.removeComposingSpans(editableText) }
+        composingRequest = false
+        composingBatch = false
+        composing = false
+        compositionStart = null
+        changedAt = Int.MAX_VALUE
+        pasteBatch = false
+        // Do not diff an interrupted IME batch against an older projection.
+        if (restart) source = editableText.toString()
+        bind(paper, style, authoritative = true)
+        setPrompt(false)
+        if (restart) context.getSystemService(InputMethodManager::class.java)?.restartInput(this)
+        return true
+    }
+
+    internal fun position(): EditorPosition? {
+        if (busy || !started) return null
+        val lines = layout ?: return EditorPosition(source, current, 0, 0, manuscript, promptBase, prompt)
+        val first = lines.getLineForVertical((scrollY - totalPaddingTop).coerceAtLeast(0))
+        return EditorPosition(source, current, lines.getLineStart(first), scrollY - lines.getLineTop(first), manuscript,
+            promptBase, prompt)
+    }
+
+    private fun restorePosition(saved: EditorPosition?, pos: Int) {
+        val id = idOfPaper
+        val initial = source
+        post {
+            if (!started || idOfPaper != id || busy || source !== initial || selectionEnd != pos) return@post
+            val lines = layout
+            if (saved == null || lines == null || style.typewriter) reveal(pos) else {
+                val line = lines.getLineForOffset(saved.firstVisible.coerceIn(0, length()))
+                val max = (lines.height + paddingTop + paddingBottom - height).coerceAtLeast(0)
+                scrollTo(0, (lines.getLineTop(line) + saved.lineOffset).coerceIn(0, max))
+            }
+        }
+    }
+
+    internal fun bind(paper: Paper, appearance: PaperStyle, authoritative: Boolean = false) {
         val first = idOfPaper != paper.id
         val restyled = first || style != appearance
         idOfPaper = paper.id
         val external = source != paper.text
+        // A flow emission, a theme change or a delayed reply may replay the pre-commit snapshot.
+        // Never patch an Editable while the IME owns a batch, even when no span is present yet.
+        if (!first && external && (busy || !authoritative && unacknowledged && lastBound == paper.text && consumed == null)) return
+        lastBound = paper.text
+        unacknowledged = false
         val pos = paper.selection.coerceIn(0, paper.text.length)
         val cursorMoved = pos != lastCaret.end
         silent {
@@ -201,7 +302,14 @@ internal class PaperInput(context: Context) : EditText(context) {
                 adjustPadding(extraBottom)
             }
             if (first) {
-                history.clear()
+                val saved = resumeAt?.takeIf { it.source == paper.text }
+                resumeAt = null
+                manuscript = saved?.history ?: EditHistory()
+                promptBase = initialPromptBase
+                prompt = if (initialPromptBase == null) null else saved?.promptHistory ?: EditHistory()
+                initialPromptBase = null
+                deferredDiscard = null
+                committed = null
                 activePairs.clear()
                 composingBatch = false
                 wrappedSelection = false
@@ -212,19 +320,16 @@ internal class PaperInput(context: Context) : EditText(context) {
                 changedAt = Int.MAX_VALUE
                 consumed = null
                 marker = null
-                light.reset()
                 setText(paper.text, BufferType.EDITABLE)
                 source = paper.text
-                place(Caret(pos))
-                if (!appearance.motionSample) post { reveal(pos) }
+                val position = saved?.takeIf { it.caret.end == pos }
+                place(position?.caret ?: Caret(pos))
+                if (!appearance.motionSample) restorePosition(position, pos)
             } else if (external) {
                 activePairs.clear()
                 composingBatch = false
                 wrappedSelection = false
-                light.reset()
-                val op = Splice.between(source, paper.text, current, Caret(pos))
-                val inComposition = composingNow()
-                if (inComposition) BaseInputConnection.removeComposingSpans(editableText)
+                val op = Splice.between(source, paper.text, current, Caret(pos), consumed?.index ?: Int.MAX_VALUE)
                 compositionStart = null
                 composing = false
                 composingRequest = false
@@ -236,13 +341,13 @@ internal class PaperInput(context: Context) : EditText(context) {
                     op.start == it.index && op.inserted.isEmpty() && op.removed == it.symbol && pos == op.start
                 }
                 place(op.to)
-                if (inComposition) context.getSystemService(InputMethodManager::class.java)?.restartInput(this)
-            } else if (pos != lastCaret.end && !composingNow() && !changing && batchDepth == 0) {
+            } else if (pos != lastCaret.end && !busy) {
                 activePairs.removeAll { pos !in it.left..it.right }
                 place(Caret(pos))
             }
-            lastCaret = current
+            if (first || !busy) lastCaret = current
         }
+        if (first || external || cursorMoved) activityListener()
         if (first || external || restyled) markup.sourceChanged()
         replies.bind(if (style.showReplies) paper.replies else emptyList(), restyled || external)
         if (first || external || restyled) queueStyle()
@@ -254,7 +359,7 @@ internal class PaperInput(context: Context) : EditText(context) {
 
     internal fun adjustPadding(extra: Int, viewportWidth: Int = width, viewportHeight: Int = height) {
         extraBottom = extra
-        val inset = minOf(dp(style.margin.coerceIn(4f, 70f)).roundToInt(), if (viewportWidth > 0) viewportWidth / 5 else Int.MAX_VALUE)
+        val inset = paperInsetPx(viewportWidth, textSize, style.margin, densityPx)
         val top = if (style.typewriter) (viewportHeight * .35f).roundToInt() else minOf(dp(24f).roundToInt(), viewportHeight / 8)
         val bottom = when {
             style.motionSample -> 0
@@ -283,16 +388,32 @@ internal class PaperInput(context: Context) : EditText(context) {
         batchDepth++
         try { return block() } finally {
             batchDepth--
-            try { finishChange() } finally { if (batchDepth == 0) isHistory = false }
+            finishBatch()
+        }
+    }
+
+    private fun finishBatch() {
+        try { finishChange() } finally {
+            if (batchDepth == 0) {
+                isHistory = false
+                isRedo = false
+                committed = null
+            }
         }
     }
 
     private fun finishChange() {
         if (batchDepth > 0 || muted || changing || !started) return
+        deferredDiscard?.let {
+            source = editableText.toString()
+            if (discardPrompt(it)) return
+            deferredDiscard = null
+        }
         val live = composingNow() || composingRequest
         val hadComposition = composing || composingBatch
         composingBatch = false
         if (changedAt == Int.MAX_VALUE && live == composing) {
+            pasteBatch = false
             publishSelection()
             return
         }
@@ -307,7 +428,8 @@ internal class PaperInput(context: Context) : EditText(context) {
         composing = live
         if (live && compositionStart == null) compositionStart = previous to oldCaret
         var updated = editableText.toString()
-        var op = Splice.between(previous, updated, oldCaret, current, hint)
+        var op = if (hint == Int.MAX_VALUE) Splice(current.end, "", "", oldCaret, current)
+            else Splice.nativeChange(previous, updated, oldCaret, current, hint, nativeBefore, nativeCount)
         var generated = templateEdit || wrappedSelection
         wrappedSelection = false
         if (!live && !hadComposition && !pasted && !isHistory && !invokingTool && !templateEdit &&
@@ -327,22 +449,24 @@ internal class PaperInput(context: Context) : EditText(context) {
                 op = Splice.between(previous, updated, oldCaret, current, minOf(hint, extra.start))
             }
         }
-        if (previous == updated && !live && !hadComposition && compositionStart == null) {
+        if (op.removed == op.inserted && !live && !hadComposition && compositionStart == null) {
             // Stepping over a closing mark must not retire answers, dirty a document or add undo history.
             publishSelection()
             return
         }
         updatePairs(op, updated, generated && !live && !hadComposition && !isHistory)
+        val initial = compositionStart
+        val transaction = if (!live && initial != null) Splice.between(initial.first, updated, initial.second, current, initial.second.left) else op
         if (!live) {
-            val initial = compositionStart
-            if (!isHistory) history.record(if (initial == null) op else Splice.between(initial.first, updated, initial.second, current))
+            if (!isHistory) history.record(transaction)
             compositionStart = null
         }
         if (!live && !hadComposition && !pasted && !isHistory && !invokingTool && op.removed.isEmpty() &&
-            style.shortcuts && !style.privateTyping && toolListener != null) {
+            style.shortcuts && !style.privateTyping && prompt == null && toolListener != null) {
             Tool.typed(op.inserted)?.let { tool -> toolListener?.invoke(tool, WritingContext.at(previous, oldCaret)) }
         }
         source = updated
+        unacknowledged = true
         lastInputTime = SystemClock.uptimeMillis()
         val selection = current
         val beforeCaret = lastCaret
@@ -351,8 +475,12 @@ internal class PaperInput(context: Context) : EditText(context) {
         replies.sourceChanged()
         if (!live) queueStyle()
         val start = if (op.removed == op.inserted) selection.end else op.start
-        editListener(EditorEdit(source, selection.end, start, op.removed.length, op.inserted.length, live, pasted, selection.start, isHistory))
-        if (beforeCaret != selection) selectionListener(selection.start, selection.end)
+        val raw = if (live || pasted || isHistory) null else committed ?: transaction.inserted
+        activityListener()
+        editListener(EditorEdit(source, selection.end, start, op.removed.length, op.inserted.length, live, pasted,
+            selection.start, isHistory, raw, isRedo))
+        // A synchronous shell transaction (notably wake consumption) may already have moved it.
+        if (beforeCaret != selection && current == selection && source === updated) selectionListener(selection.start, selection.end)
         if (style.typewriter && !live) {
             removeCallbacks(followCaret)
             postOnAnimation(followCaret)
@@ -380,11 +508,11 @@ internal class PaperInput(context: Context) : EditText(context) {
         val now = current
         if (lastCaret == now) return
         activePairs.removeAll { now.left < it.left || now.right > it.right }
-        if (now.left != now.right || lastCaret.left != lastCaret.right) light.reset()
         consumed = null
         lastCaret = now
         lastInputTime = SystemClock.uptimeMillis()
         if (!composingNow()) queueStyle()
+        activityListener()
         selectionListener(now.start, now.end)
         refreshInk()
     }
@@ -408,7 +536,7 @@ internal class PaperInput(context: Context) : EditText(context) {
                 if (connectionBatches > 0) {
                     connectionBatches--
                     batchDepth--
-                    try { finishChange() } finally { if (batchDepth == 0) isHistory = false }
+                    finishBatch()
                 }
                 return result
             }
@@ -417,7 +545,7 @@ internal class PaperInput(context: Context) : EditText(context) {
                     batchDepth = (batchDepth - connectionBatches).coerceAtLeast(0)
                     connectionBatches = 0
                     composingRequest = false
-                    finishChange()
+                    finishBatch()
                 }
             }
             override fun setComposingText(text: CharSequence, newCursorPosition: Int): Boolean = batch {
@@ -433,11 +561,13 @@ internal class PaperInput(context: Context) : EditText(context) {
             override fun commitText(text: CharSequence, newCursorPosition: Int): Boolean = batch {
                 if (text.length == 1 && newCursorPosition == 1 && typedKey(text[0])) return@batch true
                 composingRequest = false
+                committed = committed.orEmpty() + text
                 super.commitText(text, newCursorPosition)
             }
             override fun commitText(text: CharSequence, newCursorPosition: Int, textAttribute: TextAttribute?): Boolean = batch {
                 if (text.length == 1 && newCursorPosition == 1 && typedKey(text[0])) return@batch true
                 composingRequest = false
+                committed = committed.orEmpty() + text
                 super.commitText(text, newCursorPosition, textAttribute)
             }
             override fun finishComposingText(): Boolean = batch {
@@ -446,6 +576,7 @@ internal class PaperInput(context: Context) : EditText(context) {
             }
             override fun replaceText(start: Int, end: Int, text: CharSequence, newCursorPosition: Int, textAttribute: TextAttribute?): Boolean = batch {
                 composingRequest = false
+                pasteBatch = true
                 super.replaceText(start, end, text, newCursorPosition, textAttribute)
             }
             override fun setComposingRegion(start: Int, end: Int): Boolean = batch {
@@ -472,9 +603,13 @@ internal class PaperInput(context: Context) : EditText(context) {
         val at = current
         val token = consumed
         if (token != null && at.left == at.right && token.index == at.end && !composingNow() &&
-            SystemClock.uptimeMillis() - token.at < 2000) {
+            (promptActive || SystemClock.uptimeMillis() - token.at < 2000)) {
             marker = null
             consumed = null
+            playHistory(false)
+            return true
+        }
+        if (promptActive && promptBase == source && at.start == at.end) {
             playHistory(false)
             return true
         }
@@ -523,6 +658,7 @@ internal class PaperInput(context: Context) : EditText(context) {
 
     private fun shortcut(keyCode: Int, event: KeyEvent): Boolean {
         if (event.isCtrlPressed) when (keyCode) {
+            KeyEvent.KEYCODE_SLASH -> { hardwareTools(); return true }
             KeyEvent.KEYCODE_B -> { command("粗体"); return true }
             KeyEvent.KEYCODE_I -> { command("斜体"); return true }
             KeyEvent.KEYCODE_ENTER -> { command("唤醒"); return true }
@@ -573,10 +709,15 @@ internal class PaperInput(context: Context) : EditText(context) {
     }
 
     internal fun playHistory(redo: Boolean) {
-        if (composingNow()) return
+        if (composingNow() || composing || composingRequest || changedAt != Int.MAX_VALUE) return
         marker = null
-        val op = history.take(redo, source) ?: return
+        val op = history.take(redo, source) ?: if (prompt != null && !redo && promptBase == source) {
+            val wake = manuscript.take(false, source) ?: return
+            setPrompt(false)
+            wake
+        } else return
         isHistory = true
+        isRedo = redo
         batch { apply(op) }
     }
 
@@ -604,7 +745,11 @@ internal class PaperInput(context: Context) : EditText(context) {
             else -> Unit
         }
         if (tool == Tool.BREAK) {
-            put("\n")
+            // Explicit line break inside an instruction must not be interpreted as Enter-to-send.
+            if (promptActive) {
+                pasting = true
+                try { replace(current.left, current.right, "\n") } finally { pasting = false }
+            } else put("\n")
             return
         }
         if (tool != null && tool.before.isEmpty()) {
@@ -613,7 +758,7 @@ internal class PaperInput(context: Context) : EditText(context) {
         }
         val at = current
         val edit = key.insertion(source, at)
-        if (tool != null && tool.learnable && style.shortcuts && !style.privateTyping) {
+        if (tool != null && tool.learnable && style.shortcuts && !style.privateTyping && prompt == null) {
             toolListener?.invoke(tool, WritingContext.at(source, at))
         }
         // The shell already excludes literal paste transactions from wake, draft and learning rules.
@@ -624,7 +769,7 @@ internal class PaperInput(context: Context) : EditText(context) {
 
     internal fun command(name: String) {
         if (composing || composingRequest || composingNow()) return
-        if (style.shortcuts && !style.privateTyping && toolListener != null) {
+        if (style.shortcuts && !style.privateTyping && prompt == null && toolListener != null) {
             Tool.entries.firstOrNull { it.title == name && it.learnable }?.let { tool ->
                 toolListener?.invoke(tool, WritingContext.at(source, current))
             }
@@ -668,7 +813,7 @@ internal class PaperInput(context: Context) : EditText(context) {
 
     internal fun dissolveSymbol(start: Int, end: Int) {
         if (start !in 0 until length() || end !in (start + 1)..length()) return
-        consumed = WakeMarker(start, editableText.subSequence(start, end).toString().take(4), SystemClock.uptimeMillis())
+        consumed = WakeMarker(start, editableText.subSequence(start, end).toString(), SystemClock.uptimeMillis())
         marker = consumed.takeIf { motion }
         refreshInk()
     }
@@ -695,7 +840,7 @@ internal class PaperInput(context: Context) : EditText(context) {
     override fun onFocusChanged(focused: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
         super.onFocusChanged(focused, direction, previouslyFocusedRect)
         if (!started) return
-        light.reset()
+        activityListener()
         if (focused) lastInputTime = SystemClock.uptimeMillis()
         refreshInk()
     }
@@ -718,7 +863,25 @@ internal class PaperInput(context: Context) : EditText(context) {
         } else pauseInk()
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (started && !observing) {
+            savingPower = power?.isPowerSaveMode == true
+            context.registerReceiver(powerChanges, IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED), Context.RECEIVER_NOT_EXPORTED)
+            accessibility?.addTouchExplorationStateChangeListener(explorationChanges)
+            observing = true
+        }
+    }
+
+    private fun stopObserving() {
+        if (!observing) return
+        observing = false
+        context.unregisterReceiver(powerChanges)
+        accessibility?.removeTouchExplorationStateChangeListener(explorationChanges)
+    }
+
     override fun onDetachedFromWindow() {
+        stopObserving()
         visible = false
         pauseInk()
         super.onDetachedFromWindow()
@@ -729,12 +892,11 @@ internal class PaperInput(context: Context) : EditText(context) {
         removeCallbacks(followCaret)
         frameDue = Long.MAX_VALUE
         marker = null
-        light.reset()
         replies.pause()
     }
 
     override fun scrollTo(x: Int, y: Int) {
-        // TextView can try to scroll to the caret as an inline reply changes the line height.
+        // Keep the non-editable settings preview aligned with the top of its viewport.
         if (started && style.motionSample) super.scrollTo(0, 0) else super.scrollTo(x, y)
     }
 
@@ -814,14 +976,15 @@ internal class PaperInput(context: Context) : EditText(context) {
         val saved = canvas.save()
         canvas.translate((totalPaddingLeft - dx).toFloat(), (totalPaddingTop - dy).toFloat())
         val caret = selectionEnd
-        if (isFocused && hasWindowFocus() && isCursorVisible && caret == selectionStart && caret in 0..length()) {
+        val landingOnly = length() == 0 && !style.motionSample
+        if ((landingOnly || isFocused && hasWindowFocus()) && isCursorVisible && caret == selectionStart && caret in 0..length()) {
             val row = lines.getLineForOffset(caret)
             val baseline = lines.getLineBaseline(row).toFloat()
             val size = (baseline - lines.getLineTop(row)).coerceAtLeast(textSize * .84f)
             val screenTop = scrollY - totalPaddingTop
             if (baseline + textSize * .18f > screenTop && baseline - size < screenTop + height) {
                 val rest = time - lastInputTime - 380L
-                val animate = motion && !composing && !composingRequest
+                val animate = canAnimate && motion && !composing && !composingRequest
                 val breathe = animate && style.breathing
                 val x = lines.getPrimaryHorizontal(caret)
                 val pulse = breathAt(rest, style.breathMillis, breathe)
@@ -837,14 +1000,11 @@ internal class PaperInput(context: Context) : EditText(context) {
                     canvas.drawRoundRect(minOf(left, right) - dp(2f), top - dp(1f),
                         maxOf(left, right) + dp(2f), bottom + dp(1f), dp(4f), dp(4f), brush)
                 }
-                if (animate && light.follow(x, baseline, textSize, time)) nextInkFrame()
-                if (!animate) light.reset()
-                canvas.drawBreathingCaret(brush, if (animate) light.x else x, top, bottom,
-                    style.ink, maxOf(.5f, dp(.68f)), pulse, halo = false)
+                canvas.drawBreathingCaret(brush, x, top, bottom, style.ink, maxOf(.8f, dp(.84f)), pulse, halo = false)
                 // No repeated full editor draws during continuous typing or held composition.
                 if (breathe) nextInkFrame(if (rest < 0) time - rest else 0L)
-            } else light.reset()
-        } else light.reset()
+            }
+        }
         replies.draw(canvas, lines, time)
         marker?.let { m ->
             val t = ((time - m.at) / 180f).coerceIn(0f, 1f)
@@ -905,24 +1065,36 @@ internal class PaperInput(context: Context) : EditText(context) {
         super.onInitializeAccessibilityNodeInfo(info)
         if (!started) return
         info.addAction(AccessibilityNodeInfo.AccessibilityAction(ACTION_WAKE, "唤醒伙伴"))
-        replies.nearest(current.end)?.let { reply ->
-            val label = reply.inkPreview().take(50)
+        if (style.shortcuts && length() > 0) info.addAction(AccessibilityNodeInfo.AccessibilityAction(ACTION_TOOLS, "显示写作工具"))
+        replies.accessible()?.let { reply ->
+            val label = reply.paperPhrase().orEmpty()
             info.addAction(AccessibilityNodeInfo.AccessibilityAction(ACTION_REPLY, if (reply.waiting) "伙伴正在听" else "查看回答 $label"))
             info.addAction(AccessibilityNodeInfo.AccessibilityAction(ACTION_MENU, "操作这条回答"))
-            if (reply.canReplace()) info.addAction(AccessibilityNodeInfo.AccessibilityAction(ACTION_REPLACE, "替换原句"))
+            if (reply.canReplace() && replies.candidateBounds() != null) info.addAction(AccessibilityNodeInfo.AccessibilityAction(ACTION_REPLACE, "替换原句"))
+            else if (!reply.waiting && !reply.streaming && replies.candidateBounds() != null) {
+                info.addAction(AccessibilityNodeInfo.AccessibilityAction(ACTION_ACCEPT, "采纳候选"))
+            }
         }
     }
 
     override fun performAccessibilityAction(action: Int, arguments: android.os.Bundle?): Boolean {
         when (action) {
             ACTION_WAKE -> { command("唤醒"); return true }
+            ACTION_TOOLS -> { hardwareTools(); return true }
+            ACTION_ACCEPT -> {
+                if (busy || replies.candidateBounds() == null) return false
+                val reply = replies.accessible()?.takeUnless { it.canReplace() } ?: return false
+                replyListener(reply, ReplyGesture.ACCEPT)
+                return true
+            }
             ACTION_REPLACE -> {
-                val reply = replies.nearest(current.end)?.takeIf { it.canReplace() } ?: return false
+                if (busy || replies.candidateBounds() == null) return false
+                val reply = replies.accessible()?.takeIf { it.canReplace() } ?: return false
                 replyListener(reply, ReplyGesture.REPLACE)
                 return true
             }
             ACTION_REPLY, ACTION_MENU -> {
-                val reply = replies.nearest(current.end) ?: return false
+                val reply = replies.accessible() ?: return false
                 replyListener(reply, if (action == ACTION_MENU) ReplyGesture.MENU else ReplyGesture.OPEN)
                 return true
             }
@@ -931,6 +1103,8 @@ internal class PaperInput(context: Context) : EditText(context) {
     }
 
     internal fun release() {
+        if (!started) return
+        stopObserving()
         pauseInk()
         started = false
         markup.dispose()
@@ -940,6 +1114,12 @@ internal class PaperInput(context: Context) : EditText(context) {
         askListener = { _, _, _ -> }
         replyListener = { _, _ -> }
         toolListener = null
+        activityListener = {}
+        hardwareTools = {}
+        setPrompt(false)
+        deferredDiscard = null
+        resumeAt = null
+        initialPromptBase = null
         pickImage = {}
         insertLink = {}
         openChat = {}
@@ -954,5 +1134,7 @@ internal class PaperInput(context: Context) : EditText(context) {
         const val ACTION_REPLY = ACTION_BASE + 101
         const val ACTION_MENU = ACTION_BASE + 102
         const val ACTION_REPLACE = ACTION_BASE + 103
+        const val ACTION_ACCEPT = ACTION_BASE + 104
+        const val ACTION_TOOLS = ACTION_BASE + 105
     }
 }

@@ -77,7 +77,7 @@ internal object TimeLanguage {
     private val action = Regex("帮我|替我|给我|请你|发我|提醒|创建|安排|定时")
     private val dangerous = Regex("付款|支付|转账|汇款|下单|买入|购买|删除|清空|发给|发邮件|发送|打电话|发消息|更改设置|执行命令|运行脚本|操作手机|发微信|发短信|提交订单|自动回复|自动发")
     private val excluded = Regex("^([>“「『‘\"'`]|他说|她说|假如|比如|例如|假设|如果我说)|(?:不要|别再|不用|无需|别|取消|撤销|删除|停止|没让).{0,8}(?:提醒|任务|定时|通知|闹钟|帮我|推送)|(?:能否|怎么|如何|能不能).{0,8}(?:设置|创建|定时)|[：:][“「\"]")
-    private val zoneName = Regex("北京时间|东京时间|伦敦时间|纽约时间|UTC|(?:Africa|America|Antarctica|Arctic|Asia|Atlantic|Australia|Europe|Indian|Pacific)/[A-Za-z_]+")
+    private val zoneName = Regex("北京时间|东京时间|伦敦时间|纽约时间|UTC|(?:Africa|America|Antarctica|Arctic|Asia|Atlantic|Australia|Europe|Indian|Pacific)(?:/[A-Za-z_]+)+")
     private val simpleReminder = Regex("提醒我|提醒一下|提醒下|叫我|喊我|闹钟")
 
     private fun number(text: String): Int? {
@@ -86,7 +86,7 @@ internal object TimeLanguage {
         if (digits.isEmpty() || digits.length > 4) return null
         if ('十' !in digits) return digits.map { "零一二三四五六七八九".indexOf(it).takeIf { d -> d >= 0 } ?: return null }
             .joinToString("").toIntOrNull()
-        if (digits.count { it == '十' } != 1) return null
+        if (!digits.matches(Regex("[一二三四五六七八九]?十[一二三四五六七八九]?"))) return null
         val tens = digits.substringBefore('十').let { if (it.isEmpty()) 1 else number(it) ?: return null }
         val units = digits.substringAfter('十').let { if (it.isEmpty()) 0 else number(it) ?: return null }
         return if (tens in 1..9 && units in 0..9) tens * 10 + units else null
@@ -111,14 +111,18 @@ internal object TimeLanguage {
         if (original.isBlank() || original.length > 2048 || '\n' in original || '\r' in original) return TimeIntent.None
         val text = original.replace(Regex("(?<=\\d)\\s+(?=\\d)"), "日").replace(Regex("\\s+"), "").replace("明儿", "明天")
             .replace(Regex("((?:周|星期|礼拜)[一二三四五六日天])(?=\\d{1,2}[:：])")) { it.value + " " }
-        if (excluded.containsMatchIn(text)) return TimeIntent.None
+        val instruction = text.substringBefore("提醒我")
+        if (excluded.containsMatchIn(text) || Regex("(?:(?<!小)说|写道|问道|台词|对白|例句|原句|引文|引用)[：:,，]|[“「『‘\"'`][^”」』’\"'`]*$")
+                .containsMatchIn(instruction)) return TimeIntent.None
         val hasTime = dateHint.containsMatchIn(text) || recurring.containsMatchIn(text) || relative.containsMatchIn(text) ||
             clock.containsMatchIn(text) || interval.containsMatchIn(text) || calendar.containsMatchIn(text)
         if (!explicit.containsMatchIn(text) && !(hasTime && (action.containsMatchIn(text) || recurring.containsMatchIn(text)) &&
                 (research.containsMatchIn(text) || dangerous.containsMatchIn(text) || "提醒" in text || "问我" in text))) {
             return TimeIntent.None
         }
-        if (Regex("\\d{1,2}[:：]\\d{1,2}[:：]\\d+|UTC[+-]|(?:美西|美东|巴黎|澳洲|美国|英国|日本)时间|每年|每季度|下个月|下月|(?<!每)周末|(?i:[ap]m)|(?:周|星期)[一二三四五六日天][、和到至]").containsMatchIn(text)) {
+        if (Regex("\\d{1,2}[:：]\\d{1,2}[:：]\\d+|UTC[+-]|每年|每季度|下个月|下月|(?<!每)周末|(?i:(?<![a-z])[ap]m(?![a-z]))|(?:周|星期)[一二三四五六日天][、和到至]").containsMatchIn(text) ||
+            Regex("[\\p{L}]{1,8}时间|(?i:gmt|utc)[+-]|(?:^|\\D)[负−-]$NUM(?:分钟|小时|天|周|秒)|\\d+[.．]\\d+(?:个)?(?:分钟|小时|天|周|秒)")
+                .containsMatchIn(zoneName.replace(text.substringBefore("提醒我"), ""))) {
             return TimeIntent.Clarify("暂不能准确识别这个日期、时区或间隔，请写成具体年月日和时分，或改用每周、每月。")
         }
         val reminder = simpleReminder.find(text)
@@ -153,15 +157,24 @@ internal object TimeLanguage {
             else -> original
         }
         fun plan(timing: Timing) = TimeIntent.Plan(timing, message, agent, idleDays, changes)
-        if (text.endsWith("提醒我") && text.substringBefore("提醒我").matches(Regex("[今明早晚天上下午点零一二三四五六七八九十\\d：:时分半钟后]+"))) {
+        if (simple && text.substringAfter(requireNotNull(reminder).value).trim('，', '。', ',', '：', ':', '！', '!').isBlank() && idleDays == 0) {
             return TimeIntent.Clarify("到时要提醒你做什么？请连同时间一起写下。")
         }
         val rel = relative.find(text)
         val gap = interval.find(text)
         val clocks = clock.findAll(text).toList()
-        if (clocks.size > 1 || relative.findAll(text).count() > 1 || (rel != null && gap != null) || (gap != null && clocks.isNotEmpty()) ||
+        if (clocks.size > 1 || relative.findAll(text).count() > 1 || interval.findAll(text).count() > 1 ||
+            (rel != null && gap != null) || (gap != null && clocks.isNotEmpty()) ||
             (rel != null && clocks.isNotEmpty() && rel.groupValues[2] != "天")) {
             return TimeIntent.Clarify("这里有多个时间，请为每个任务分别指定一个触发时间。")
+        }
+        val durationToken = gap ?: rel
+        if (durationToken != null) {
+            val remaining = text.removeRange(durationToken.range).substringBefore("提醒我")
+            if (dayWord.containsMatchIn(remaining) || weekday.containsMatchIn(remaining) || calendar.containsMatchIn(remaining) ||
+                recurring.containsMatchIn(remaining) || Regex("$NUM(?:个)?(?:小时|分钟|刻钟|天|周|秒)").containsMatchIn(remaining)) {
+                return TimeIntent.Clarify("请只写一个间隔，或改用具体日期和时间。")
+            }
         }
         if (gap != null) {
             val period = duration(gap)?.takeIf { it in 300_000L..31_536_000_000L }
@@ -187,7 +200,7 @@ internal object TimeLanguage {
             "三刻" -> 45
             else -> number(raw) ?: -1
         }
-        if (hour !in 0..23 || minutes !in 0..59 || (part.isNotEmpty() && hour > 12) ||
+        if (hour !in 0..23 || minutes !in 0..59 || (part.isNotEmpty() && (hour > 12 || hour == 0 && part != "凌晨")) ||
             (part == "中午" && hour !in 1..3 && hour !in 11..12)) {
             return TimeIntent.Clarify("时间超出有效范围，请用 00:00 到 23:59 之间的时刻。")
         }
@@ -202,12 +215,19 @@ internal object TimeLanguage {
         // The reminder may quote earlier writing (e.g. “今天的自己”) after the time clause.
         // Calendar words in that body must not be treated as a second target date.
         val clause = text.substring(0, clockMatch.range.last + 1)
+        val prefix = text.substring(0, clockMatch.range.first)
+        if (Regex("(?:^|[^0-9])[0-9]{1,3}年|(?:明年|去年|后年|(?<!每)(?<!每个)月底|后周|隔周)").containsMatchIn(prefix) ||
+            Regex("星期[089]|周[089]|\\d[:：]\\d").containsMatchIn(prefix)) {
+            return TimeIntent.Clarify("请用完整日期或明确的重复规则指定时间。")
+        }
         val week = weekday.find(clause)
         val monthly = month.find(clause)
         val date = calendar.find(clause)
         val day = dayWord.find(clause)?.value
-        if (listOf(week, monthly, date, day, rel).count { it != null } > 1 ||
-            weekday.findAll(clause).count() > 1 || dayWord.findAll(clause).count() > 1 || calendar.findAll(clause).count() > 1) {
+        val daily = Regex("每天|每日|每早|每晚|工作日|每周末").findAll(clause).count()
+        if (listOf(week, monthly, date, day, rel).count { it != null } + daily > 1 || month.findAll(clause).count() > 1 ||
+            weekday.findAll(clause).count() > 1 || dayWord.findAll(clause).count() > 1 || calendar.findAll(clause).count() > 1 ||
+            idleDays > 0 && (date != null || day != null || rel != null)) {
             return TimeIntent.Clarify("请只保留一个日期或重复规则。")
         }
         if (monthly != null) {
@@ -215,9 +235,6 @@ internal object TimeLanguage {
             val dom = if (item in setOf("底", "末", "最后一天")) -1 else number(item.dropLast(1))?.takeIf { it in 1..31 }
                 ?: return TimeIntent.Clarify("请指定每月 1 至 31 日或最后一天。")
             return plan(rule.copy(monthDay = dom))
-        }
-        if (listOf(week, monthly, date, day, rel).any { it != null } && Regex("每天|每日|每早|每晚|工作日").containsMatchIn(clause)) {
-            return TimeIntent.Clarify("请只保留一个日期或重复规则。")
         }
         if ("工作日" in clause) return plan(rule.copy(weekdays = (1..5).toSet()))
         if ("每周末" in clause) return plan(rule.copy(weekdays = setOf(6, 7)))
@@ -245,7 +262,8 @@ internal object TimeLanguage {
                 "明", "明天", "明日" -> 1L
                 else -> 0L
             })
-            rel != null -> today.plusDays(number(rel.groupValues[1])?.toLong() ?: return TimeIntent.Clarify("请明确日期。"))
+            rel != null -> today.plusDays(number(rel.groupValues[1])?.takeIf { it in 1..3650 }?.toLong()
+                ?: return TimeIntent.Clarify("请指定 1 至 3650 天内的日期。"))
             recurring.containsMatchIn(clause) -> return TimeIntent.Clarify("请指定要重复的星期或每月几号。")
             else -> today
         }

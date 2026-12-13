@@ -40,21 +40,47 @@ internal fun cleanPublicationCache(context: Context) {
 
 private fun Publication.pageName(page: Int) = "$fileStem-${page.toString().padStart(4, '0')}.png"
 
+private fun Publication.imageFiles(split: Boolean, output: (String, Int, (java.io.OutputStream) -> Unit) -> Unit): Int {
+    var count = 0
+    val volumes = if (split) separate() else listOf(this)
+    volumes.forEachIndexed { index, volume ->
+        val prefix = if (split) "${(index + 1).toString().padStart(4, '0')}-" else ""
+        volume.renderImages { page, encode -> output(prefix + volume.pageName(page), ++count, encode) }
+    }
+    return count
+}
+
+internal fun Publication.documentName(index: Int, format: PublicationFormat): String =
+    "${(index + 1).toString().padStart(4, '0')}-$fileStem.${format.extension}"
+
 /** Only newly created documents belong to the operation. Never delete a user-selected folder. */
-internal fun Publication.saveTo(resolver: ContentResolver, target: Uri, format: PublicationFormat, onPage: (Int) -> Unit): Int {
+internal fun Publication.saveTo(resolver: ContentResolver, target: Uri, format: PublicationFormat, onPage: (Int) -> Unit): Int =
+    saveTo(resolver, target, format, false, onPage)
+
+internal fun Publication.saveTo(resolver: ContentResolver, target: Uri, format: PublicationFormat, separate: Boolean, onPage: (Int) -> Unit): Int {
     require(target.scheme == ContentResolver.SCHEME_CONTENT)
     val created = mutableListOf<Uri>()
     var completed = false
     try {
         val count = if (format == PublicationFormat.IMAGE) {
             val folder = DocumentsContract.buildDocumentUriUsingTree(target, DocumentsContract.getTreeDocumentId(target))
-            renderImages { page, encode ->
+            imageFiles(separate) { file, page, encode ->
                 checkExportActive()
-                val child = requireNotNull(DocumentsContract.createDocument(resolver, folder, format.mime, pageName(page)))
+                val child = requireNotNull(DocumentsContract.createDocument(resolver, folder, format.mime, file))
                 created.add(child)
                 requireNotNull(resolver.openOutputStream(child, "wt")).buffered().use(encode)
                 onPage(page)
             }
+        } else if (separate) {
+            val folder = DocumentsContract.buildDocumentUriUsingTree(target, DocumentsContract.getTreeDocumentId(target))
+            this.separate().forEachIndexed { index, chapter ->
+                checkExportActive()
+                val child = requireNotNull(DocumentsContract.createDocument(resolver, folder, format.mime, chapter.documentName(index, format)))
+                created.add(child)
+                requireNotNull(resolver.openOutputStream(child, "wt")).use { chapter.write(format, it) }
+                onPage(index + 1)
+            }
+            papers.size
         } else {
             // ACTION_CREATE_DOCUMENT always creates a distinct file, even if its name already exists.
             created.add(target)
@@ -71,18 +97,29 @@ internal fun Publication.saveTo(resolver: ContentResolver, target: Uri, format: 
 
 internal data class PublicationShare(val directory: File, val chooser: Intent, val packed: Boolean)
 
-internal fun Publication.prepareShare(context: Context, format: PublicationFormat, onPage: (Int) -> Unit): PublicationShare {
+internal fun Publication.prepareShare(context: Context, format: PublicationFormat, onPage: (Int) -> Unit): PublicationShare =
+    prepareShare(context, format, false, onPage)
+
+internal fun Publication.prepareShare(context: Context, format: PublicationFormat, separate: Boolean, onPage: (Int) -> Unit): PublicationShare {
     val directory = File(context.cacheDir, "$SHARE_FOLDER/${UUID.randomUUID()}")
     check(directory.mkdirs())
     var prepared = false
     try {
         val files = arrayListOf<File>()
         if (format == PublicationFormat.IMAGE) {
-            renderImages { page, writePage ->
-                val image = File(directory, pageName(page))
+            imageFiles(separate) { file, page, writePage ->
+                val image = File(directory, file)
                 image.outputStream().buffered().use(writePage)
                 files.add(image)
                 onPage(page)
+            }
+        } else if (separate) {
+            this.separate().forEachIndexed { index, chapter ->
+                checkExportActive()
+                val document = File(directory, chapter.documentName(index, format))
+                document.outputStream().use { chapter.write(format, it) }
+                files.add(document)
+                onPage(index + 1)
             }
         } else {
             val document = File(directory, "$fileStem.${format.extension}")

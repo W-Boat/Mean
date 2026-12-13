@@ -9,6 +9,35 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ShortcutModelTest {
+    @Test fun dropsCanCrossRowsAndNeverDeleteAnOutOfBoundsKey() {
+        val current = ShortcutConfig()
+        fun to(x: Float, y: Float) = shortcutDropIndex(x, y, 300f, 104f, 5, current.pinned.size)
+        assertEquals(0, to(0f, 1f))
+        assertEquals(3, to(190f, 8f))
+        assertEquals(5, to(298f, 97f))
+        assertNull(to(-1f, 33f))
+        assertNull(to(300f, 23f))
+        assertNull(to(250f, 104f))
+        val moved = current.move(0, requireNotNull(to(1f, 100f)))
+        assertEquals(current.pinned.first(), moved.pinned.last())
+        assertEquals(current.pinned.toSet(), moved.pinned.toSet())
+        assertEquals(current, moved.move(5, -5))
+    }
+
+    @Test fun recentToolsBreakFrequencyTiesAndNeverCollectPrivateCommandsOrDrafts() {
+        var state = ShortcutConfig()
+        repeat(16) { state = state.record(Tool.EXCLAIM, WritingContext.TEXT, false) }
+        repeat(16) { state = state.record(Tool.QUESTION, WritingContext.TEXT, false) }
+        assertEquals(List(16) { "TEXT.QUESTION" }, state.recent)
+        assertEquals(Tool.QUESTION, state.suggestions(WritingContext.TEXT, false).first())
+        assertEquals(state, state.record(Tool.DOUBLE, WritingContext.SELECTION, true))
+        assertEquals(state, state.record(Tool.WAKE, WritingContext.SELECTION, false))
+        assertTrue(state.suggestions(WritingContext.TEXT, true).isEmpty())
+        assertEquals(ShortcutConfig.defaults, state.pinned)
+        val old = Json.decodeFromString<ShortcutConfig>("{\"layoutVersion\":1}")
+        assertTrue(old.recent.isEmpty())
+    }
+
     @Test fun pairedKeysPreserveSelectionDirectionAndTemplatePlacesCaretBetweenParts() {
         val pair = Shortcut(label = "引用", left = "「", right = "」", pair = true)
         val op = pair.insertion("甲乙丙", Caret(3, 1))

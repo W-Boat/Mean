@@ -40,14 +40,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 // Each row is one point in the story. The model supplies text only, never UI or actions.
-private val reserved = Regex("```|[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u202A-\\u202E\\u2066-\\u2069]")
+internal val reservedCardText = Regex("```|[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u202A-\\u202E\\u2066-\\u2069]")
 
 internal fun ResponseCard.validDialogue(): Boolean {
-    if (kind != "dialogue" || v != 1 || title.isBlank() || title.length > 160 || reserved.containsMatchIn(title)) return false
+    if (kind != "dialogue" || v != 1 || title.isBlank() || title.length > 160 || reservedCardText.containsMatchIn(title)) return false
     if (rows.size !in 1..6) return false
     return rows.all { row ->
         row.size in 4..6 && row.first().length <= 24 && row.none {
-            it.isBlank() || it.length > 512 || reserved.containsMatchIn(it)
+            it.isBlank() || it.length > 512 || reservedCardText.containsMatchIn(it)
         } && row.drop(2).map { it.trim() }.distinct().size == row.size - 2
     }
 }

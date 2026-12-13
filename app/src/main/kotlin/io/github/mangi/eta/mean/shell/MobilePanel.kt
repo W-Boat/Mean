@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.net.toUri
+import io.github.mangi.eta.mean.time.MeanTime
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import java.io.ByteArrayInputStream
@@ -123,8 +124,9 @@ private class PanelHost(context: Context) : FrameLayout(context) {
         }.onFailure { post { if (!gone) failed() } }
     }
 
-    fun display(json: String) {
+    fun display(json: String, background: Int) {
         if (json == snapshot || gone) return
+        web?.setBackgroundColor(background)
         snapshot = json
         if (pipe != null) send(json)
     }
@@ -161,93 +163,136 @@ internal fun MobilePanel(desk: Desk, modifier: Modifier, dark: Boolean, motion: 
     val command = desk.sheetCommand
     val offline by desk.engine.offline.collectAsState()
     val files by desk.files.items.collectAsState()
+    val tasks = if (route == "tasks") MeanTime.entries.collectAsState().value else null
     val colors = Ink.current
-    var ready by remember { mutableStateOf(false) }
-    var showLoading by remember { mutableStateOf(false) }
-    var rows by remember(route, command) { mutableStateOf(emptyList<MobileRow>()) }
-    LaunchedEffect(route, command) {
+    val visible = desk.page == Page.WRITE && desk.pane == 1 && desk.height > .18f && !desk.classicPanel
+    var ready by remember(paperId) { mutableStateOf(false) }
+    var rendererFailed by remember(paperId) { mutableStateOf(false) }
+    var showLoading by remember(paperId) { mutableStateOf(false) }
+    var rows by remember(paperId, route, command) { mutableStateOf(emptyList<MobileRow>()) }
+    var listStatus by remember(paperId, route, command) { mutableStateOf("loading") }
+    LaunchedEffect(paperId, route, command, tasks) {
         if (route == "library" || route == "tasks") {
-            try { rows = desk.mobileList(route) }
+            try {
+                rows = desk.mobileList(route)
+                listStatus = "ready"
+            }
             catch (e: CancellationException) { throw e }
-            catch (_: Exception) { desk.notice("暂时无法读取列表，可打开完整页面重试") }
+            catch (_: Exception) { rows = emptyList(); listStatus = "error" }
         }
     }
     fun navigate(to: String) {
         desk.mobileRoute = to
         desk.sheetCommand++
-        desk.height = if (to == "home") .56f else .94f
-        desk.focusChat = to == "chat"
-        if (to != "chat") desk.editor.hideKeyboard()
+        if (to !in answerRoutes) desk.height = .94f
+        desk.focusChat = false
     }
     fun classic(pane: Int) {
-        onClassic()
         desk.focusChat = false
         desk.show(pane, .94f)
-        desk.classicPanel = true
+        if (pane == 1) {
+            onClassic()
+            desk.classicPanel = true
+        }
     }
-    fun fallback() {
-        if (desk.paper.id != paperId || desk.classicPanel || desk.height <= .18f) return
-        classic(1)
-        desk.notice("网页面板无法加载，已切回原生面板")
+    val back = mobileBack(route)
+    BackHandler(visible && back != null && desk.pending == null && desk.incoming == null) {
+        if (back != null) navigate(back)
     }
-    BackHandler(desk.page == Page.WRITE && route != "home") { navigate(if (route == "context") "chat" else "home") }
-    LaunchedEffect(ready) {
-        if (!ready) {
+    LaunchedEffect(paperId, ready, rendererFailed, visible) {
+        if (!visible) return@LaunchedEffect
+        if (!rendererFailed && !ready) {
             delay(300)
             showLoading = true
             delay(5700)
-            fallback()
+            rendererFailed = true
+        }
+        if (rendererFailed && desk.paper.id == paperId && desk.pane == 1 && !desk.classicPanel) {
+            // Do not change the saved preference or discard a pending question on a transient failure.
+            onClassic()
+            desk.classicPanel = true
+            desk.notice("网页面板无法加载，已回到原生回答卡")
         }
     }
-    // The page owns its active IME composition. Only restore draft text when a document is created.
-    val initialDraft = remember(paperId) { desk.mobileDraft }
+    // The page consumes the restore value only on entry. Do not rebuild the answer for each IME edit.
     val fileCount = files.count { it.paperId == paperId }
-    val snapshot = remember(route, command, dark, motion, rows, offline, fileCount, desk.focusChat,
-        desk.options, desk.paper.title, desk.paper.text.length, desk.paper.replies, desk.active) {
-        desk.mobileJson(route, command, dark, motion, initialDraft, rows, offline, fileCount)
+    val current = desk.active
+    val snapshot = remember(paperId, route, command, dark, motion, rows, listStatus, offline, fileCount, desk.focusChat,
+        desk.options, desk.questionOptions, desk.questionParent, desk.paper.title, desk.paper.text.length, desk.paper.replies, current,
+        desk.paper.privateEdits, desk.paper.book, ready, visible) {
+        desk.mobileJson(route, command, dark, motion, desk.mobileDraft, rows, offline, fileCount, listStatus,
+            allowFocus = visible)
     }
     val onEvent by rememberUpdatedState<(PanelHost, String) -> Unit>(fun(host, raw) {
-        if (desk.page != Page.WRITE || desk.height <= .18f || desk.paper.id != paperId || desk.classicPanel ||
-            desk.mobileRoute != route || desk.sheetCommand != command) return
+        if (desk.paper.id != paperId || rendererFailed) return
         val cmd = mobileCommand(raw, paperId) ?: return
         if (cmd.action == "ready") { ready = true; return }
-        if (!ready || desk.pending != null || desk.incoming != null) {
+        if (!ready || desk.page != Page.WRITE || desk.height <= .18f || desk.pane != 1 || desk.classicPanel ||
+            desk.mobileRoute != route || desk.sheetCommand != command || desk.pending != null || desk.incoming != null ||
+            !cmd.availableOn(route)) {
             if (cmd.action == "ask") host.send("{\"retry\":\"ask\"}")
             return
         }
         when (cmd.action) {
             "route" -> navigate(cmd.value)
-            "focused" -> if (desk.focusChat && route == "chat") {
+            "focused" -> if (desk.focusChat) {
                 desk.focusChat = false
                 host.showKeyboard()
             }
-            "draft" -> if (route == "chat") desk.mobileDraft = cmd.value
-            "ask" -> if (route == "chat" && cmd.value.isNotBlank()) {
-                // The native dispatcher handles offline reminders and locally answerable commands.
-                if (desk.active?.streaming == true) { host.send("{\"retry\":\"ask\"}"); return }
-                if (desk.ask(cmd.value, action = if (desk.active == null) "" else "请结合此前交流回答这次追问。") != null) {
+            "position" -> desk.mobileView.rememberPosition(route, current?.id, cmd.value.toInt())
+            "search" -> desk.mobileView.search = cmd.value
+            "reload" -> desk.sheetCommand++
+            "target" -> if (cmd.value.isEmpty() || cmd.value == desk.mobileTarget()) desk.questionParent = cmd.value
+            "draft" -> {
+                if (cmd.value.isEmpty()) desk.questionParent = null
+                else if (desk.questionParent == null) desk.questionParent = desk.mobileTarget()
+                desk.mobileDraft = cmd.value
+            }
+            "ask" -> {
+                val reply = desk.active
+                val target = desk.mobileTarget()
+                val parent = desk.questionParent ?: target
+                if (!desk.ready || desk.quote != null || reply?.streaming == true || reply?.id != current?.id ||
+                    parent.isNotEmpty() && parent != target || desk.mobileDraft != cmd.value) {
+                    host.send("{\"retry\":\"ask\"}")
+                    return
+                }
+                val follow = parent.isNotEmpty()
+                if (!follow && desk.questionParent == "" && reply != null) {
+                    desk.updateQuestionOptions(desk.questionOptions.copy(contextHistory = false))
+                }
+                val id = desk.ask(cmd.value.trim(), action = if (follow) CONTINUE_DISCUSSION else "",
+                    parentId = parent.takeIf { follow }, submitted = !follow)
+                val approval = desk.pending
+                if (desk.page == Page.TASKS) {
+                    host.send("{\"retry\":\"ask\"}")
+                } else if (id != null && approval != null && approval.decision.id == id) {
+                    desk.pending = approval.copy(fromComposer = true)
+                    host.send("{\"retry\":\"ask\"}")
+                } else if (id != null) {
                     desk.mobileDraft = ""
+                    desk.questionParent = null
                     host.send("{\"ack\":\"ask\"}")
                 } else host.send("{\"retry\":\"ask\"}")
             }
             "new" -> desk.quickEntry(QuickEntry.WRITE)
-            "close" -> { desk.focusChat = false; desk.height = 0f }
+            "close" -> desk.closeSheet()
             "link" -> insertLink()
             "image" -> pickImage()
             "advancedReply" -> classic(1)
             "advancedContext" -> classic(2)
             "files" -> classic(3)
             "model" -> classic(0)
-            "setup" -> desk.page = Page.SETUP
-            "desktop" -> desk.page = Page.DESKTOP
-            "personality" -> desk.page = Page.PERSONALITY
-            "advancedSettings" -> desk.page = Page.APPEARANCE
-            "advancedLibrary" -> desk.leave { desk.page = Page.LIBRARY }
-            "advancedTasks" -> { desk.taskId = null; desk.page = Page.TASKS }
+            "setup" -> desk.openPage(Page.SETUP)
+            "desktop" -> desk.openPage(Page.DESKTOP)
+            "personality" -> desk.openPage(Page.PERSONALITY)
+            "advancedSettings" -> desk.openPage(Page.APPEARANCE)
+            "advancedLibrary" -> desk.leave {
+                if (desk.sheetCommand == command && desk.page == Page.WRITE) desk.openPage(Page.LIBRARY)
+            }
+            "advancedTasks" -> { desk.taskId = null; desk.openPage(Page.TASKS) }
             "classic" -> { desk.configure(desk.options.copy(webPanel = false)); classic(1) }
             else -> {
-                if (cmd.action == "load" && route != "library" || cmd.action == "task" && route != "tasks") return
-                if (cmd.action in setOf("reply", "accept", "stop") && (route !in setOf("home", "chat") || desk.options.hide)) return
                 if (!desk.applyMobile(cmd, rows)) desk.notice("内容已更新，请重新选择")
             }
         }
@@ -255,11 +300,11 @@ internal fun MobilePanel(desk: Desk, modifier: Modifier, dark: Boolean, motion: 
     Box(if (ready) modifier.testTag("mean_mobile_ready") else modifier, contentAlignment = Alignment.Center) {
         AndroidView(modifier = Modifier.fillMaxSize().alpha(if (ready) 1f else 0f), factory = { context ->
             PanelHost(context).apply {
-                failed = { fallback() }
+                failed = { rendererFailed = true }
                 receive = { raw -> onEvent(this, raw) }
                 start(colors.sheet.toArgb())
             }
-        }, onReset = null, onRelease = { it.release() }, update = { it.display(snapshot) })
+        }, onReset = null, onRelease = { it.release() }, update = { it.display(snapshot, colors.sheet.toArgb()) })
         if (!ready && showLoading) Label("正在打开…", size = 14, color = colors.muted)
     }
 }

@@ -58,7 +58,7 @@ private class PressNode(private val source: InteractionSource, private val style
                 else {
                     // A quick tap may produce down and up on the very same frame.
                     if (event is PressInteraction.Release && amount.value < .58f) amount.snapTo(.58f)
-                    amount.animateTo(target, tween(if (target > 0f) 72 else 145))
+                    amount.animateTo(target, tween(if (target > 0f) PaperRhythm.press else PaperRhythm.release))
                 }
             }
         }

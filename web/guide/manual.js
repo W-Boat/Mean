@@ -18,7 +18,7 @@
     sample.hidden = !sample.hidden;
     example.setAttribute('aria-expanded', String(!sample.hidden));
     example.setAttribute('aria-label', sample.hidden ? '展开示例工具' : '收起示例工具');
-    caption.textContent = sample.hidden ? '点一下纸张底边的细线' : '点选一项，跳到对应章节';
+    caption.textContent = sample.hidden ? '点一下纸张底边的细线' : '从回答卡出发，点卡名查看用法';
   });
   nav.addEventListener('click', event => {
     if (event.target.closest('a')) nav.hidePopover?.();
@@ -90,7 +90,7 @@
 
   $('find').hidden = false;
   search.addEventListener('toggle', event => {
-    if (event.newState === 'closed') closeResults();
+    if (event.newState === 'closed') { closeResults(); field.value = ''; results.replaceChildren(); }
     else { field.select(); showResults(); }
   });
   field.addEventListener('input', (event) => { if (!event.isComposing) showResults(); });

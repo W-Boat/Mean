@@ -72,6 +72,25 @@ internal object ToolApprovals {
 
 internal data class SearchEvidence(val material: String, val urls: List<String>)
 
+/** Use the web adapter's fields only. Neither generated prose nor unrelated tool output is a citation. */
+internal fun evidenceLinks(name: String, content: String): List<String> {
+    if (name !in PermissionGroup.WEB.names || content.length > 12000) return emptyList()
+    val body = runCatching { JSONObject(content) }.getOrNull() ?: return emptyList()
+    if (!body.optBoolean("ok") || body.optString("tool") != name) return emptyList()
+    val raw = if (name == "fetch_url") listOf(body.optString("final_url")) else {
+        val results = body.optJSONArray("results") ?: return emptyList()
+        (0 until results.length()).mapNotNull { results.optJSONObject(it)?.optString("url") }
+    }
+    return raw.mapNotNull { value ->
+        if (!(value.startsWith("https://", true) || value.startsWith("http://", true))) return@mapNotNull null
+        val link = linkAddress(value) ?: return@mapNotNull null
+        if (link.queryParameterNames.any { it.lowercase() in sensitiveQueryKeys }) null
+        else link.toString()
+    }.distinct().take(16)
+}
+
+private val sensitiveQueryKeys = setOf("token", "access_token", "key", "api_key", "signature", "apikey", "sig", "x-amz-signature")
+
 internal fun scheduledEvidence(
     query: String, controller: AgentRunController, depth: Int,
 ): SearchEvidence {
@@ -117,6 +136,7 @@ internal class MeanTools private constructor(
     private val snapshot: McpRunSnapshot,
     private val destination: String,
     private val progress: (String) -> Unit,
+    private val sources: (List<String>) -> Unit,
 ) : AgentModelClient.ToolExecutor, AutoCloseable {
     private val session = "mean-${UUID.randomUUID()}"
     private val closed = AtomicBoolean()
@@ -198,6 +218,7 @@ internal class MeanTools private constructor(
                 (remote.server.toolsExpireAt ?: Long.MAX_VALUE) <= System.currentTimeMillis()
             ) return deny("MCP 许可或目录已过期")
         } else if (name !in current.toolNames() || !Prefs.isToolEnabled(name) ||
+            (name in PermissionGroup.WEB.names && searchCount > current.searchDepth) ||
             AgentToolCapabilities.capture(app).copy(rootAvailable = false).unavailableCode(name) != null
         ) return deny("工具权限已变化")
         val executor: AgentModelClient.ToolExecutor = if (remote == null) local.value else mcp
@@ -209,6 +230,7 @@ internal class MeanTools private constructor(
         // Per-call authorization covers a bounded text result only. Never attach ambient screenshots.
         val content = if (result.content.length <= 12000) result.content else JSONObject()
             .put("truncated", true).put("excerpt", result.content.take(12000)).toString()
+        if (remote == null && name in PermissionGroup.WEB.names) sources(evidenceLinks(name, content))
         return result.copy(content = content, images = emptyList(), sensitive = true)
     }
 
@@ -225,11 +247,12 @@ internal class MeanTools private constructor(
         suspend fun open(
             request: MeanRequest, app: Context, vault: MeanVault, controller: AgentRunController,
             options: EngineOptions, destination: String, progress: (String) -> Unit,
+            sources: (List<String>) -> Unit = {},
         ): MeanTools {
             check(request.mayUseTools)
             controller.throwIfCancelled()
             val mcp = if (PermissionGroup.MCP in options.permissions) enabledMcp() else McpRunSnapshot.EMPTY
-            return MeanTools(app, vault, controller, options, mcp, destination, progress)
+            return MeanTools(app, vault, controller, options, mcp, destination, progress, sources)
         }
     }
 }

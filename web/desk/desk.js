@@ -1,7 +1,7 @@
 import { bundleFiles, exportPapers, renderMarkdown } from '../export/index.js'
 import {
   batchLimit, BridgeError, createBridge, formats, move, paperTitle, publication, readDocument,
-  shelf, toggleVisible, wordCount,
+  shelf, toggleVisible, wordCount, sessionDeadline,
 } from './model.js'
 
 const el = id => document.getElementById(id)
@@ -13,6 +13,8 @@ const node = (type, text, cls) => {
 }
 const bridge = createBridge({ marker: document.querySelector('meta[name="mean-bridge"]')?.content, location, onActivity })
 const docs = new Map()
+const views = new Map()
+const discussions = new Map()
 const dates = new Intl.DateTimeFormat('zh-CN', { month: 'short', day: 'numeric' })
 const stamp = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'long', day: 'numeric' })
 const num = new Intl.NumberFormat('zh-CN')
@@ -39,12 +41,14 @@ function report(error) {
   notice(signalText(error))
 }
 
-function onActivity(started) {
-  const now = Date.now()
-  if (started) hardExpiry = now + 60 * 60_000
-  expiry = Math.min(now + 15 * 60_000, hardExpiry)
+function onActivity(started, now, serviceRemainingMs) {
+  const deadline = sessionDeadline(now, now, serviceRemainingMs)
+  if (started) hardExpiry = deadline.limit
+  expiry = Math.min(deadline.expires, hardExpiry)
   clearTimeout(expiryTimer)
-  expiryTimer = setTimeout(expireSession, expiry - now)
+  expiryTimer = setTimeout(expireSession, Math.max(0, expiry - Date.now()))
+  const time = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit' })
+  el('expiry').textContent = `若无新请求，预计 ${time.format(expiry)} 断开。离开手机连接页、空闲 15 分钟或服务启动满 1 小时，连接也会结束。`
 }
 function expireSession() {
   if (bridge.connected && Date.now() >= expiry) {
@@ -75,7 +79,10 @@ function newPage() {
 
 function compactShelf() {
   if (docs.size > 1) for (const [key, p] of docs) {
-    if (p !== active && untouched(p) && !chosen.includes(key)) docs.delete(key)
+    if (p !== active && untouched(p) && !chosen.includes(key) && !discussions.has(key)) {
+      docs.delete(key)
+      views.delete(key)
+    }
   }
 }
 
@@ -130,7 +137,7 @@ el('add-title').onclick = () => {
   el('title').focus()
 }
 el('title').onkeydown = event => {
-  if (!event.isComposing && event.key === 'Enter') { event.preventDefault(); el('body').focus() }
+  if (!event.isComposing && event.keyCode !== 229 && event.key === 'Enter') { event.preventDefault(); el('body').focus() }
 }
 function panel(name, open) {
   const closing = !open && !el(name).hidden
@@ -254,7 +261,11 @@ function drawShelf(preserve = true) {
   el('shelf-info').textContent = el('query').value ? `${results.length} 篇 · 正文仅搜索已打开的文稿` :
     small.matches ? `${results.length} 篇 · 支持导入 Markdown 和 TXT` : '可拖入 Markdown、TXT 文件'
 }
-el('query').oninput = () => { clearTimeout(queryTimer); queryTimer = setTimeout(() => drawShelf(false), 90) }
+el('query').oninput = event => {
+  clearTimeout(queryTimer)
+  if (!event.isComposing) queryTimer = setTimeout(() => drawShelf(false), 90)
+}
+el('query').oncompositionend = () => drawShelf(false)
 el('sort').onchange = el('origin').onchange = () => drawShelf(false)
 el('choose').onclick = () => { picking = !picking; chosen = []; drawShelf() }
 el('pick-all').onclick = () => { chosen = toggleVisible(chosen, visible().map(p => p.key)); drawShelf() }
@@ -263,6 +274,8 @@ el('remove-local').onclick = () => {
   if (active.source !== 'local') return
   if (!untouched(active) && !confirm(`移除《${paperTitle(active)}》？未导出的修改将丢失。原始文件不会受影响。`)) return
   docs.delete(active.key)
+  views.delete(active.key)
+  discussions.delete(active.key)
   chosen = chosen.filter(k => k !== active.key)
   openPaper(Array.from(docs.values()).find(p => p.source === 'local') || draft())
 }
@@ -328,7 +341,14 @@ async function openPaper(paper) {
   }
   el('shelf').removeAttribute('aria-busy')
   if (full) leaveFull()
+  if (active && docs.get(active.key) === active) {
+    const body = el('body')
+    views.set(active.key, { read: reading, offset: el('reader').scrollTop, y: body.scrollTop,
+      start: body.selectionStart, end: body.selectionEnd, direction: body.selectionDirection })
+  }
+  if (active !== paper) changeDiscussion(paper.key)
   active = paper
+  const previous = views.get(paper.key)
   const mobile = active.source === 'phone'
   if (!mobile) lastLocal = paper.key
   compactShelf()
@@ -339,15 +359,16 @@ async function openPaper(paper) {
   el('title').value = mobile ? '' : active.title
   el('title').hidden = !el('title').value
   el('body').value = mobile ? '' : active.text
-  el('body').scrollTop = 0; el('body').setSelectionRange(0, 0)
-  el('reader').scrollTop = 0
+  el('body').setSelectionRange(previous?.start || 0, previous?.end || 0, previous?.direction || 'none')
   el('paper-meta').textContent = [active.book, active.chapter > 0 && `第 ${active.chapter} 章`,
     active.updatedAt && stamp.format(active.updatedAt)].filter(Boolean).join('   /   ')
   el('persistence').textContent = mobile ? '手机文稿 · 只读' : small.matches ? '仅此标签页保留，离开前请导出' : browserOnly
   el('remove-local').hidden = mobile
   el('duplicate').hidden = !mobile
   el('mode').hidden = mobile
-  setReading(mobile)
+  setReading(mobile || previous?.read || false)
+  el('body').scrollTop = previous?.y || 0
+  el('reader').scrollTop = previous?.offset || 0
   syncCount(); collapse(); drawShelf(false)
   el('shelf').querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' })
 }
@@ -362,8 +383,8 @@ function prose(text) {
 function render() {
   const title = paperTitle(active)
   const hasTitle = Boolean(active.title.trim())
-  const h1 = /^\s*#\s+(.+?)\s*(?:\r?\n|$)/.exec(active.text)
-  el('headline').hidden = !hasTitle || h1?.[1] === title
+  const first = active.text.trimStart().split('\n', 1)[0].replace(/^#\s+/, '').trim()
+  el('headline').hidden = !hasTitle || first === title
   el('headline').textContent = hasTitle ? title : ''
   el('rendered').replaceChildren(active.text.trim() ? prose(active.text) : node('p', '这一页还是空白。', 'empty'))
   el('archive').replaceChildren()
@@ -468,7 +489,11 @@ function connectionState() {
   el('connection-title').textContent = connected ? '已连接手机' : bridge.available ? '连接手机' : '本地书桌'
   el('refresh').hidden = el('origin').hidden = !connected
   el('chat-toggle').hidden = !bridge.canChat
-  el('sharing').textContent = bridge.canChat ? '手机已允许对话，模型密钥保留在手机上。' : '手机未开启电脑对话。'
+  const count = [...docs.values()].filter(p => p.source === 'phone').length
+  el('sharing').textContent = !connected ? '' : [count ? `可只读查看手机选中的 ${count} 篇文稿。` : '未共享文稿。',
+    count ? bridge.includesReplies ? '包含已有提问与回答。' : '不包含已有提问与回答。' : '',
+    bridge.canChat ? '已允许模型对话，发送问题和引用可能产生费用。' : '未授权对话。'].join('')
+  if (!connected) el('expiry').textContent = ''
   if (!bridge.canChat) panel('conversation', false)
   if (!connected) el('origin').value = 'all'
 }
@@ -482,7 +507,7 @@ el('connection').onclose = () => {
   el('code').value = ''; el('pair-info').textContent = ''
 }
 el('code').oninput = () => { el('code').value = el('code').value.replace(/\D/g, '') }
-el('code').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) el('pair').click() }
+el('code').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229 && !e.repeat) el('pair').click() }
 el('pair').onclick = async () => {
   if (pairing || !bridge.available || bridge.connected) return
   const code = el('code').value
@@ -507,16 +532,21 @@ async function loadList() {
   listing = task
   el('refresh').disabled = true; el('refresh').textContent = '读取中…'
   try {
-    const result = await bridge.list(task.signal)
+    const included = bridge.includesReplies
+    const result = await bridge.list(AbortSignal.any([task.signal, AbortSignal.timeout(20_000)]))
     if (listing !== task || !bridge.connected) return
-    connectionState()
     const before = active
     const saved = new Map(docs)
     for (const p of docs.values()) if (p.source === 'phone') docs.delete(p.key)
     for (const record of result) {
       const old = saved.get(record.key)
-      docs.set(record.key, old?.updatedAt === record.updatedAt ? old : record)
+      docs.set(record.key, old?.updatedAt === record.updatedAt && included === bridge.includesReplies ? old : record)
     }
+    for (const [key, old] of saved) if (old.source === 'phone' && docs.get(key) !== old) {
+      views.delete(key); discussions.delete(key)
+    }
+    connectionState()
+    if (!bridge.canChat) { clearChat(); discussions.clear() }
     chosen = chosen.filter(k => docs.has(k))
     if (before.source === 'phone' && before !== docs.get(before.key)) {
       openPaper(docs.get(lastLocal) || draft())
@@ -539,23 +569,51 @@ function disconnect(notify = true) {
   if (el('exporter').open) el('exporter').close()
   resetExport()
   clearChat(); el('query').value = ''; el('question').value = ''
-  for (const p of docs.values()) if (p.source === 'phone') docs.delete(p.key)
+  for (const p of docs.values()) if (p.source === 'phone') { docs.delete(p.key); views.delete(p.key) }
+  discussions.clear()
   chosen = chosen.filter(k => docs.has(k))
   connectionState()
   if (active?.source === 'phone') openPaper(docs.get(lastLocal) || draft())
   drawShelf()
 }
-el('disconnect').onclick = () => disconnect()
+el('disconnect').onclick = () => {
+  disconnect()
+  notice('已清除本页的手机原稿与对话。请在手机确认连接已结束。')
+}
 
 function clearChat() {
   answering?.abort(); answering = undefined
   history = []; el('thread').replaceChildren()
-  el('thread').append(node('p', '从这里开始，和手机上的伙伴聊聊。', 'empty'))
   el('context').checked = false; el('question').value = ''
   chatButtons()
 }
+// Only explicit consent attaches a manuscript. Never restore the checkbox with a draft.
+function changeDiscussion(key) {
+  if (!bridge.canChat) return
+  const thread = el('thread')
+  if (active && docs.get(active.key) === active && (thread.childElementCount || el('question').value)) {
+    if (answering) {
+      const pending = thread.querySelector('.streaming')
+      pending?.classList.remove('streaming')
+      pending?.append(node('small', '切换文稿，已停止接收'))
+    }
+    discussions.set(active.key, { history, draft: el('question').value, scroll: thread.scrollTop,
+      content: Array.from(thread.childNodes) })
+  }
+  clearChat()
+  const saved = discussions.get(key)
+  discussions.delete(key)
+  if (saved) {
+    history = saved.history
+    thread.replaceChildren(...saved.content)
+    thread.scrollTop = saved.scroll
+    el('question').value = saved.draft
+    chatButtons()
+  }
+}
 function chatButtons() {
   const busy = !!answering
+  el('send').disabled = !busy && (!bridge.canChat || !el('question').value.trim())
   el('send').querySelector('use').setAttribute('href', busy ? '#s-close' : '#s-send')
   el('send').querySelector('span').textContent = busy ? '停止' : '发送'
   el('send').setAttribute('aria-label', busy ? '停止回答' : '发送')
@@ -568,6 +626,7 @@ async function send() {
   const query = el('question').value.trim()
   if (!bridge.canChat || !query) return
   const context = el('context').checked && active.source === 'phone' ? active : null
+  el('context').checked = false
   const task = new AbortController()
   answering = task; chatButtons()
   el('thread').querySelector('.empty')?.remove()
@@ -575,7 +634,7 @@ async function send() {
   const user = node('p', query, 'user')
   if (context) user.prepend(node('small', `《${paperTitle(context)}》`))
   el('thread').append(user, answer); follow()
-  el('question').value = ''; el('question').focus()
+  el('question').value = ''; el('question').focus({ preventScroll: true })
   try {
     const result = await bridge.chat(query, history, context, text => {
       if (task !== answering) return
@@ -585,13 +644,16 @@ async function send() {
       if (near) follow()
     }, task.signal)
     if (task !== answering) return
+    const near = el('thread').scrollHeight - el('thread').scrollTop - el('thread').clientHeight < 56
     answer.replaceChildren(prose(result))
+    if (near) follow()
     history.push({ role: 'user', text: query }, { role: 'assistant', text: result })
     history = history.slice(-8)
   } catch (error) {
     if (task !== answering) return
     if (error.status === 401) { report(error); return }
     answer.append(node('small', task.signal.aborted ? '已停止接收' : signalText(error)))
+    if (!el('question').value) el('question').value = query
   } finally {
     if (task === answering) {
       answer.classList.remove('streaming'); answering = undefined; chatButtons()
@@ -599,8 +661,14 @@ async function send() {
   }
 }
 el('send').onclick = send
+el('question').oninput = event => {
+  chatButtons()
+  if (event.isComposing && !answering) el('send').disabled = true
+}
+el('question').oncompositionend = chatButtons
 el('question').onkeydown = event => {
-  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && !answering) { event.preventDefault(); send() }
+  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229 && !event.repeat &&
+      !answering && !el('send').disabled) { event.preventDefault(); send() }
 }
 el('clear-chat').onclick = clearChat
 
@@ -659,7 +727,7 @@ function exportDialog() {
   el('collection').value = exportKeys.length === 1 ? paperTitle(first) : sharedBook ? first.book : 'Mean 文集'
   el('binding').value = 'together'; el('binding').disabled = exportKeys.length < 2
   el('exporter').classList.toggle('single', exportKeys.length === 1)
-  el('reply-option').hidden = !exportKeys.some(key => docs.get(key).source === 'phone')
+  el('reply-option').hidden = !bridge.includesReplies || !exportKeys.some(key => docs.get(key).source === 'phone')
   const remote = exportKeys.filter(key => typeof docs.get(key).text !== 'string').length
   el('export-info').textContent = remote ? `生成时将从手机读取 ${remote} 篇文稿。` :
     exportKeys.length === 1 ? '文件在本机生成。' : '在本机生成。多份文件将打包为 ZIP。'
@@ -685,7 +753,7 @@ el('generate').onclick = async () => {
   try {
     const file = await publication(items, format, {
       title, author: el('author').value.trim(), separate: el('binding').value === 'separate',
-      includeReplies: el('include-replies').checked, signal: task.signal,
+      includeReplies: bridge.includesReplies && el('include-replies').checked, signal: task.signal,
     }, { open: bridge.open, encode: exportPapers, bundle: bundleFiles, tick })
     task.signal.throwIfAborted()
     if (task !== exporting || epoch !== session) return
@@ -714,7 +782,7 @@ el('generate').onclick = async () => {
 }
 
 document.addEventListener('keydown', e => {
-  if (e.isComposing || document.querySelector('dialog[open]')) return
+  if (e.isComposing || e.keyCode === 229 || document.querySelector('dialog[open]')) return
   if (e.key === 'Escape') {
     if (full) leaveFull()
     else if (!el('conversation').hidden) panel('conversation', false)

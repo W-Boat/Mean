@@ -13,6 +13,20 @@ internal data class EditorEdit(
     val pasted: Boolean,
     val selectionStart: Int = selection,
     val history: Boolean = false,
+    /** Raw IME commit, before pair completion. Null for provisional text, paste and history. */
+    val committedInput: String? = null,
+    val redo: Boolean = false,
+)
+
+/** Owned only by the current desk, never saved to a Bundle or attached to a ViewModel as a View. */
+internal data class EditorPosition(
+    val source: String,
+    val caret: Caret,
+    val firstVisible: Int,
+    val lineOffset: Int,
+    val history: EditHistory = EditHistory(),
+    val promptBase: String? = null,
+    val promptHistory: EditHistory? = null,
 )
 
 internal enum class ReplyGesture { OPEN, MENU, ACCEPT, RETRY, DELETE, LIKE, COLLECT, REPLACE }
@@ -65,6 +79,22 @@ internal data class Splice(
     fun applyTo(source: String): String = source.replaceRange(start, start + removed.length, inserted)
 
     companion object {
+        /** A single TextWatcher change gives exact bounds, even amid thousands of equal glyphs.
+         * For an IME issuing multiple changes in one batch use the full diff below. */
+        fun nativeChange(old: String, new: String, from: Caret, to: Caret, start: Int, removed: Int, inserted: Int): Splice {
+            if (start !in 0..minOf(old.length, new.length) || removed !in 0..old.length - start ||
+                inserted !in 0..new.length - start || old.length - removed != new.length - inserted ||
+                old.getOrNull(start)?.isLowSurrogate() == true || new.getOrNull(start)?.isLowSurrogate() == true ||
+                old.getOrNull(start + removed)?.isLowSurrogate() == true || new.getOrNull(start + inserted)?.isLowSurrogate() == true) {
+                return between(old, new, from, to, start)
+            }
+            val before = old.substring(start, start + removed)
+            val after = new.substring(start, start + inserted)
+            if (before.isEmpty() || after.isEmpty()) return Splice(start, before, after, from, to)
+            val change = between(before, after, from, to)
+            return change.copy(start = start + change.start)
+        }
+
         // Prefer the actual IME offset over longest-prefix diff when equal characters repeat.
         fun between(old: String, new: String, from: Caret, to: Caret, hint: Int = Int.MAX_VALUE): Splice {
             val n = minOf(old.length, new.length)

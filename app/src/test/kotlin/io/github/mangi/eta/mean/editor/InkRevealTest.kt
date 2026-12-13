@@ -4,8 +4,39 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.mangi.eta.mean.Reply
+import org.junit.Assert.assertNull
 
 class InkRevealTest {
+    @Test fun inkOnlyOffersAnEntireShortCandidateAndStreamingStopsAtClauses() {
+        val response = Reply(text = "把窗留给月亮。")
+        assertEquals(response.text, response.paperPhrase())
+        assertEquals("", response.copy(streaming = true, text = "留给").paperPhrase())
+        assertEquals("留给月亮，", response.copy(streaming = true, text = "留给月亮，留给").paperPhrase())
+        assertEquals("", response.copy(waiting = true).paperPhrase())
+        for (hidden in listOf(response.copy(chat = true), response.copy(stale = true), response.copy(accepted = true),
+            response.copy(folded = true), response.copy(error = "已中断"), response.copy(text = "窗".repeat(300)),
+            response.copy(text = "候选\n第二个段落"), response.copy(text = "第一句。第二句。"), response.copy(text = "```mean\n{\"v\":1"))) {
+            assertNull(hidden.paperPhrase())
+        }
+    }
+
+    @Test fun packetCadenceAdaptsWithinBoundsWithoutSkippingThePunctuationPause() {
+        fun nextTime(packetDelay: Long): Long {
+            val ink = InkReveal()
+            ink.update("窗", intArrayOf(0, 1), 1, true, 1000L)
+            ink.advance(1000L)
+            ink.update("窗外。", intArrayOf(0, 1, 2, 3), 3, true, 1000L + packetDelay)
+            ink.advance(1021L)
+            val next = ink.nextAt
+            ink.advance(next)
+            ink.stream("窗外。雨")
+            assertEquals(next + 78L, ink.nextAt)
+            return next
+        }
+        assertTrue(nextTime(20L) < nextTime(100L))
+    }
+
     @Test fun companionSlowsAtPunctuationButCatchesUpWithBursts() {
         val ink = InkReveal(conversational = true)
         ink.stream("好。然后呢？")

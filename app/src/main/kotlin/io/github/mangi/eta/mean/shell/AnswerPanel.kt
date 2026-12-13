@@ -15,6 +15,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -22,6 +23,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -34,17 +36,26 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import io.github.mangi.eta.mean.Reply
 import io.github.mangi.eta.mean.editor.ReplyGesture
+import io.github.mangi.eta.mean.engine.linkAddress
+import io.github.mangi.eta.mean.files.AttachmentIndex
+import io.github.mangi.eta.mean.files.prefixSafely
+import io.github.mangi.eta.mean.files.resolveSource
 import io.github.mangi.eta.mean.mind.MindFeedback
 import io.github.mangi.eta.mean.mind.MindIntent
 import io.github.mangi.eta.mean.mind.feedbackSymbol
@@ -59,6 +70,8 @@ import top.yukonga.miuix.kmp.icon.symbol.More
 import top.yukonga.miuix.kmp.icon.symbol.Refresh
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
+import java.text.BreakIterator
+import java.util.Locale
 
 private const val REPLACEMENT = "[替换原句]"
 private val replacementLine = Regex("(?m)^[ \\t]*\\[替换原句\\][ \\t]*\\r?$")
@@ -75,12 +88,15 @@ private fun Reply.prompt() = if (start >= 0 && instruction.isNotBlank()) instruc
 
 private fun Desk.askAgain(item: Reply) {
     val current = paper
+    if (item.streaming || item.stale || pending != null || active?.id != item.id || page != Page.WRITE) return
     if (item.start >= 0 && !item.matchesOriginal(current)) {
         notice("原句已变化，请重新选取。")
         return
     }
     val base = if (item.start >= 0) current.copy(selection = item.end) else current
-    ask(item.question, base = base, action = item.instruction, start = item.start, end = item.end) ?: return
+    ask(item.question, base = base, action = item.instruction, start = item.start, end = item.end,
+        parentId = item.replyingTo.takeIf { it.isNotEmpty() }) ?: return
+    if (page != Page.WRITE) return
     show(1, .56f)
     classicPanel = true
 }
@@ -101,9 +117,9 @@ internal fun AnswerPanel(desk: Desk, modifier: Modifier, draft: MutableState<Str
     }
     val colors = Ink.current
     val paper = desk.paper
-    var history by remember(paper.id, reply?.id) { mutableStateOf(false) }
+    var history by rememberSaveable(paper.id, reply?.id) { mutableStateOf(false) }
     val offline by desk.engine.offline.collectAsState()
-    val motion = desk.options.motion && ValueAnimator.areAnimatorsEnabled()
+    val motion = desk.pane == 1 && desk.page == Page.WRITE && desk.options.motion && ValueAnimator.areAnimatorsEnabled()
     BackHandler(history && desk.pane == 1 && desk.page == Page.WRITE) { history = false }
     BoxWithConstraints(modifier) {
         // Keep the composer mounted while the IME changes the available height.
@@ -165,12 +181,12 @@ private fun StartConversation(desk: Desk, offline: Boolean, motion: Boolean) {
         if (!desk.options.quiet) WaitingPen(motion && !offline && desk.options.breathing, "伙伴光标")
         Column(Modifier.weight(1f)) {
             Label(when {
-                desk.options.quiet -> "独写中"
+                desk.options.quiet -> "独处中"
                 desk.listening -> "只陪着"
                 expressive -> mind.name
                 else -> "写作伙伴"
             }, Modifier.semantics { heading() }, size = 18, strong = true, lines = 2)
-            if (expressive) Label("今天${mind.mood}", size = 14, color = colors.partner)
+            if (expressive) Label(mind.mood, size = 14, color = colors.partner)
         }
         MoreButton(more) { more = !more }
     }
@@ -196,7 +212,7 @@ private fun MoreButton(open: Boolean, toggle: () -> Unit) {
 private fun WaitingPen(motion: Boolean, label: String) {
     val opacity = if (motion) rememberInfiniteTransition(label = "replyCursor").animateFloat(
         initialValue = .36f, targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(1325, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        animationSpec = infiniteRepeatable(tween(950, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "replyBreath",
     ) else null
     Box(Modifier.height(46.dp).semantics { contentDescription = label }, contentAlignment = Alignment.CenterStart) {
@@ -242,9 +258,10 @@ private fun Exchange(desk: Desk, reply: Reply, motion: Boolean, openHistory: () 
     val prompt = reply.prompt()
     val hasHistory = desk.paper.replies.any { !it.chat && it.id != reply.id }
     BackHandler(more && desk.pane == 1 && desk.page == Page.WRITE) { more = false }
-    if (reply.replyingTo.isNotBlank() && hasHistory) {
+    if (reply.replyingTo.isNotBlank()) {
         val prior = desk.paper.replies.find { it.id == reply.replyingTo && !it.chat }
         if (prior != null) PreviousExchange(prior)
+        else Label("上次回答已移除", color = colors.muted, size = 14)
     }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         val toggle = selected || prompt.length > 10 || '\n' in prompt
@@ -259,12 +276,12 @@ private fun Exchange(desk: Desk, reply: Reply, motion: Boolean, openHistory: () 
     }
     if (selected && prompt != reply.question && (expanded || more)) Label(reply.question, Modifier.padding(bottom = 10.dp), size = 14, color = colors.muted)
     if (more) {
-        FlowRow(Modifier.fillMaxWidth().background(colors.field, RoundedCornerShape(12.dp)).padding(4.dp)) {
-            Action("参考范围") { desk.show(2, .94f) }
+        FlowRow(Modifier.fillMaxWidth()) {
+            Action("上下文") { desk.show(2, .94f) }
+            Action("资料与共读") { desk.show(3, .94f) }
             Action("选择模型") { desk.show(0, .94f) }
             if (!reply.streaming) {
                 if (candidate != null && !reply.accepted && !changed) {
-                    Action("对照原句") { desk.focused = reply.id; desk.page = Page.REPLACE }
                     Action("另起一段") { desk.accept(reply) }
                 }
                 Action(if (reply.favorite) "取消收藏" else "收藏") { desk.gesture(reply, ReplyGesture.COLLECT) }
@@ -276,16 +293,30 @@ private fun Exchange(desk: Desk, reply: Reply, motion: Boolean, openHistory: () 
     Spacer(Modifier.fillMaxWidth().height(1.dp).background(colors.line))
     if (reply.accepted) Label("已写进正文", color = colors.accent, size = 13)
     else if (changed) Label("原句已变化，以下是之前的回答。", color = colors.accent, size = 13)
+    if (reply.streaming && reply.details.isNotBlank()) {
+        val progress = remember(reply.details) { reply.details.lineSequence().lastOrNull { it.isNotBlank() }.orEmpty() }
+        Label(progress, Modifier.padding(top = 6.dp), size = 13, color = colors.muted, lines = 2)
+    }
     if (reply.streaming && reply.text.isBlank()) {
         var visible by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) { delay(220); visible = true }
         if (visible) WaitingPen(motion && desk.options.breathing, "正在回答") else Spacer(Modifier.height(46.dp))
     }
-    if (!selected && reply.preview.isNotBlank() && !reply.text.trimStart().startsWith(reply.preview) &&
+    if (reply.quickAnswer.isNotBlank()) {
+        val quick = remember(reply.quickAnswer) { presentAnswer(reply.quickAnswer).readable.replace(REPLACEMENT, "").trim() }
+        var fullQuick by rememberSaveable(reply.id) { mutableStateOf(false) }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Label("即时回答", Modifier.weight(1f).semantics { heading() }, size = 14, color = colors.muted)
+            Action(if (fullQuick) "收起" else "展开对照") { fullQuick = !fullQuick }
+        }
+        SelectionContainer { Label(quick, Modifier.padding(bottom = 12.dp), size = 15, color = colors.muted,
+            lines = if (fullQuick) Int.MAX_VALUE else 3) }
+        Label(if (reply.streaming) "正在进一步核实" else "深入回答", Modifier.semantics { heading() }, strong = true)
+    } else if (!selected && reply.preview.isNotBlank() && !reply.text.trimStart().startsWith(reply.preview) &&
         !reply.text.contains("```mean", ignoreCase = true) && reply.text.isNotEmpty()) {
-        Label("即时回答", color = colors.accent)
-        Label(reply.preview, Modifier.padding(vertical = 8.dp))
-        Label("进一步研究 · 请对照核实", color = colors.accent)
+        Label("先前摘要", size = 14, color = colors.muted)
+        Label(reply.preview, Modifier.padding(vertical = 8.dp), color = colors.muted)
+        Label("完整回答", color = colors.accent)
     }
     val plain = remember(reply.text) { !formattedAnswer.containsMatchIn(reply.text) }
     if (selected && "```" !in reply.text) {
@@ -304,8 +335,15 @@ private fun Exchange(desk: Desk, reply: Reply, motion: Boolean, openHistory: () 
         (candidate ?: partial)?.takeIf { it.isNotBlank() }?.let { Passage(it) }
     } else if (plain && reply.text.isNotBlank()) {
         ReplyProse(reply.text, reply.streaming, motion)
+    } else if (changed || reply.error.isNotBlank() || reply.accepted) {
+        ReplyProse(remember(reply.text) { presentAnswer(reply.text).readable }, false, false)
     } else AnswerBody(reply.id, reply.text, reply.streaming, motion) { desk.insert(it, reply.id) }
-    if (reply.error.isNotBlank()) Label(reply.error, Modifier.padding(vertical = 8.dp), color = colors.accent)
+    if (reply.error.isNotBlank()) {
+        Label(reply.error, Modifier.padding(vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite }, color = colors.accent)
+        if (reply.error.contains("模型") || reply.error.contains("密钥") || reply.error.contains("预算")) {
+            Action("检查模型与服务", click = desk::openModelSettings)
+        }
+    }
     SourceLinks(desk, reply)
     if (!reply.streaming) ReplyActions(desk, reply, candidate, changed)
 }
@@ -347,13 +385,39 @@ private fun PreviousExchange(prior: Reply) {
         if (open || prior.preview.isBlank()) presentAnswer(prior.text).readable.replace(REPLACEMENT, "").trim()
         else prior.preview
     }
-    Column(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).background(colors.field).clickable(role = Role.Button,
+    Column(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button,
         onClickLabel = if (open) "收起上一次交流" else "展开上一次交流") { open = !open }
-        .padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (open) Label(prior.prompt(), size = 14, strong = true)
+        .padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Label(if (open) prior.prompt() else "接着上次回答", size = 13, color = colors.muted, strong = open)
         BasicText(previous, style = TextStyle(fontFamily = FontFamily.Serif, color = colors.muted,
             fontSize = 14.sp, lineHeight = 22.sp), maxLines = if (open) Int.MAX_VALUE else 1,
             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+    }
+}
+
+internal fun answerParagraphs(content: String): List<String> = content.lineSequence()
+    .map(String::trimEnd).filter(String::isNotBlank).toList()
+
+@Composable
+private fun ParagraphPicker(desk: Desk, reply: Reply, content: String, dismiss: () -> Unit) {
+    val parts = remember(content) { answerParagraphs(content) }
+    Dialog(onDismissRequest = dismiss) {
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(PaperRhythm.cardRadius)).background(Ink.current.sheet).padding(16.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Label("挑一段写进正文", Modifier.weight(1f).semantics { heading() }, strong = true, size = 17)
+                CloseAnswerAction("取消选择", dismiss)
+            }
+            LazyColumn(Modifier.weight(1f, fill = false)) {
+                itemsIndexed(parts, key = { index, _ -> "${reply.id}:$index" }, contentType = { _, _ -> "paragraph" }) { _, part ->
+                    Label(part, Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .clickable(role = Role.Button, onClickLabel = "只写进这一段") {
+                            dismiss()
+                            if (desk.active == reply && desk.page == Page.WRITE && desk.pane == 1) desk.insert(part, reply.id)
+                        }.padding(vertical = 12.dp), size = 16)
+                    Spacer(Modifier.fillMaxWidth().height(1.dp).background(Ink.current.line))
+                }
+            }
+        }
     }
 }
 
@@ -365,19 +429,31 @@ private fun ReplyActions(desk: Desk, reply: Reply, candidate: String?, changed: 
     val presentation = remember(reply.text) { presentAnswer(reply.text) }
     val content = candidate ?: presentation.readable.replace(REPLACEMENT, "").trim()
     val editable = !reply.accepted && reply.error.isBlank() && !changed && content.isNotBlank()
+    var picking by remember(reply.id) { mutableStateOf(false) }
+    if (picking && editable && desk.pane == 1 && desk.page == Page.WRITE) {
+        ParagraphPicker(desk, reply, content) { picking = false }
+    }
     if (editable && presentation.card == null) {
         val button = Modifier.fillMaxWidth().padding(top = 4.dp)
-        if (candidate != null) PrimaryAction("替换原句", button) { desk.accept(reply, replace = true) }
-        else if (reply.start < 0) PrimaryAction("写进正文", button) { desk.accept(reply) }
+        if (candidate != null) {
+            Action("对照原句") { desk.focused = reply.id; desk.page = Page.REPLACE }
+            PrimaryAction("替换原句", button) { desk.accept(reply, replace = true) }
+        }
+        else PrimaryAction("写进正文", button) {
+            if (reply.start < 0) desk.accept(reply) else desk.insert(content, reply.id)
+        }
     }
     FlowRow(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (editable && presentation.card == null && remember(content) { content.lineSequence().filter(String::isNotBlank).take(2).count() > 1 }) {
+            Action("只取一段") { picking = true }
+        }
         if (!changed && reply.question.isNotBlank()) {
             Row(Modifier.heightIn(min = 48.dp).clip(CircleShape).clickable(role = Role.Button) { desk.askAgain(reply) }
                 .padding(horizontal = 7.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Icon(painter = rememberSymbolPainter(MiuixIcons.Symbol.Refresh), contentDescription = null,
                     modifier = Modifier.size(17.dp), tint = colors.muted)
-                Label(if (reply.error.isBlank()) "再答" else "重试", size = 14, color = colors.muted)
+                Label(when { reply.error.isNotBlank() -> "重试"; candidate != null -> "换一句"; else -> "再答" }, size = 14, color = colors.muted)
             }
         }
         Action("反馈") { desk.gesture(reply, ReplyGesture.MENU) }
@@ -405,10 +481,15 @@ private fun CompanionLinks(desk: Desk) {
         Action("思想回声") {
             val origin = desk.paper
             scope.launch {
-                val result = withContext(Dispatchers.IO) { runCatching { desk.library.echoes(origin) }.getOrDefault(emptyList()) }
-                if (desk.paper.id == origin.id && desk.page == Page.WRITE) {
-                    desk.echoes = result
-                    desk.openPage(Page.ECHOES)
+                val result = try { withContext(Dispatchers.IO) { desk.library.echoes(origin) } }
+                    catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                    catch (_: Exception) { null }
+                if (desk.paper.id == origin.id && desk.page == Page.WRITE && desk.pane == 1 && desk.height > 0f) {
+                    if (result == null) desk.notice("旧稿读取失败，请检查存储后重试。")
+                    else {
+                        desk.echoes = result
+                        desk.openPage(Page.ECHOES)
+                    }
                 }
             }
         }
@@ -417,24 +498,41 @@ private fun CompanionLinks(desk: Desk) {
 }
 
 @Composable
-private fun SourceLinks(desk: Desk, reply: Reply) {
+private fun SourceLinks(desk: Desk, reply: Reply, manage: Boolean = false) {
     val context = LocalContext.current
     if (reply.sources.isEmpty()) return
-    Label("来源 · ${reply.sources.size}", Modifier.padding(top = 14.dp), size = 13, color = Ink.current.muted)
-    reply.sources.forEachIndexed { index, source ->
+    val attachments by desk.files.items.collectAsState()
+    val paperId = desk.paper.id
+    var all by rememberSaveable(reply.id) { mutableStateOf(false) }
+    Label("来源 · ${reply.sources.size}", Modifier.padding(top = 14.dp), size = 14, color = Ink.current.muted)
+    val seen = mutableSetOf<String>()
+    (if (all) reply.sources else reply.sources.take(3)).forEachIndexed { index, source ->
+        val local = AttachmentIndex.marker.find(source)?.takeIf { it.range.first == 0 }
+        val fileId = if (local == null) null else attachments.resolveSource(paperId, source, false)?.first
+        val label = if (local != null) source.removePrefix(local.value).trim().ifBlank { "资料片段" } else source
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button) {
-            if (desk.files.openSource(desk.paper.id, source)) desk.show(3, .92f)
+            if (desk.paper.id != paperId) return@clickable
+            if (local != null) {
+                if (desk.files.openSource(paperId, source)) desk.show(3, .92f)
+                else desk.notice("原资料已移除或重新解析，无法定位旧片段。")
+            }
             else {
-                val link = Regex("https?://[^\\s)]+", RegexOption.IGNORE_CASE).find(source)?.value
+                val link = source.takeIf { it.startsWith("https://", true) || it.startsWith("http://", true) }?.let(::linkAddress)
                 if (link == null || desk.engine.offline.value) desk.notice("来源不可用或已离线")
-                else runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link))) }
+                else runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link.toString())).addCategory(Intent.CATEGORY_BROWSABLE)) }
                     .onFailure { desk.notice("无法打开来源") }
             }
         }.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Label("${index + 1}", color = Ink.current.muted, size = 14)
-            Label(source.take(144), Modifier.weight(1f), color = Ink.current.accent, size = 14, lines = 3)
+            Label(label.prefixSafely(200), Modifier.weight(1f), color = Ink.current.accent, size = 14, lines = 3)
+        }
+        if (manage && fileId != null && seen.add(fileId)) {
+            if (attachments.any { it.id == fileId && it.paperId == paperId && it.selected }) {
+                Action("停止引用这份资料") { desk.files.select(fileId, false) }
+            } else Label("后续提问不再使用这份资料", color = Ink.current.muted, size = 13)
         }
     }
+    if (reply.sources.size > 3) Action(if (all) "收起来源" else "查看全部来源") { all = !all }
 }
 
 @Composable
@@ -458,8 +556,37 @@ internal fun ContextPanel(desk: Desk, modifier: Modifier) {
     }
     val scroll = key(paper.id, selected?.id, reply?.id) { rememberScrollState() }
     Column(modifier.verticalScroll(scroll).padding(horizontal = 2.dp, vertical = 2.dp)) {
+        if (reply != null) key(reply.id) {
+            Label(if (reply.streaming) "这次正在参考" else "这次回答用到了什么", Modifier.semantics { heading() }, size = 18, strong = true)
+            Label(reply.prompt().prefixSafely(180), Modifier.padding(vertical = 6.dp), size = 15, lines = 3)
+            if (reply.reason.isNotBlank()) Label(reply.reason, color = colors.muted, size = 14)
+            if (reply.details.isNotBlank()) {
+                var expanded by rememberSaveable { mutableStateOf(false) }
+                val summary = remember(reply.details) { reply.details.lineSequence().take(6).joinToString("\n") }
+                SelectionContainer {
+                    Label(if (expanded) reply.details else summary, Modifier.fillMaxWidth().padding(vertical = 8.dp), size = 14)
+                }
+                if (summary != reply.details) Action(if (expanded) "收起记录" else "用量、缓存与工具记录") { expanded = !expanded }
+            } else if (reply.model.isNotBlank()) Label(reply.model, color = colors.muted, size = 14)
+            else if (!reply.streaming && reply.sources.isEmpty()) Label("这次没有留下用量记录。", color = colors.muted, size = 14)
+            SourceLinks(desk, reply, manage = true)
+            val memories = remember(mind.memories, reply.memoryIds) { mind.memories.filter { it.id in reply.memoryIds } }
+            for (memory in memories) {
+                if (memory.visible(paper) && memory.source !in mind.blockedPapers && !limited && mind.enabled(paper)) {
+                    Label(memory.from, Modifier.padding(top = 12.dp), size = 13, color = colors.muted)
+                    Passage(memory.text)
+                    if (memory.paused || !mind.memory) Label("已暂停引用", size = 13, color = colors.muted)
+                    else Action("暂停引用这条记忆") { desk.mind.pauseMemory(memory.id) }
+                }
+            }
+            if (!reply.streaming && !reply.stale && reply.question.isNotBlank() && !offline) {
+                Action("按当前范围再答", chosen = true) { desk.askAgain(reply) }
+            }
+            PaperSection("下次提问")
+        } else Label("本次参考范围", Modifier.semantics { heading() }, size = 18, strong = true)
         PaperLink("资料与共读", when {
-            limited -> "独写保护中，本次不附加资料"
+            limited -> "独处保护中，本次不附加资料"
+            chosen.isEmpty() && paper.replies.any { it.chat } -> "查看本稿的共读对话或添加资料"
             chosen.isEmpty() -> "添加图片、文件或链接"
             pictures > 0 -> "纸面与共读共用 ${chosen.size} 份资料，含 $pictures 张压缩图片，可改为只读文字"
             else -> "纸面与共读共用 ${chosen.size} 份资料，将引用相关片段"
@@ -467,14 +594,13 @@ internal fun ContextPanel(desk: Desk, modifier: Modifier) {
             keyboard?.hide()
             desk.show(3, .94f)
         }
-        PaperSection("本次参考范围")
         Label(when {
             offline -> "已完全离线，联网回答暂停。"
             selected != null && !selected.matchesOriginal(paper) -> "原句有变化，请回到纸上重新选取。"
-            selected != null && p.quiet -> "独写中。确认仅这一次后，选中的原句会随问题一起发送。"
+            selected != null && p.quiet -> "独处中。确认仅这一次后，选中的原句会随问题一起发送。"
             selected != null && limited -> "仅发送选中的原句和问题，不附加其他内容。"
             selected != null -> "选中的原句会随问题发送。下方开关只对本次提问生效。"
-            limited -> "独写保护中，提问时不附加文稿、讨论或资料。"
+            limited -> "独处保护中，提问时不附加文稿、讨论或资料。"
             else -> "仅用于下次提问，默认设置不变。"
         }, Modifier.padding(bottom = 8.dp), size = 14, color = colors.muted)
         SwitchPreference(title = "附近正文", summary = if (selected != null) "原句前后的段落" else "光标前后的段落",
@@ -489,30 +615,6 @@ internal fun ContextPanel(desk: Desk, modifier: Modifier) {
             onCheckedChange = { desk.updateQuestionOptions(desk.questionOptions.copy(contextBook = it)) })
         if (!limited && p != desk.options) Action("恢复默认范围", click = desk::resetScope)
         PrimaryAction("回到提问", Modifier.fillMaxWidth().padding(top = 12.dp), ::done)
-        if (reply != null) key(reply.id) {
-            PaperSection("上次回答")
-            if (reply.reason.isNotBlank()) Label(reply.reason, color = colors.muted)
-            val memories = remember(mind.memories, reply.memoryIds) { mind.memories.filter { it.id in reply.memoryIds } }
-            for (memory in memories) {
-                if (memory.visible(paper) && memory.source !in mind.blockedPapers && !limited && mind.enabled(paper)) {
-                    Label(memory.from, Modifier.padding(top = 12.dp), size = 13, color = colors.muted)
-                    Passage(memory.text)
-                    if (memory.paused || !mind.memory) Label("已暂停引用", size = 13, color = colors.muted)
-                    else Action("暂停引用这条记忆") { desk.mind.pauseMemory(memory.id) }
-                }
-            }
-            SourceLinks(desk, reply)
-            if (reply.details.isNotBlank()) {
-                var expanded by remember { mutableStateOf(false) }
-                PaperLink(if (expanded) "收起用量与记录" else "用量与记录", detail = reply.model) { expanded = !expanded }
-                if (expanded) SelectionContainer {
-                    Label(reply.details, Modifier.fillMaxWidth().padding(vertical = 10.dp), color = colors.muted, size = 14)
-                }
-            }
-            if (!reply.streaming && !reply.stale && reply.question.isNotBlank()) {
-                Action("按当前范围再答", chosen = true) { desk.askAgain(reply) }
-            }
-        }
         PaperLink("人格与记忆", if (mind.enabled(paper) && mind.memory && !limited) "管理可引用的记忆" else "本稿已暂停引用") {
             desk.openPage(Page.PERSONALITY)
         }
@@ -525,19 +627,27 @@ internal fun ReplyDialog(desk: Desk) {
     val call = desk.pending
     val colors = Ink.current
     fun dismiss() {
+        if (desk.pending !== call) return
         desk.pending = null
         desk.feedbackInput = ""
         desk.page = Page.WRITE
     }
     Dialog(onDismissRequest = ::dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        val shape = RoundedCornerShape(24.dp)
+        val shape = RoundedCornerShape(PaperRhythm.cardRadius)
         Column(Modifier.widthIn(max = 480.dp).fillMaxWidth().padding(16.dp).clip(shape)
             .background(colors.sheet).border(1.dp, colors.line, shape)
             .verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 12.dp)) {
             when {
                 desk.page == Page.PERMISSION && call != null -> {
                     val quiet = desk.options.quiet && !call.once
-                    Label(if (quiet) "独写中" else "允许这次任务申请工具？", Modifier.semantics { heading() }, size = 18, strong = true)
+                    val local = if (call.confirmedLocal) null else call.localApproval()
+                    fun confirm(approved: Call, resume: Boolean = false) {
+                        if (desk.pending !== call || desk.page != Page.PERMISSION || desk.paper.id != call.paper.id) return
+                        dismiss()
+                        if (resume) desk.configure(desk.options.copy(quiet = false))
+                        desk.request(approved)
+                    }
+                    Label(if (quiet) "独处中" else local?.first ?: "允许这次任务申请工具？", Modifier.semantics { heading() }, size = 18, strong = true)
                     if (call.instruction.isNotBlank() && call.instruction != CONTINUE_DISCUSSION && call.instruction != call.question) {
                         Label(call.instruction, Modifier.padding(top = 10.dp))
                     }
@@ -547,27 +657,35 @@ internal fun ReplyDialog(desk: Desk) {
                             onClickLabel = if (full) "收起" else "查看全文") { full = !full }.padding(12.dp),
                         lines = if (full) Int.MAX_VALUE else 6)
                     if (quiet) {
-                        Label(if (call.start >= 0) "仅发送这次提问和选中的原句，之后继续独写。"
-                            else "仅发送上方内容，之后继续独写。", color = colors.muted, size = 14)
-                        PrimaryAction("仅这一次", Modifier.fillMaxWidth().padding(top = 12.dp)) { dismiss(); desk.request(call.copy(once = true)) }
-                        Action("恢复陪伴并发送", Modifier.fillMaxWidth()) { dismiss(); desk.configure(desk.options.copy(quiet = false)); desk.request(call) }
-                    } else {
-                        Label("实际调用前仍需逐项确认。", color = colors.muted, size = 14)
-                        PrimaryAction("允许申请", Modifier.fillMaxWidth().padding(top = 12.dp)) { dismiss(); desk.request(call.copy(tools = true)) }
-                        Action("只用文字回答", Modifier.fillMaxWidth()) {
-                            dismiss(); desk.request(call.copy(decision = call.decision.copy(intent = MindIntent.DISCUSS)))
+                        Label(if (call.start >= 0) "仅发送这次提问和选中的原句，之后继续独处。"
+                            else "仅使用上方内容，之后继续独处。联网回答按模型服务计费。", color = colors.muted, size = 14)
+                        PrimaryAction("仅这一次", Modifier.fillMaxWidth().padding(top = 12.dp)) { confirm(call.copy(once = true)) }
+                        Action("恢复陪伴并继续", Modifier.fillMaxWidth()) { confirm(call, resume = true) }
+                    } else if (local != null) {
+                        Label(local.second, color = colors.muted, size = 14)
+                        PrimaryAction("仅确认这次操作", Modifier.fillMaxWidth().padding(top = 12.dp)) {
+                            confirm(call.copy(confirmedLocal = true))
                         }
-                    }
+                    } else if (call.decision.intent == MindIntent.EXECUTE || call.decision.intent == MindIntent.RESEARCH) {
+                        Label("这次提问将发送给已选模型，可能产生费用。使用工具前仍会逐项核对参数，拒绝后停止调用。", color = colors.muted, size = 14)
+                        PrimaryAction("允许申请", Modifier.fillMaxWidth().padding(top = 12.dp)) { confirm(call.copy(tools = true)) }
+                        Action("只用文字回答", Modifier.fillMaxWidth()) {
+                            confirm(call.copy(decision = call.decision.copy(intent = MindIntent.DISCUSS)))
+                        }
+                    } else Label("请求已变化，请取消后重新提问。", color = colors.muted, size = 14)
                 }
                 desk.page == Page.REPLACE && reply != null -> {
                     val candidate = reply.editCandidate()
                     Label("原文", Modifier.semantics { heading() }.padding(bottom = 8.dp), strong = true)
-                    Label(reply.question)
                     if (candidate != null && reply.matchesOriginal(desk.paper) && !reply.accepted) {
+                        RevisionText(reply.question, candidate, false)
                         PaperSection("建议改为")
-                        Passage(candidate)
+                        RevisionText(candidate, reply.question, true)
                         PrimaryAction("替换原句", Modifier.fillMaxWidth()) { desk.accept(reply, replace = true) }
-                    } else Label("选区或建议已变化，原文已保留。", color = Ink.current.muted)
+                    } else {
+                        Label(reply.question)
+                        Label("选区或建议已变化，原文已保留。", color = Ink.current.muted)
+                    }
                 }
                 desk.page == Page.FEEDBACK && reply != null -> key(reply.id) { FeedbackActions(desk, reply) }
                 else -> Label("内容已经变化，请返回文稿后重试。")
@@ -577,24 +695,80 @@ internal fun ReplyDialog(desk: Desk) {
     }
 }
 
+/** Mark the replacement as a single span. Keep both ends on complete character boundaries. */
+internal fun changedSpan(text: String, other: String): IntRange {
+    var start = text.commonPrefixWith(other).length
+    var end = text.length - minOf(text.commonSuffixWith(other).length, minOf(text.length, other.length) - start)
+    if (start >= end) return IntRange.EMPTY
+    val bounds = BreakIterator.getCharacterInstance(Locale.CHINA).apply { setText(text) }
+    if (!bounds.isBoundary(start)) start = bounds.preceding(start)
+    if (!bounds.isBoundary(end)) end = bounds.following(end)
+    return start until end
+}
+
+@Composable
+private fun RevisionText(text: String, other: String, addition: Boolean) {
+    val colors = Ink.current
+    val decoration = if (addition) TextDecoration.Underline else TextDecoration.LineThrough
+    val marked = remember(text, other, colors, decoration) {
+        val changed = changedSpan(text, other)
+        buildAnnotatedString {
+            append(text)
+            if (!changed.isEmpty()) addStyle(SpanStyle(background = colors.field, textDecoration = decoration),
+                changed.first, changed.last + 1)
+        }
+    }
+    SelectionContainer {
+        BasicText(marked, Modifier.fillMaxWidth().padding(vertical = 8.dp), style = TextStyle(
+            fontFamily = FontFamily.Serif, fontSize = 17.sp, lineHeight = 29.sp,
+            color = if (addition) colors.partner else colors.ink))
+    }
+}
+
+internal fun Call.localApproval(): Pair<String, String>? = when (decision.intent) {
+    MindIntent.REMEMBER -> "保存这条记忆？" to (
+        (if (paper.book.isBlank()) "保存到本稿。" else "保存到《${paper.book}》当前分支。") +
+            "以后在授权范围内提问，相关内容可能随问题发给模型。")
+    MindIntent.FORGET -> if ("不要记" in decision.subject) "暂停本稿学习？" to "暂停学习和引用记忆，保留原文与旧记录。"
+        else "忘记这条记忆？" to "只删除当前范围内唯一完全匹配的记忆，文稿正文保留。"
+    MindIntent.CHAPTER -> "新建下一章？" to if (paper.book.isBlank()) "请先在文稿与作品中关联作品。"
+        else "在《${paper.book}》中新建并打开下一章，保留当前稿。若要求开头建议，将把上章末尾发给模型，可能产生费用。"
+    else -> null
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FeedbackActions(desk: Desk, reply: Reply) {
     val state by desk.mind.state.collectAsState()
     val colors = Ink.current
-    val canLearn = !desk.options.quiet && state.enabled(desk.paper) && state.learn &&
+    val canLearn = reply.error.isBlank() && !desk.options.quiet && !desk.paper.privateEdits && state.enabled(desk.paper) && state.learn &&
         state.encounters.any { it.id == reply.id && it.paper == desk.paper.id }
-    val canSave = canLearn && state.memory && reply.text.isNotBlank() && !reply.streaming
+    val canSave = canLearn && state.memory && reply.text.isNotBlank() && !reply.streaming && !reply.stale && reply.error.isBlank()
+    var saving by remember(reply.id) { mutableStateOf<MindFeedback?>(null) }
     fun allowed(vote: MindFeedback) = when (vote) {
         MindFeedback.REMEMBER, MindFeedback.SAMPLE -> canSave
         MindFeedback.DELETE -> true
-        MindFeedback.REWRITE, MindFeedback.MORE, MindFeedback.VERIFY -> !reply.streaming && reply.question.isNotBlank()
+        MindFeedback.REWRITE, MindFeedback.MORE, MindFeedback.VERIFY -> !reply.streaming && !reply.stale && reply.question.isNotBlank()
         else -> canLearn
     }
-    fun send(vote: MindFeedback) {
+    fun send(vote: MindFeedback, confirmed: Boolean = false) {
         if (desk.page != Page.FEEDBACK || desk.active?.id != reply.id || !allowed(vote)) return
         desk.feedbackInput = ""
+        if (!confirmed && (vote == MindFeedback.REMEMBER || vote == MindFeedback.SAMPLE)) {
+            saving = vote
+            return
+        }
         desk.feedback(reply, vote)
+    }
+    val choice = saving
+    if (choice != null && canSave) {
+        Label(if (choice == MindFeedback.SAMPLE) "存为偏好参考？" else "记住这次回答？", Modifier.semantics { heading() }, size = 18, strong = true)
+        Passage(remember(reply.text) { presentAnswer(reply.text).readable.prefixSafely(2000) })
+        Label(if (choice == MindFeedback.SAMPLE) "仅作本稿表达偏好参考，不计入本人文风。今后提问可能发给模型。"
+            else "保存到本稿，相关内容以后可能随问题发给模型。请先核对隐私信息。", size = 14, color = colors.muted)
+        PrimaryAction("确认保存", Modifier.fillMaxWidth().padding(top = 12.dp)) { send(choice, confirmed = true) }
+        Action("返回反馈") { saving = null }
+        return
     }
     Label("这次回答怎么样？", Modifier.semantics { heading() }, size = 18, strong = true)
     if (reply.reason.isNotBlank()) Label(reply.reason, Modifier.padding(top = 6.dp), size = 14, color = colors.muted)
@@ -602,15 +776,16 @@ private fun FeedbackActions(desk: Desk, reply: Reply) {
         FlowRow(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf("喜欢" to MindFeedback.LIKE, "不喜欢" to MindFeedback.DISLIKE, "太长" to MindFeedback.TOO_LONG,
-                "文风不合" to MindFeedback.WRONG_STYLE, "刚才别打扰我" to MindFeedback.DISMISS).forEach { (label, vote) ->
-                Action(label, Modifier.background(colors.field, RoundedCornerShape(12.dp)), chosen = true) { send(vote) }
+                "文风不合" to MindFeedback.WRONG_STYLE, "用途不对" to MindFeedback.WRONG_INTENT,
+                "事实有误" to MindFeedback.WRONG_FACT, "刚才别打扰我" to MindFeedback.DISMISS).forEach { (label, vote) ->
+                Action(label, chosen = true) { send(vote) }
             }
         }
         Label("选「刚才别打扰我」会移除这条回答，并暂停主动回应。", Modifier.padding(top = 8.dp), size = 13, color = colors.muted)
         if (canSave) {
             FlowRow {
                 Action("记住", chosen = true) { send(MindFeedback.REMEMBER) }
-                Action("存为文风样本", chosen = true) { send(MindFeedback.SAMPLE) }
+                Action("存为偏好参考", chosen = true) { send(MindFeedback.SAMPLE) }
             }
             Label("保存到本稿后，相关片段可供模型参考。", size = 13, color = colors.muted)
         } else if (!state.memory) Label("已暂停记忆。", size = 13, color = colors.muted)
@@ -627,10 +802,9 @@ private fun FeedbackActions(desk: Desk, reply: Reply) {
     val vote = feedbackSymbol(token)
     Label(when {
         token.isNotEmpty() && vote != null && !allowed(vote) -> "这次回答无法使用该反馈。"
-        else -> "++ 喜欢   +++ 文风样本   -- 不喜欢   --- 删除\n?? 追问   !! 查证   ~~ 换写   ^^ 记住"
+        else -> "++ 喜欢   +++ 偏好参考   -- 不喜欢   --- 删除\n?? 追问   !! 查证   ~~ 换写   ^^ 记住"
     }, Modifier.padding(top = 6.dp), size = 13, color = colors.muted)
-    if (vote != null && allowed(vote)) LaunchedEffect(reply.id, token, reply.streaming) {
-        delay(380)
+    if (vote != null && allowed(vote)) Action("提交反馈", chosen = true) {
         if (desk.feedbackInput == token) send(vote)
     }
 }

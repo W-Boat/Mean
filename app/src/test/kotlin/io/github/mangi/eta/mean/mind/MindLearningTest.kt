@@ -24,8 +24,8 @@ class MindLearningTest {
         assertEquals(a.sample?.features, b.sample?.features)
         assertFalse(mindJson.encodeToString(Encounter.serializer(), requireNotNull(a.sample)).contains("私人指令"))
         assertFalse(mindJson.encodeToString(Encounter.serializer(), requireNotNull(a.sample)).contains("时间能留下什么"))
-        assertNull(inferMind(available, sample.copy(learning = false), symbol = "@!").sample)
-        assertNull(inferMind(available.copy(learn = false), sample, symbol = "@+").sample)
+        assertNull(inferMind(available, sample.copy(learning = false), symbol = "@!", instruction = "反驳").sample)
+        assertNull(inferMind(available.copy(learn = false), sample, symbol = "@+", instruction = "续写").sample)
         val nextLine = sample.copy(text = sample.text + "\n", selection = sample.selection + 1)
         assertEquals(a.sample?.features, inferMind(available, nextLine, symbol = "@!", instruction = "我不同意").sample?.features)
     }
@@ -34,7 +34,7 @@ class MindLearningTest {
         val confidential = page("为什么这里是私密内容？").copy(privateEdits = true)
         val policy = available.copy(character = "人格设定也不要发送").add(memoryFrom(confidential, "很重要的偏好", Kind.PREFERENCE, Reach.PERSONAL, today))
         assertEquals(MindAction.SILENT, inferMind(policy, confidential, 15000).action)
-        val once = inferMind(policy, confidential, symbol = "@", manual = true)
+        val once = inferMind(policy, confidential, symbol = "@", instruction = "只回答这次问题", manual = true)
         assertTrue(once.explicit)
         assertEquals(MindAction.ANSWER, once.action)
         assertFalse(once.learning)
@@ -131,7 +131,7 @@ class MindLearningTest {
 
     @Test fun `memory commands enforce scope and recall only authorized material`() {
         val doc = page("记住我喜欢安静的文风。", book = "潮汐").copy(chapter = 5)
-        val decision = inferMind(available, doc, 1000)
+        val decision = inferMind(available, doc, symbol = "@", instruction = doc.text, allowCommands = true)
         val saved = applyLocalCommand(available, decision).first
         val fact = saved.memories.single()
         assertEquals(Reach.BOOK, fact.reach)
@@ -144,7 +144,7 @@ class MindLearningTest {
         val changed = saved.add(fact.copy(id = "new", replaces = fact.id, text = "我现在喜欢活跃的表达"))
         assertEquals("new", changed.inScope(doc, today).single().id)
         assertTrue(changed.forget(setOf("new")).memories.isEmpty())
-        val paused = applyLocalCommand(saved, inferMind(saved, page("这段话不要记。"), 1000)).first
+        val paused = applyLocalCommand(saved, inferMind(saved, doc, symbol = "@", instruction = "这段话不要记。", allowCommands = true)).first
         assertTrue(paused.inScope(doc, today).isEmpty())
         assertEquals(1, paused.memories.size)
     }

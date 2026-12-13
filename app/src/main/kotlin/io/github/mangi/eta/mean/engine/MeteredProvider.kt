@@ -21,6 +21,7 @@ internal class MeteredProvider(
     private val lane: Lane,
     private val output: ReplyWriter,
     private val detailed: Boolean,
+    private val includedSources: List<String> = emptyList(),
 ) : AgentProviderClient by delegate {
     private var attempts = 0
 
@@ -41,8 +42,9 @@ internal class MeteredProvider(
             throw MeanFailure("本轮上下文已满，请减少附件、工具或参考文字")
         }
         val latest = MeanSettings.read(vault)
-        if (intent.images.isNotEmpty() && latest.routes[Lane.PRIMARY] != options.routes[Lane.PRIMARY]) {
-            throw MeanFailure("日常模型已更改，请重新确认图片发送范围")
+        if ((intent.images.isNotEmpty() || intent.referenceSources.isNotEmpty()) &&
+            (latest.routes != options.routes || latest.forceResearch != options.forceResearch)) {
+            throw MeanFailure("模型已更改，请重新确认资料发送范围")
         }
         if (intent.scheduled && options != latest) throw MeanFailure("配置已变更，请重新核对定时授权")
         if (latest.privateModels.firstOrNull { it.id == selected } != options.privateModels.firstOrNull { it.id == selected }) {
@@ -76,7 +78,9 @@ internal class MeteredProvider(
             output.event("${if (detailed) "深入回答" else "准备回复"} · 第 $attempts 次请求 · 预计 $prompt 输入")
             if (localLimit) output.event("此订阅不接受远端长度上限，正文按本机估算截停")
             intent.requireImageConsent()
+            intent.requireReferenceConsent()
             runController.throwIfCancelled()
+            if (includedSources.isNotEmpty()) output.references(includedSources)
             dispatched = true
             val response = delegate.complete(request.copy(outputLimit = maxOutput.toInt()), runController) { event ->
                 runController.throwIfCancelled()

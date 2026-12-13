@@ -7,6 +7,7 @@ import io.github.mangi.eta.agent.model.provider.EndpointKind
 import io.github.mangi.eta.agent.model.provider.ProviderRequest
 import io.github.mangi.eta.agent.runtime.AgentTokenUsage
 import io.github.mangi.eta.mean.MeanVault
+import io.github.mangi.eta.mean.files.AttachmentIndex
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import java.time.LocalDate
@@ -197,6 +198,19 @@ internal object ContextBudget {
     }
 
     data class Selection(val items: List<String>, val reduced: Boolean)
+
+    /** Count only JSON evidence rows whose body reached the provider, including a clipped last row.
+     *  A citation mentioned inside quoted prose or a prior answer cannot add an attachment. */
+    fun includedSources(evidence: String, selection: Selection, labels: List<String>): List<String> {
+        if (labels.isEmpty()) return emptyList()
+        val excerpt = selection.items.firstOrNull { evidence.trim().startsWith(it) } ?: return emptyList()
+        val markers = excerpt.lineSequence().filter { it.startsWith("{\"引用\":\"") }
+            .mapNotNull { row ->
+                if (row.substringAfter("\"原文\":\"", "").isBlank()) return@mapNotNull null
+                AttachmentIndex.marker.find(row)?.value
+            }.toSet()
+        return labels.filter { it.substringBefore(']') + "]" in markers }.distinct()
+    }
 
     /** Preserve caller's priority but share space between evidence, nearby text and memory. */
     fun select(sources: List<String>, budget: Int): Selection {

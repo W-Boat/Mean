@@ -6,7 +6,9 @@ import android.content.ClipboardManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.icu.text.BreakIterator
+import android.text.style.LineHeightSpan
 import android.text.style.ReplacementSpan
+import android.view.MotionEvent
 import android.view.View.MeasureSpec
 import android.view.inputmethod.EditorInfo
 import io.github.mangi.eta.mean.Paper
@@ -14,6 +16,7 @@ import io.github.mangi.eta.mean.Reply
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -24,6 +27,275 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36], application = Application::class)
 class PaperInputTest {
+    @Test fun switchingPapersRetiresOldConnectionCallbacksBeforeTheNextCompositionFrame() {
+        val paper = Paper(text = "刚刚", selection = 2)
+        val events = mutableListOf<EditorEdit>()
+        val old = editor(paper, events)
+        val desk = EditorController().apply { target = old }
+        val ime = requireNotNull(old.onCreateInputConnection(EditorInfo()))
+        desk.leaving(paper.id)
+        ime.commitText("迟到", 1)
+        assertTrue(events.isEmpty())
+        val next = Paper(text = "另一份", selection = 0)
+        val input = PaperInput(RuntimeEnvironment.getApplication())
+        desk.attach(input, next)
+        input.bind(next, old.style)
+        desk.detach(old)
+        assertTrue(desk.target === input)
+        assertEquals(next.text, input.text.toString())
+        assertEquals(0, input.selectionEnd)
+        old.release()
+        input.release()
+    }
+
+    @Test fun instructionBreakIsLiteralWhileEnterIsARealCommit() {
+        val events = mutableListOf<EditorEdit>()
+        val input = editor(Paper(text = "窗", selection = 1), events)
+        input.setPrompt(true)
+        input.useShortcut(Shortcut(Tool.BREAK))
+        assertEquals("窗\n", input.text.toString())
+        assertTrue(events.last().pasted)
+        assertNull(events.last().committedInput)
+        val ime = requireNotNull(input.onCreateInputConnection(EditorInfo()))
+        ime.commitText("\n", 1)
+        assertEquals("\n", events.last().committedInput)
+        assertFalse(events.last().pasted)
+        input.release()
+    }
+
+    @Test fun recreatePromptKeepsIndependentHistoryAndSelectionButNoPlaintextInTheManuscriptStack() {
+        val desk = EditorController()
+        val paper = Paper(text = "行", selection = 1)
+        val first = editor(paper)
+        desk.target = first
+        first.put("@")
+        desk.consumeSymbol(1, "@")
+        assertTrue(desk.sync(paper))
+        desk.setPrompt(true)
+        first.put("请续写")
+        val projection = paper.copy(text = first.text.toString(), selection = first.selectionEnd)
+        desk.detach(first)
+        first.release()
+        val second = PaperInput(RuntimeEnvironment.getApplication())
+        desk.attach(second, projection, paper.text)
+        second.bind(projection, PaperStyle(reduceMotion = true))
+        assertTrue(desk.promptActive)
+        desk.undo()
+        assertTrue(desk.promptActive)
+        assertEquals(paper.text, second.text.toString())
+        desk.redo()
+        assertTrue(desk.promptActive)
+        assertEquals(projection.text, second.text.toString())
+        assertTrue(desk.sync(paper, discardPrompt = true))
+        desk.undo()
+        assertFalse(desk.promptActive)
+        assertEquals("行@", second.text.toString())
+        second.release()
+    }
+
+    @Test fun restoredPositionChecksSourceAndEvictsTheOldestDocument() {
+        val desk = EditorController()
+        for (n in 0..3) desk.restorePosition("$n", EditorPosition("旧稿$n", Caret(3, 2), 0, 12))
+        assertNull(desk.savedPosition("0"))
+        assertEquals(12, desk.savedPosition("3")?.lineOffset)
+        val paper = Paper(id = "3", text = "新稿3", selection = 2)
+        val input = PaperInput(RuntimeEnvironment.getApplication())
+        desk.attach(input, paper)
+        input.bind(paper, PaperStyle(reduceMotion = true))
+        assertEquals(Caret(2), desk.savedPosition("3")?.caret)
+        input.release()
+    }
+
+    @Test fun onlyAnUninterruptedRightSwipeOnTheVisibleCandidateCanAccept() {
+        val reply = Reply(text = "屋檐还在滴水。", anchor = 2, suggestion = true)
+        val paper = Paper(text = "雨停", selection = 2, replies = listOf(reply))
+        val view = editor(paper)
+        val calls = mutableListOf<ReplyGesture>()
+        view.replyListener = { _, gesture -> calls += gesture }
+        val frame = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+        view.draw(Canvas(frame))
+        val rect = requireNotNull(view.replies.candidateBounds())
+        fun touch(action: Int, distance: Float) {
+            val event = MotionEvent.obtain(100L, 220L, action, rect.left + view.dp(4f + distance), rect.centerY(), 0)
+            try { view.replies.handle(event) } finally { event.recycle() }
+        }
+        touch(MotionEvent.ACTION_DOWN, 0f)
+        touch(MotionEvent.ACTION_MOVE, 70f)
+        touch(MotionEvent.ACTION_CANCEL, 70f)
+        assertTrue(calls.isEmpty())
+        view.draw(Canvas(frame))
+        touch(MotionEvent.ACTION_DOWN, 0f)
+        touch(MotionEvent.ACTION_MOVE, 70f)
+        touch(MotionEvent.ACTION_UP, 78f)
+        assertEquals(listOf(ReplyGesture.ACCEPT), calls)
+        assertEquals(paper.text, view.text.toString())
+        view.draw(Canvas(frame))
+        touch(MotionEvent.ACTION_DOWN, 0f)
+        view.put("了")
+        touch(MotionEvent.ACTION_UP, 78f)
+        assertEquals(1, calls.size)
+        frame.recycle()
+        view.release()
+    }
+
+    @Test fun staleProjectionAndReplyCannotInterruptChineseCompositionOrReplayAnOldCommit() {
+        val original = Paper(text = "窗", selection = 1)
+        val events = mutableListOf<EditorEdit>()
+        val input = editor(original, events)
+        val controller = EditorController().apply { target = input }
+        val connection = requireNotNull(input.onCreateInputConnection(EditorInfo()))
+        val editable = input.editableText
+        connection.setComposingText("li", 1)
+        assertTrue(controller.busy)
+        assertNull(events.last().committedInput)
+        assertFalse(controller.sync(original))
+        input.bind(original.copy(replies = listOf(Reply(text = "迟到的片段"))), input.style)
+        assertEquals("窗li", input.text.toString())
+        assertEquals(1, android.view.inputmethod.BaseInputConnection.getComposingSpanStart(input.editableText))
+        connection.commitText("里", 1)
+        assertEquals("里", events.last().committedInput)
+        assertFalse(controller.busy)
+        input.bind(original, input.style)
+        assertTrue(editable === input.editableText)
+        assertEquals("窗里", input.text.toString())
+        input.playHistory(false)
+        assertEquals("窗", input.text.toString())
+        assertTrue(events.last().history && !events.last().redo)
+        input.playHistory(true)
+        assertEquals("窗里", input.text.toString())
+        assertTrue(events.last().history && events.last().redo)
+        input.release()
+    }
+
+    @Test fun provisionalInputNeverBecomesAManuscriptHistoryItemAndCancellationCanRestoreLiteralWake() {
+        val events = mutableListOf<EditorEdit>()
+        val base = Paper(text = "一行", selection = 2)
+        val view = editor(base, events)
+        val controller = EditorController().apply { target = view }
+        val ime = requireNotNull(view.onCreateInputConnection(EditorInfo()))
+        ime.commitText("@", 1)
+        controller.dissolveSymbol(2, 3)
+        assertTrue(controller.sync(base))
+        controller.setPrompt(true)
+        ime.commitText("这句", 1)
+        ime.setComposingText("zen", 1)
+        assertTrue(controller.promptActive && controller.busy)
+        assertTrue(controller.sync(base, discardPrompt = true))
+        assertFalse(controller.promptActive || controller.busy)
+        assertEquals(base.text, view.text.toString())
+        controller.undo()
+        assertEquals("一行@", events.last().text)
+        controller.undo()
+        assertEquals(base.text, events.last().text)
+        repeat(3) { controller.redo() }
+        assertEquals(base.text, view.text.toString())
+        assertTrue(events.filter { it.history }.none { it.text.contains("这句") || it.text.contains("zen") })
+        view.release()
+    }
+
+    @Test fun nestedBatchKeepsFinalCommitAndDoesNotEmitIntermediateSelectionAfterSynchronousConsumption() {
+        val events = mutableListOf<EditorEdit>()
+        val base = Paper(text = "字", selection = 1)
+        val view = editor(base)
+        val controller = EditorController().apply { target = view }
+        val selections = mutableListOf<Int>()
+        view.selectionListener = { _, end -> selections += end }
+        view.editListener = {
+            events += it
+            if (it.committedInput == "@?") {
+                controller.dissolveSymbol(1, 3)
+                assertTrue(controller.sync(base))
+                controller.setPrompt(true)
+            }
+        }
+        val ime = requireNotNull(view.onCreateInputConnection(EditorInfo()))
+        ime.beginBatchEdit()
+        ime.beginBatchEdit()
+        ime.commitText("@", 1)
+        ime.endBatchEdit()
+        assertTrue(events.isEmpty())
+        assertFalse(controller.sync(base))
+        ime.commitText("?", 1)
+        ime.endBatchEdit()
+        assertEquals("@?", events.single().committedInput)
+        assertEquals(base.text, view.text.toString())
+        assertFalse(3 in selections)
+        ime.commitText("问题", 1)
+        assertEquals("字问题", view.text.toString())
+        controller.undo()
+        assertTrue(controller.promptActive)
+        assertEquals("字", view.text.toString())
+        controller.undo()
+        assertFalse(controller.promptActive)
+        assertEquals("字@?", view.text.toString())
+        view.release()
+    }
+
+    @Test fun crossPageReturnChecksIdentityAndTextAndRestoresReverseSelectionAndUndo() {
+        val base = Paper(text = "屋檐", selection = 2)
+        val controller = EditorController()
+        fun mount(paper: Paper): PaperInput {
+            val view = PaperInput(RuntimeEnvironment.getApplication())
+            controller.attach(view, paper)
+            view.bind(paper, PaperStyle(reduceMotion = true))
+            view.measure(MeasureSpec.makeMeasureSpec(640, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(800, MeasureSpec.EXACTLY))
+            view.layout(0, 0, 640, 800)
+            return view
+        }
+        val first = mount(base)
+        first.put("下")
+        first.place(Caret(3, 1))
+        controller.detach(first)
+        first.release()
+        val other = mount(Paper(text = "屋檐下", selection = 1))
+        assertEquals(1, other.selectionStart)
+        controller.detach(other)
+        other.release()
+        val restored = mount(base.copy(text = "屋檐下", selection = 1))
+        assertEquals(3, restored.selectionStart)
+        assertEquals(1, restored.selectionEnd)
+        controller.undo()
+        assertEquals("屋檐", restored.text.toString())
+        restored.place(Caret(2, 1))
+        controller.detach(restored)
+        restored.release()
+        val newer = mount(base.copy(text = "新稿", selection = 1))
+        assertEquals(1, newer.selectionStart)
+        controller.redo()
+        assertEquals("新稿", newer.text.toString())
+        newer.release()
+    }
+
+    @Test fun shortPhraseLivesInFreeSpaceWithoutSpansOrLayoutGrowthAndTypingDisarmsItImmediately() {
+        val paper = Paper(text = "雨停了。", selection = 4)
+        val view = editor(paper)
+        val source = view.editableText
+        val height = requireNotNull(view.layout).height
+        val bottom = view.paddingBottom
+        val frame = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+        fun draw(replies: List<Reply>) {
+            view.bind(paper.copy(replies = replies), view.style)
+            view.draw(Canvas(frame))
+            assertEquals(height, requireNotNull(view.layout).height)
+            assertTrue(source.getSpans(0, source.length, LineHeightSpan::class.java).isEmpty())
+            assertEquals(bottom, view.paddingBottom)
+            assertEquals(paper.text, source.toString())
+            assertEquals(4, view.selectionEnd)
+        }
+        val reply = Reply(text = "屋檐还在滴水。", anchor = 4, suggestion = true)
+        draw(listOf(reply.copy(text = "长".repeat(200))))
+        assertNull(view.replies.candidateBounds())
+        draw(listOf(reply.copy(text = "一行\n多行")))
+        assertNull(view.replies.candidateBounds())
+        draw(listOf(reply.copy(id = "old"), reply))
+        assertNotNull(view.replies.candidateBounds())
+        view.put("明")
+        assertNull(view.replies.candidateBounds())
+        assertEquals("雨停了。明", source.toString())
+        frame.recycle()
+        view.release()
+    }
+
     @Test fun wakeOverSelectionDoesNotReplaceProseOrAddToUndoHistory() {
         val source = Paper(text = "我想写完。", selection = 5)
         val events = mutableListOf<EditorEdit>()

@@ -21,8 +21,8 @@ class ConversationTest {
             inferMind(state, feeling, symbol = "@~", instruction = "明天提醒我早点回家"),
             inferMind(state, feeling, symbol = "＠～"),
             inferMind(state, feeling, manual = true, instruction = "你先别回答，就听我说。"),
-            inferMind(state, page("只听我说。"), 1000),
-            inferMind(state, page("我只想让你听我说完。"), 1000),
+            inferMind(state, page("只听我说。"), 3000),
+            inferMind(state, page("我只想让你听我说完。"), 3000),
         )
         for (decision in decisions) {
             assertEquals(MindAction.CURSOR, decision.action)
@@ -58,7 +58,7 @@ class ConversationTest {
     }
 
     @Test fun `even familiar pauses leave space before a short reply and cannot become a rewrite`() {
-        val example = requireNotNull(inferMind(available, feeling, 8000, symbol = "@+").sample)
+        val example = requireNotNull(inferMind(available, feeling, 8000, symbol = "@+", instruction = "接着写").sample)
         val rows = (0..29).map { index ->
             val timestamp = now - (30 - index) * 14_400_000L
             example.copy(id = index.toString(), at = timestamp, day = localDay(timestamp))
@@ -80,7 +80,7 @@ class ConversationTest {
 
     @Test fun `a question in the margin is distinct from dialogue or copied text`() {
         val question = "一个人忘了名字，还认得回家的路吗？"
-        assertEquals(MindAction.ANSWER, inferMind(available, page(question), 1000).action)
+        assertEquals(MindAction.ANSWER, inferMind(available, page(question), 3000).action)
         val protectedPapers = listOf(
             page("她轻声问，\u201c$question\u201d"), page("老人问：\n$question"),
             page("她抬头，\u201c等等。\n$question"), page("「我很累。\n$question"),
@@ -144,7 +144,7 @@ class ConversationTest {
     @Test fun `recheck permissions after the author changes privacy or presence`() {
         val paper = page("潮汐因何而起？")
         val state = available.add(memoryFrom(paper, "我喜欢短句", Kind.PREFERENCE, Reach.PAGE, today))
-        val automatic = inferMind(state, paper, 1000, now = now)
+        val automatic = inferMind(state, paper, 3000, now = now)
         assertTrue(automatic.memoryIds.isNotEmpty())
         assertTrue(state.permitsDecision(automatic, paper, now))
         assertFalse(state.permitsDecision(inferMind(state, paper, symbol = "@~"), paper, now))

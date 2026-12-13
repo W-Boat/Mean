@@ -38,7 +38,9 @@ done
 
 if [[ $MODE == instrumentation ]]; then
   test -s candidate/Mean-instrumentation.apk
-  args=(--test candidate/Mean-instrumentation.apk --timeout 20m)
+  args=(--test candidate/Mean-instrumentation.apk --timeout 20m
+    --environment-variables "meanSha=$GITHUB_SHA,meanRun=$GITHUB_RUN_ID,meanAttempt=$GITHUB_RUN_ATTEMPT"
+    --directories-to-pull /sdcard/Android/data/io.github.wboat.mean/files/mean-evidence)
 else
   args=(--timeout 2m --no-auto-google-login)
 fi
@@ -55,6 +57,7 @@ gcloud firebase test android run --quiet --project "$PROJECT" --type "$MODE" \
 gcloud storage cp --recursive "gs://$BUCKET/$dest" evidence/ || {
   echo '::error::缺少可下载的真机报告。'; exit 1;
 }
+python3 .github/ci/device-evidence.py "$MODE"
 if ((status != 0)); then exit "$status"; fi
 if [[ $MODE == instrumentation ]]; then
   python3 .github/ci/assert-junit.py evidence io.github.mangi.eta.mean. "${#selected[@]}"

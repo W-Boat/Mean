@@ -50,7 +50,8 @@ class TimeLanguageTest {
 
     @Test fun rejectQuotedOrAmbiguousCommands() {
         listOf("“明天早上八点提醒我”，她轻声说。", "她说：\"明天 08:00 提醒我\"", "> 每天 08:00 提醒我准备", "明天想去爬山。",
-            "不要明天提醒我", "如何设置定时任务", "取消今天的提醒", "如果我说明天提醒我，你会怎么办？")
+            "不要明天提醒我", "如何设置定时任务", "取消今天的提醒", "如果我说明天提醒我，你会怎么办？",
+            "作者写道：明天 08:30 提醒我取书。", "把“明天 08:00 提醒我”改写为一句话。")
             .forEach { assertEquals(it, TimeIntent.None, parse(it)) }
         listOf("明天八点提醒我取书", "明天提醒我去散步", "明天 08:61 提醒我", "2027年2月29日 08:30 提醒我买票",
             "明天 08:30 或者 10:00 提醒我取件", "今天 00:00 提醒我开会", "明天晚上十二点提醒我交报告",
@@ -79,5 +80,22 @@ class TimeLanguageTest {
         val repeated = Timing(minute = 90, weekdays = (1..7).toSet())
         val first = ZonedDateTime.parse("2027-11-07T01:30:00-04:00[America/New_York]")
         assertEquals(first.plusDays(1).toInstant().toEpochMilli(), repeated.next(first.toInstant().toEpochMilli(), ny))
+    }
+
+    @Test fun ambiguousIntervalsAndMixedCalendarRulesNeverChooseAnArbitraryTrigger() {
+        listOf("明天半小时后提醒我洗衣", "每隔10分钟每隔20分钟提醒我记录", "1小时30分钟后提醒我出门",
+            "每天每周末 08:30 提醒我读书", "每天每月1号 09:00 提醒我开会", "下午零点提醒我散步",
+            "1.5小时后提醒我起身", "-5分钟后提醒我出门", "明年2月3日 10:00 提醒我整理",
+            "巴黎时间明天 18:00 提醒我出发", "每周三 08:00 提醒我。", "0天后 09:00 提醒我去读书")
+            .forEach { assertTrue(it, parse(it) is TimeIntent.Clarify) }
+    }
+
+    @Test fun editorShorthandStaysLocalAndTheTimePickerProducesAnExactDate() {
+        assertEquals("明天早上八点半 提醒我去取书", reminderText("明天早上八点半去取书"))
+        assertEquals("明天早上八点不要提醒我", reminderText("明天早上八点不要提醒我"))
+        assertEquals(local("2026-12-16T08:00"), at("每周三 08:00 提醒我取书"))
+        assertEquals(local("2026-12-31T20:00"), at("每月底 20:00 提醒我查账"))
+        assertEquals(local("2027-02-24T13:45"), at("2027年2月24日 13:45 提醒我散步"))
+        assertEquals("Asia/Tokyo", plan("东京时间明天 13:45 提醒我散步").timing.pinnedZone)
     }
 }

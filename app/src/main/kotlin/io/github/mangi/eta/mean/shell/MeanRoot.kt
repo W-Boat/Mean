@@ -2,7 +2,7 @@ package io.github.mangi.eta.mean.shell
 
 import android.animation.ValueAnimator
 import androidx.compose.foundation.LocalIndication
-import androidx.compose.foundation.border
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -15,8 +15,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.draggable
-import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.foundation.gestures.rememberScrollableState
 import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -38,9 +38,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -49,6 +47,7 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -68,6 +67,8 @@ import io.github.mangi.eta.mean.editor.*
 import io.github.mangi.eta.mean.engine.MeanToolApprovals
 import io.github.mangi.eta.mean.library.LibraryScreen
 import io.github.mangi.eta.mean.mind.MindSettings
+import io.github.mangi.eta.mean.mind.Presence
+import io.github.mangi.eta.mean.Reply
 import io.github.mangi.eta.mean.time.TaskCenter
 import io.github.mangi.eta.ui.app.LocalAppearanceSettings
 import io.github.mangi.eta.ui.app.LocalResolvedDarkMode
@@ -80,14 +81,18 @@ internal fun MeanRoot(desk: Desk, bars: (Boolean) -> Unit) {
     val paper = inks(desk.options.theme, isSystemInDarkTheme())
     val personality by desk.mind.state.collectAsState()
     val colors = when {
-        desk.options.fixedColor -> paper
+        desk.options.fixedColor || desk.options.quiet -> paper
         desk.listening || personality.expressive && personality.mood in setOf("沉思", "温柔") ->
-            paper.copy(partner = if (paper.dark) Color(0xffe0ad96) else Color(0xff8d5548))
+            paper.copy(partner = if (paper.dark) Color(0xffd8c6ad) else Color(0xff665846))
         personality.expressive && personality.mood in setOf("好奇", "轻快") ->
             paper.copy(partner = if (paper.dark) Color(0xffacc6e9) else Color(0xff43638e))
         else -> paper
     }
-    val motion = desk.options.motion && ValueAnimator.areAnimatorsEnabled()
+    val app = LocalContext.current
+    val assisted = app.getSystemService(android.view.accessibility.AccessibilityManager::class.java)?.isTouchExplorationEnabled == true
+    val constrained = app.getSystemService(android.app.ActivityManager::class.java)?.isLowRamDevice == true ||
+        app.getSystemService(android.os.PowerManager::class.java)?.isPowerSaveMode == true
+    val motion = desk.options.motion && !assisted && !constrained && ValueAnimator.areAnimatorsEnabled()
     val base = rememberAppearanceThemeColors(LocalAppearanceSettings.current, colors.dark)
     val scheme = remember(base, colors) { base.copy(background = colors.paper, surface = colors.sheet,
         onBackground = colors.ink, onSurface = colors.ink, primary = colors.accent,
@@ -101,27 +106,50 @@ internal fun MeanRoot(desk: Desk, bars: (Boolean) -> Unit) {
             // safeDrawing is the union of system bars, cutouts and IME. Consume it only here.
             Box(Modifier.fillMaxSize().background(colors.paper).safeDrawingPadding()) {
                 if (!desk.ready) {
-                    if (desk.failure) Action("暂时无法打开加密文稿 · 重试", Modifier.align(Alignment.Center)) { desk.restore(null) }
+                    if (desk.failure) Action("暂时无法打开加密文稿 · 重试", Modifier.align(Alignment.Center)) { desk.retryRestore() }
                     return@Box
                 }
                 val overlay = desk.page in setOf(Page.PERMISSION, Page.FEEDBACK, Page.REPLACE)
-                BackHandler(desk.page != Page.WRITE || desk.height > 0f || desk.draft != null) {
+                LaunchedEffect(desk.paper.id) {
+                    val id = desk.paper.id
+                    desk.files.items.collect { list -> if (desk.paper.id == id) desk.reconcileCards(list.any { it.paperId == id }) }
+                }
+                var retreat by remember(desk.paper.id, desk.page) { mutableFloatStateOf(0f) }
+                PredictiveBackHandler(desk.page != Page.WRITE || desk.height > 0f || desk.draft != null) {
+                    val original = desk.page
+                    val token = desk.sheetCommand
+                    val id = desk.paper.id
+                    try { it.collect { event -> if (motion) retreat = event.progress } } finally { retreat = 0f }
+                    if (desk.page != original || token != desk.sheetCommand || desk.paper.id != id) return@PredictiveBackHandler
                     when {
                         overlay -> { desk.pending = null; desk.page = Page.WRITE }
                         desk.page != Page.WRITE -> desk.backToSource()
                         desk.height > 0f -> desk.closeSheet()
-                        else -> { desk.draft = null; desk.discardTransient() }
+                        else -> desk.cancelPrompt()
                     }
                 }
                 val pages = key(desk.paper.id) { rememberSaveableStateHolder() }
                 pages.SaveableStateProvider(if (overlay) Page.WRITE.name else desk.page.name) {
-                if (desk.page == Page.WRITE || overlay) PaperHome(desk)
+                val arrival = remember { androidx.compose.animation.core.Animatable(if (motion && desk.page != Page.WRITE && !overlay) 0f else 1f) }
+                LaunchedEffect(arrival, motion) {
+                    if (motion) arrival.animateTo(1f, androidx.compose.animation.core.tween(PaperRhythm.returnDuration)) else arrival.snapTo(1f)
+                }
+                Box(Modifier.fillMaxSize().graphicsLayer {
+                    if (desk.page != Page.WRITE && !overlay) {
+                        val p = 1f - arrival.value + retreat
+                        if (desk.page == Page.LIBRARY) translationX = -28.dp.toPx() * p
+                        else translationY = 28.dp.toPx() * p
+                        alpha = 1f - .25f * p
+                    }
+                }) {
+                if (desk.page == Page.WRITE || overlay) PaperHome(desk, motion) { retreat }
                 else if (desk.page == Page.LIBRARY) {
                     LibraryScreen(desk.library, desk.paper, desk::switch, desk::backToSource, Modifier.fillMaxSize(),
-                        onPurge = { desk.mind.forgetPaper(it); desk.files.removePaper(it) }, onImported = desk.files::refresh)
+                        onPurge = desk::forgetPaper, onImported = desk.files::refresh)
                 } else if (desk.page == Page.TASKS) {
                     TaskCenter(desk.paper, { id -> desk.leave { desk.load(id) } }, desk.taskId,
-                        Modifier.align(Alignment.TopCenter).widthIn(max = 760.dp).fillMaxSize(), onBack = desk::backToSource)
+                        Modifier.align(Alignment.TopCenter).widthIn(max = 760.dp).fillMaxSize(), onBack = desk::backToSource,
+                        initialDraft = desk.taskDraft, onDraftConsumed = { desk.taskDraft = "" })
                 } else if (desk.page == Page.APPEARANCE) {
                     Box(Modifier.align(Alignment.TopCenter).widthIn(max = 760.dp).fillMaxSize()) { Options(desk) }
                 } else Box(Modifier.align(Alignment.TopCenter).widthIn(max = 760.dp).fillMaxSize()) {
@@ -132,16 +160,16 @@ internal fun MeanRoot(desk: Desk, bars: (Boolean) -> Unit) {
                             else -> "思想的回声"
                         }, desk::backToSource) {
                     when (desk.page) {
-                        Page.PERSONALITY -> MindSettings(desk.mind, desk.paper, Modifier.fillMaxSize())
+                        Page.PERSONALITY -> MindSettings(desk.mind, desk.paper, Modifier.fillMaxSize(),
+                            quiet = desk.options.quiet, onQuiet = { desk.configure(desk.options.copy(quiet = it)) })
                         Page.SETUP -> Setup(desk)
                         Page.DESKTOP -> DesktopPanel(desk)
-                        Page.ECHOES -> Column(Modifier.fillMaxSize().background(colors.field)
-                            .verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Page.ECHOES -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                             if (desk.echoes.isEmpty()) Label("没有找到相关的旧稿。试试另一段文字。", color = colors.muted)
                             for (candidate in desk.echoes) {
                                 val day = java.time.Instant.ofEpochMilli(candidate.updatedAt).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
-                                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(colors.sheet)
-                                    .clickable(role = Role.Button) { desk.leave { desk.switch(candidate) } }.padding(16.dp),
+                                Column(Modifier.fillMaxWidth().clickable(role = Role.Button) { desk.leave { desk.load(candidate.id) } }
+                                    .padding(horizontal = PaperRhythm.side, vertical = 18.dp),
                                     verticalArrangement = Arrangement.spacedBy(7.dp)) {
                                     Label(day.toString(), size = 13, color = colors.muted)
                                     if (candidate.title.isNotBlank()) Label(candidate.title, strong = true, size = 18, lines = 2)
@@ -152,6 +180,7 @@ internal fun MeanRoot(desk: Desk, bars: (Boolean) -> Unit) {
                         else -> Unit
                     }
                     }
+                }
                 }
                 }
                 if (overlay) ReplyDialog(desk)
@@ -210,31 +239,30 @@ internal class PaperStops(usable: Dp, toolbar: Dp = 0.dp) {
 
     fun nearest(height: Dp) = levels[edges.indices.minBy { kotlin.math.abs((edges[it] - height).value) }]
 
-    fun lower(current: Float): Float = if (current > .59f) .56f else 0f
+    fun lower(current: Float) = levels.lastOrNull { it < current - .005f } ?: 0f
 
-    /** Preview and quotation levels are programmatic only. A flick advances one reading stop. */
+    /** Resolve from net travel, so a reversed drag can return to the exact starting stop. */
     fun release(origin: Float, travel: Dp, velocity: Float): Float {
         val displacement = travel.value
         if (kotlin.math.abs(displacement) < 6f) return origin
         val up = displacement > 0f
         val flick = kotlin.math.abs(velocity) > 580f && (velocity < 0f) == up
-        if (!flick && kotlin.math.abs(displacement) < 34f) return origin
-        if (origin <= .18f) return if (up) .56f else 0f
-        if (origin >= .78f) return if (up) .94f else .56f
-        return if (up) .94f else 0f
+        val target = nearest(height(origin) + travel)
+        if (target != origin) return target
+        if (!flick && kotlin.math.abs(displacement) < 42f) return origin
+        return if (up) levels.firstOrNull { it > origin + .005f } ?: .94f else lower(origin)
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PaperHome(desk: Desk) {
+private fun PaperHome(desk: Desk, motion: Boolean, retreat: () -> Float) {
     val photo = rememberLauncherForActivityResult(PickVisualMedia(), desk::importImage)
     var insertingLink by remember(desk.paper.id) { mutableStateOf(false) }
     if (insertingLink) InsertLink(desk) { insertingLink = false }
     val colors = Ink.current
     val prefs = desk.options
     val personality by desk.mind.state.collectAsState()
-    val motion = prefs.motion && ValueAnimator.areAnimatorsEnabled()
     val tone = if (prefs.fixedColor || !personality.expressive) 0 else when (personality.mood) {
         "好奇", "轻快" -> -180
         "沉思", "温柔" -> 160
@@ -244,7 +272,7 @@ private fun PaperHome(desk: Desk) {
         accent = colors.accent.toArgb(), partner = colors.partner.toArgb(),
         fontSize = prefs.font, lineHeight = prefs.spacing, margin = prefs.margins, shortcuts = prefs.shortcuts,
         typewriter = prefs.typewriter, focusParagraph = prefs.focus, reduceMotion = !motion, serif = prefs.serif,
-        showReplies = !prefs.hide, indent = prefs.indent, paragraphGap = prefs.gap, fontFamily = prefs.family,
+        showReplies = desk.draft != null || !prefs.hide, indent = prefs.indent, paragraphGap = prefs.gap, fontFamily = prefs.family,
         departure = Departure.entries.find { it.name == prefs.departure }, markdown = prefs.markdown,
         autoPairs = prefs.autoPairs, breathMillis = 1900 + tone, breathing = prefs.breathing,
         dialogueEnter = prefs.dialogueEnter, markdownPairs = prefs.markdownPairs,
@@ -257,9 +285,9 @@ private fun PaperHome(desk: Desk) {
     var startLevel by remember { mutableFloatStateOf(0f) }
     var startEdge by remember { mutableFloatStateOf(0f) }
     val reach = with(density) { 61.dp.toPx() }
-    val settled by animateFloatAsState(desk.height, if (!motion || dragging) snap() else spring(dampingRatio = .88f, stiffness = 282f),
+    val settled by animateFloatAsState(desk.height, if (!motion || dragging) snap() else spring(dampingRatio = PaperRhythm.edgeDamping, stiffness = PaperRhythm.edgeStiffness),
         visibilityThreshold = .001f, label = "paperEdge")
-    fun desired() = if (dragging) desk.height else settled.coerceIn(0f, .94f)
+    fun desired() = if (dragging) desk.height else settled.coerceIn(0f, .94f) * (1f - retreat())
     val gripHint = stringResource(R.string.mean_sheet)
     val historyHint = stringResource(R.string.mean_library)
     fun history() {
@@ -271,10 +299,17 @@ private fun PaperHome(desk: Desk) {
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val usable = maxHeight
+        val viewport = maxWidth
         val handleSize = 48.dp
         val pulled = -delta - startHeight
-        val close = dragging && startLevel == 0f && pulled > reach && !prefs.quiet && desk.draft == null
-        LaunchedEffect(close) { if (close) haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
+        val close = dragging && pulled > reach && !prefs.quiet && desk.draft == null
+        var crossed by remember { mutableStateOf(false) }
+        LaunchedEffect(close) {
+            if (close && !crossed) {
+                crossed = true
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            }
+        }
         val doc = desk.paper
         val temporary = desk.transient
         val open by remember { derivedStateOf { desired() > .003f || desk.height > 0f } }
@@ -282,9 +317,15 @@ private fun PaperHome(desk: Desk) {
         val expanded = open && !preview && !desk.toolsHome && desk.pane == 1
         val inPanel = if (expanded && desk.quote == null) desk.active?.takeUnless { it.waiting } else null
         val source = (desk.quote ?: inPanel)?.takeIf { open && !it.accepted && it.matchesOriginal(doc) }
-        val display = remember(doc, temporary, inPanel?.id) {
-            val inline = doc.replies.filterNot { it.folded || it.id == inPanel?.id }
-            doc.copy(replies = if (temporary == null || temporary.id == inPanel?.id) inline else inline + temporary)
+        val quietDot = desk.foreground && personality.presence == Presence.ACTIVE && !prefs.quiet && personality.enabled(doc) &&
+            doc.text.isNotEmpty() && !open && !desk.composing && desk.page == Page.WRITE
+        val resting = remember(doc.id, doc.selection) { Reply(id = "presence-${doc.id}", anchor = doc.selection, waiting = true) }
+        val display = remember(doc, temporary, open, desk.draft, quietDot, prefs.quiet) {
+            val latest = doc.replies.lastOrNull { !it.chat && !it.folded && !it.accepted }
+            val visible = if (open || prefs.quiet && desk.draft == null) null else temporary ?: latest?.takeIf {
+                !it.stale && it.error.isBlank() && it.text.length <= 260
+            } ?: resting.takeIf { quietDot }
+            (desk.draft?.project(doc) ?: doc).copy(replies = listOfNotNull(visible))
         }
         val toolbar = editorToolbarHeight(desk.editor, display.id, usable, enabled = prefs.shortcuts)
         BackHandler(desk.editor.toolsVisible && !open && desk.page == Page.WRITE) { desk.editor.dismissTools() }
@@ -307,13 +348,12 @@ private fun PaperHome(desk: Desk) {
                     if (travel < with(density) { 12.dp.toPx() } || available.y < 0f || dragging || desk.height <= .18f) return Velocity.Zero
                     val distance = with(density) { (travel + available.y * .09f).toDp() }
                     if (distance < 42.dp) return Velocity.Zero
-                    val next = stops.lower(desk.height)
+                    val next = stops.release(desk.height, -distance, available.y / density.density)
                     if (next == 0f) desk.closeSheet() else desk.height = next
                     return Velocity(0f, available.y)
                 }
             }
         }
-        val useWeb = prefs.webPanel && !desk.classicPanel && desk.pane == 1
         val panelState = key(doc.id) { rememberSaveableStateHolder() }
         val question = desk.questionDraft
         fun inset() = toolbar * (1f - desired() / .16f).coerceIn(0f, 1f)
@@ -325,7 +365,8 @@ private fun PaperHome(desk: Desk) {
             val child = measurable.measure(constraints.copy(minHeight = room, maxHeight = room))
             layout(constraints.maxWidth, constraints.maxHeight) { child.place(0, 0) }
         }) {
-            val showHeader = prefs.paperHeader && !prefs.focus && !prefs.quiet && usable - toolbar > 265.dp && desk.height < .78f
+            val showHeader = prefs.paperHeader && (doc.text.isNotBlank() || doc.title.isNotBlank()) &&
+                !prefs.focus && !prefs.quiet && usable - toolbar > 265.dp && desk.height < .78f
             PaperEditor(paper = display, onEdit = desk::edit, onReply = desk::gesture, onAsk = desk::selectionAction,
                 modifier = Modifier.align(Alignment.TopCenter).widthIn(max = 800.dp).fillMaxSize().padding(top = if (showHeader) 61.dp else 0.dp), style = design.copy(hideShortcuts = true), autoFocus = prefs.autoFocus && desk.height == 0f,
                 onSelection = desk::selection, controller = desk.editor, attachments = desk.files,
@@ -333,13 +374,8 @@ private fun PaperHome(desk: Desk) {
                 onPickImage = { if (desk.chooseImage()) photo.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) },
                 onInsertLink = { if (desk.draft == null) insertingLink = true else desk.notice("请先结束指令输入") },
                 onChat = { desk.quickEntry(QuickEntry.CHAT) }, onWrite = { desk.quickEntry(QuickEntry.WRITE) },
-                onTasks = { desk.quickEntry(QuickEntry.TASKS) })
+                onTasks = { desk.quickEntry(QuickEntry.TASKS) }, promptBase = desk.draft?.base?.text)
             if (showHeader) ManuscriptBar(desk, Modifier.align(Alignment.TopCenter).widthIn(max = 800.dp), ::history)
-            if (!prefs.discovered && doc.text.isEmpty() && doc.replies.isEmpty() && !open && desk.draft == null) {
-                Discovery(desk, Modifier.align(Alignment.BottomCenter), motion)
-            } else if (!prefs.discovered && (doc.text.isNotEmpty() || open)) {
-                LaunchedEffect(Unit) { desk.configure(desk.options.copy(discovered = true)) }
-            }
             if (!open) Box(Modifier.align(Alignment.CenterStart).width(14.dp).fillMaxHeight(.68f)
                 .pointerInput(desk) {
                     var distance = 0f
@@ -350,7 +386,9 @@ private fun PaperHome(desk: Desk) {
             // Let Android own insets, velocity and cancellation. The edge consumes no scroll itself.
             if (!open && prefs.dragKeyboard) {
                 val edgeScroll = rememberScrollableState { 0f }
-                Box(Modifier.align(Alignment.CenterEnd).width(prefs.margins.coerceIn(16f, 32f).dp).fillMaxHeight(.9f)
+                val side = with(density) { paperInsetPx(viewport.roundToPx(), prefs.font * this.density * fontScale,
+                    prefs.margins, this.density).toDp() }
+                Box(Modifier.align(Alignment.CenterEnd).width(minOf(side, 28.dp)).fillMaxHeight(.9f)
                     .testTag("mean_ime_drag").imeNestedScroll()
                     .scrollable(edgeScroll, Orientation.Vertical))
             }
@@ -368,47 +406,70 @@ private fun PaperHome(desk: Desk) {
                 val child = measurable.measure(constraints.copy(minHeight = pixels, maxHeight = pixels))
                 layout(child.width, child.height) { child.place(0, 0) }
             }
-        if (open) Box(shell.graphicsLayer {
-            val progress = (desired() / .28f).coerceIn(0f, 1f)
-            alpha = progress
-        }.shadow(5.dp, shape, clip = false).clip(shape)
-            .background(colors.field.compositeOver(colors.paper)).border(1.dp, colors.line, shape))
         Column(shell.clip(shape)) {
-            val vertical = rememberDraggableState { px ->
-                delta -= px
-                if (delta > 0f && desk.editor.toolsVisible) desk.editor.dismissTools()
-                desk.height = stops.level(with(density) { (startEdge + delta).toDp() })
-            }
+            val currentStops by rememberUpdatedState(stops)
+            val currentStrip by rememberUpdatedState(toolbar)
+            val currentLevel by rememberUpdatedState(::desired)
             fun toggle() {
                 when {
                     desk.height > 0f && desk.height <= .18f -> desk.show(desk.pane, .56f)
                     desk.height > 0f -> desk.closeSheet()
-                    desk.draft != null -> { desk.draft = null; desk.discardTransient() }
-                    else -> { desk.editor.hideKeyboard(); desk.openTools() }
+                    desk.draft != null -> desk.cancelPrompt()
+                    else -> { desk.editor.dismissTools(); desk.openTools() }
                 }
             }
             Box(Modifier.fillMaxWidth().height(handleSize)
-                .draggable(vertical, Orientation.Vertical, onDragStarted = {
-                    startLevel = desk.height
-                    startEdge = with(density) { stops.height(desired()).toPx() }
-                    startHeight = with(density) { (stops.height(desired()) - handleSize - toolbar).toPx().coerceAtLeast(0f) }
-                    delta = 0f
-                    if (!open) {
-                        desk.toolsHome = desk.active == null && desk.quote == null
-                        desk.pane = 1
+                .pointerInput(desk, doc.id) {
+                    val tracker = VelocityTracker()
+                    var command = desk.sheetCommand
+                    var origin = desk.route
+                    fun abort() {
+                        if (dragging && command == desk.sheetCommand && desk.paper.id == doc.id) {
+                            desk.height = startLevel
+                            desk.pane = origin.current.code
+                        }
+                        dragging = false
+                        delta = 0f
                     }
-                    desk.height = desired()
-                    dragging = true
-                }, onDragStopped = { velocity ->
-                    if (startLevel == 0f && -delta > reach && !desk.options.quiet && desk.draft == null) {
-                        desk.configure(desk.options.copy(quiet = true))
-                    } else {
-                        desk.height = stops.release(startLevel, with(density) { delta.toDp() }, velocity / density.density)
-                        if (desk.height == 0f) desk.closeSheet()
-                        if (desk.height >= .9f || desk.toolsHome && desk.height > 0f) desk.editor.hideKeyboard()
-                    }
-                    dragging = false
-                }), contentAlignment = Alignment.Center) {
+                    try {
+                        detectVerticalDragGestures(onDragStart = {
+                            tracker.resetTracking()
+                            command = desk.sheetCommand
+                            origin = desk.route
+                            startLevel = desk.height
+                            val level = currentLevel()
+                            startEdge = currentStops.height(level).toPx()
+                            startHeight = (startEdge - (handleSize + currentStrip).toPx()).coerceAtLeast(0f)
+                            delta = 0f
+                            crossed = false
+                            if (!open) {
+                                desk.toolsHome = false
+                                desk.pane = PaperCard.ANSWER.code
+                            }
+                            desk.height = level
+                            dragging = true
+                        }, onDragCancel = ::abort, onDragEnd = {
+                            if (command != desk.sheetCommand || desk.paper.id != doc.id) abort()
+                            else {
+                                if (-delta - startHeight > reach && !desk.options.quiet && desk.draft == null) {
+                                    desk.configure(desk.options.copy(quiet = true))
+                                } else {
+                                    val speed = tracker.calculateVelocity().y / this.density
+                                    desk.height = currentStops.release(startLevel, delta.toDp(), speed)
+                                    if (desk.height == 0f) desk.closeSheet()
+                                }
+                                dragging = false
+                            }
+                        }) { change, px ->
+                            if (command == desk.sheetCommand && desk.paper.id == doc.id) {
+                                delta -= px
+                                tracker.addPosition(change.uptimeMillis, Offset(0f, -delta))
+                                if (delta > 0f && desk.editor.toolsVisible) desk.editor.dismissTools()
+                                desk.height = currentStops.level((startEdge + delta).toDp())
+                            }
+                        }
+                    } finally { if (dragging) abort() }
+                }, contentAlignment = Alignment.Center) {
                 val latestHistory by rememberUpdatedState(::history)
                 val latestToggle by rememberUpdatedState(::toggle)
                 Box(Modifier.fillMaxSize()
@@ -417,36 +478,39 @@ private fun PaperHome(desk: Desk) {
                         stateDescription = if (open) "已展开" else "已收起"
                         onClick { toggle(); true }
                         customActions = listOf(CustomAccessibilityAction(historyHint) { history(); true },
-                            CustomAccessibilityAction("展开到全屏") { desk.show(desk.pane, .94f); desk.editor.hideKeyboard(); true },
+                            CustomAccessibilityAction("展开到全屏") { desk.show(if (open) desk.pane else 1, .94f); true },
+                            CustomAccessibilityAction("纸面选项") { desk.openPaperMenu(); true },
                             CustomAccessibilityAction("展开键盘") { desk.editor.focus(); true },
                             CustomAccessibilityAction("收起键盘") { desk.editor.hideKeyboard(); true },
-                            CustomAccessibilityAction(if (prefs.quiet) "恢复陪伴" else "独写") {
+                            CustomAccessibilityAction(if (prefs.quiet) "恢复陪伴" else "独处") {
                                 desk.configure(prefs.copy(quiet = !prefs.quiet)); true
                             })
                     }.pointerInput(desk) {
                         detectTapGestures(onLongPress = { latestHistory() }) { latestToggle() }
                     }, contentAlignment = Alignment.Center) {
-                    if (close) Label("松开独写", size = 13, color = colors.accent)
+                    if (close) Label("松开独处", size = 13, color = colors.accent)
                     else {
                         val awake = temporary?.waiting == true || desk.active?.streaming == true
                         Box(Modifier.fillMaxSize().drawBehind {
                             val p = (desired() / .31f).coerceIn(0f, 1f)
                             val tension = if (dragging && motion) (pulled / reach).coerceIn(0f, 1f) else 0f
-                            val width = (if (prefs.quiet) 26.dp else 38.dp).toPx() * (1f + .20f * p - tension * .28f)
+                            val width = (if (prefs.quiet) 26.dp else 38.dp).toPx() * (1f + .85f * p - tension * .28f)
                             val y = center.y + (tension * 6f).dp.toPx()
                             val alpha = if (prefs.quiet) .44f else if (awake) .94f else .54f + .13f*p
-                            val radius = (2f + .45f * tension).dp.toPx()
-                            if (!open) drawRoundRect(colors.field, Offset(center.x - 32.dp.toPx(), center.y - 11.dp.toPx()),
-                                Size(64.dp.toPx(), 22.dp.toPx()), CornerRadius(11.dp.toPx()))
+                            val radius = (1.55f - .65f * p + .45f * tension).dp.toPx()
                             drawRoundRect(if (awake) colors.partner else colors.ink,
                                 Offset(center.x - width / 2, y - radius), Size(width, radius * 2), CornerRadius(radius), alpha = alpha)
                         })
                         if (!open && desk.draft != null) Label("取消指令", Modifier.align(Alignment.CenterEnd).padding(end = 24.dp), 13, colors.muted)
                     }
                 }
-                if (!open && prefs.quiet && desk.draft == null && !close) {
-                    Action("独写 · 恢复", Modifier.align(Alignment.CenterEnd).padding(end = 8.dp)) {
-                        desk.configure(desk.options.copy(quiet = false))
+                if (open && !preview && !close) {
+                    val title = doc.headerTitle().ifEmpty { if (prefs.quiet) "独处" else "" }
+                    Label(listOf(title, "${doc.text.length} 字").filter { it.isNotEmpty() }.joinToString(" · "),
+                        Modifier.align(Alignment.CenterStart).fillMaxWidth(.39f).padding(start = 20.dp), 13, colors.muted, lines = 1)
+                    Action(if (desk.toolsHome) "回答" else "更多", Modifier.align(Alignment.CenterEnd)
+                        .padding(end = 12.dp).testTag("mean_menu")) {
+                        if (desk.toolsHome) desk.show(1, desk.beforeMenu) else desk.openPaperMenu()
                     }
                 }
             }
@@ -456,15 +520,9 @@ private fun PaperHome(desk: Desk) {
                     alpha = p
                     translationY = if (motion) (12f * (1f - p)).dp.toPx() else 0f
                 }
-                if (useWeb && !preview) {
-                    key(doc.id) {
-                        MobilePanel(desk, area.fillMaxWidth(), colors.dark, motion,
-                            pickImage = { if (desk.chooseImage()) photo.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) },
-                            insertLink = { if (desk.draft == null) insertingLink = true else desk.notice("请先结束指令输入") },
-                            onClassic = { question.value = desk.mobileDraft })
-                    }
-                } else CompositionLocalProvider(Ink provides colors.copy(partner = Color(design.partner))) {
-                    Panel(desk, area, panelState, question, motion, preview, ::history) {
+                CompositionLocalProvider(Ink provides colors.copy(partner = Color(design.partner))) {
+                    Panel(desk, area, panelState, question, motion, preview, ::history,
+                        pickImage = { if (desk.chooseImage()) photo.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }) {
                         if (desk.draft == null) insertingLink = true else desk.notice("请先结束指令输入")
                     }
                 }

@@ -39,7 +39,7 @@ class MeanActivity : ComponentActivity() {
                     .withEndAction { mask.remove() }.start()
             }
         }
-        desk.restore(savedInstanceState?.getString("paper"))
+        desk.restore(savedInstanceState?.getString("paper"), savedInstanceState?.let { PaperReturn.read(it) })
         if (savedInstanceState == null || savedInstanceState.getBoolean("unconsumed")) inbound = intent
         lifecycleScope.launch {
             val initial = AppearanceSettingsRepository.settings()
@@ -52,7 +52,12 @@ class MeanActivity : ComponentActivity() {
                 LaunchedEffect(desk.wantNotification) {
                     if (desk.wantNotification) {
                         if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                            notification.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            try {
+                                notification.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } catch (_: RuntimeException) {
+                                desk.wantNotification = false
+                                desk.notice("暂时无法申请通知权限，可在任务中查看结果")
+                            }
                         } else desk.wantNotification = false
                     }
                 }
@@ -80,6 +85,8 @@ class MeanActivity : ComponentActivity() {
             return
         }
         MeanTime.consumeTarget(event)?.let {
+            if (desk.page == Page.LIBRARY) desk.switch(Paper())
+            desk.taskDraft = ""
             desk.taskId = it
             desk.openPage(Page.TASKS)
             return
@@ -88,6 +95,8 @@ class MeanActivity : ComponentActivity() {
             val share = runCatching { MainActivityLaunchRequests().accept(event).sharedContent }.getOrNull()
             if (share == null) { desk.notice("未能读取分享内容"); return }
             if (desk.page == Page.LIBRARY) desk.switch(Paper())
+            desk.pending = null
+            desk.cancelPrompt()
             desk.openPage(Page.WRITE)
             if (desk.paper.text.isBlank() && desk.paper.replies.isEmpty() && !desk.withAttachments) desk.attach(share)
             else desk.incoming = share
@@ -104,6 +113,7 @@ class MeanActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        desk.foreground = true
         MainActivity.paperVisible(this, true)
         desk.mind.refreshDay()
     }
@@ -115,7 +125,7 @@ class MeanActivity : ComponentActivity() {
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
-        outState.putString("paper", desk.paper.id)
+        if (desk.ready) PaperReturn.capture(desk).save(outState)
         outState.putBoolean("unconsumed", inbound != null)
         super.onSaveInstanceState(outState)
     }

@@ -34,13 +34,27 @@ import io.github.mangi.eta.mean.markdown.InlineKind
 import io.github.mangi.eta.mean.markdown.headingScale
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
+internal fun Publication.markdownSample(): String {
+    val paper = papers.first()
+    val body = paper.text.clipped(1200)
+    if (body.length < paper.text.length) return "$body…"
+    if (!answers) return body
+    return buildString {
+        append(body)
+        for (reply in paper.replies) {
+            if (length >= 1200) break
+            if (reply.publishable) append("\n\n### 回答\n\n").append(reply.text.clipped(1200 - length.coerceAtMost(1200)))
+        }
+    }
+}
+
 /** Keep the settings screen bounded even when the first chapter has no paragraph breaks. */
 internal fun Publication.previewBlocks(): List<PrintBlock> {
     val source = papers.first()
     val paper = source.copy(
         text = source.text.clipped(4096),
         replies = if (answers) source.replies.asSequence()
-            .filter { !it.accepted && !it.streaming && !it.waiting && it.text.isNotBlank() }
+            .filter { it.publishable }
             .take(2).map { it.copy(text = it.text.clipped(512)) }.toList() else emptyList(),
     )
     return buildList {

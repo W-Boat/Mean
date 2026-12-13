@@ -9,6 +9,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -28,6 +29,34 @@ import top.yukonga.miuix.kmp.preference.SwitchPreference
 
 private enum class DetailTab(val title: String) { META("整理"), NOVEL("作品"), HISTORY("回放"), BRANCH("分支") }
 
+private class DetailDraft(source: Paper) {
+    var editing by mutableStateOf(source)
+    var title by mutableStateOf(source.title)
+    var book by mutableStateOf(source.book)
+    var chapter by mutableStateOf(source.chapter.takeIf { it > 0 }?.toString().orEmpty())
+    var tags by mutableStateOf(source.tags.joinToString("，"))
+    var branchName by mutableStateOf("")
+    var category by mutableStateOf(loreKinds.first())
+    var name by mutableStateOf("")
+    var knownBy by mutableStateOf("作者")
+}
+
+internal fun historyExcerpt(prior: Paper, latest: Paper, authorOnly: Boolean, compare: Boolean): List<String> {
+    val visible = if (authorOnly) prior.copy(text = prior.authorText()) else prior
+    if (compare) {
+        val current = if (authorOnly) latest.copy(text = latest.authorText()) else latest
+        val diff = PreviousPaper.between(visible, current)
+        if (diff.insert.isEmpty() && diff.removed == 0) return listOf("两版正文相同。")
+        return listOf("这一版 · ${diff.insert.length} 字\n${diff.insert.clipped(600)}",
+            "最新稿 · ${diff.removed} 字\n${current.text.substring(diff.offset, diff.offset + minOf(600, diff.removed)).trimEnd { it.isHighSurrogate() }}")
+    }
+    val from = (prior.selection - 350).coerceIn(0, (visible.text.length - 350).coerceAtLeast(0))
+    val excerpt = visible.text.substring(from, minOf(from + 1100, visible.text.length))
+        .trimStart { it.isLowSurrogate() }.trimEnd { it.isHighSurrogate() }
+    return listOfNotNull(excerpt.ifBlank { "这一版没有符合条件的正文。" },
+        if (authorOnly) null else prior.replies.lastOrNull()?.let { "伙伴 · ${it.text.clipped(220)}" })
+}
+
 @Composable
 internal fun PaperDetails(
     library: PaperLibrary,
@@ -41,20 +70,26 @@ internal fun PaperDetails(
     modifier: Modifier,
     onExport: (wholeBook: Boolean) -> Unit,
     onTrash: (Boolean) -> Unit,
+    archived: Boolean = false,
+    onArchive: (Boolean) -> Unit = {},
 ) {
-    var tab by remember(source.id) { mutableStateOf(DetailTab.META) }
+    var tab by rememberSaveable(source.id) { mutableStateOf(DetailTab.META) }
     val list = rememberLazyListState()
-    var editing by remember(source) { mutableStateOf(source) }
-    var title by remember(source) { mutableStateOf(source.title) }
-    var book by remember(source) { mutableStateOf(source.book) }
-    var chapter by remember(source) { mutableStateOf(source.chapter.takeIf { it > 0 }?.toString().orEmpty()) }
-    var tags by remember(source) { mutableStateOf(source.tags.joinToString("，")) }
+    val fields = rememberCollectionDraft("metadata:${source.id}:${source.revision}") { DetailDraft(source) }
+    var editing by fields::editing
+    var title by fields::title
+    var book by fields::book
+    var chapter by fields::chapter
+    var tags by fields::tags
     var askTrash by remember(source) { mutableStateOf(false) }
-    var branchName by remember(source) { mutableStateOf("") }
+    var branchName by fields::branchName
     var confirmMerge by remember(source) { mutableStateOf(false) }
     var snapshot by remember(source) { mutableStateOf<PaperJournal?>(null) }
-    var position by remember(source) { mutableStateOf(0) }
+    var position by rememberSaveable(source.id, source.revision) { mutableStateOf(0) }
+    var authorOnly by rememberSaveable(source.id) { mutableStateOf(false) }
+    var compare by rememberSaveable(source.id) { mutableStateOf(false) }
     var revision by remember(source, snapshot, position) { mutableStateOf<Paper?>(null) }
+    var excerpt by remember(source, snapshot, position, authorOnly, compare) { mutableStateOf(emptyList<String>()) }
     var restore by remember(source) { mutableStateOf<Paper?>(null) }
     var playing by remember(source) { mutableStateOf(false) }
     var error by remember(source) { mutableStateOf("") }
@@ -66,10 +101,10 @@ internal fun PaperDetails(
             .filter { group -> group.any { it.text != group.first().text } }.flatten().mapTo(mutableSetOf()) { it.id }
     }
     val shelves = remember(rows) { rows.map { it.book }.filter { it.isNotBlank() }.distinct() }
-    var choosingBook by remember(source.id) { mutableStateOf(false) }
-    var category by remember(source.id) { mutableStateOf(loreKinds.first()) }
-    var name by remember(source.id) { mutableStateOf("") }
-    var knownBy by remember(source.id) { mutableStateOf("作者") }
+    var choosingBook by rememberSaveable(source.id) { mutableStateOf(false) }
+    var category by fields::category
+    var name by fields::name
+    var knownBy by fields::knownBy
     val draft = editing.copy(title = title.trim(), book = book.trim(), chapter = chapter.toIntOrNull() ?: 0,
         tags = tags.split('，', ',').map { it.trim() }.filter { it.isNotBlank() }.distinct())
     var discard by remember(source) { mutableStateOf(false) }
@@ -102,6 +137,8 @@ internal fun PaperDetails(
             book = source.book
             chapter = source.chapter.takeIf { it > 0 }?.toString().orEmpty()
             tags = source.tags.joinToString("，")
+            name = ""
+            branchName = ""
             tab = target
             nextTab = null
         }
@@ -122,8 +159,7 @@ internal fun PaperDetails(
             restore = null
             onUpdate {
                 val restored = prior.copy(learning = source.learning, privateEdits = source.privateEdits || prior.privateEdits)
-                require(library.load(source.id) == source)
-                library.save(restored, force = true)
+                library.saveIfCurrent(source, restored)
             }
         }
     }
@@ -137,11 +173,19 @@ internal fun PaperDetails(
         } catch (cancel: CancellationException) { throw cancel }
         catch (_: Exception) { error = "无法读取历史版本。" }
     }
-    LaunchedEffect(position, snapshot, playing, tab) {
+    LaunchedEffect(position, snapshot, playing, tab, authorOnly, compare) {
         val journal = snapshot ?: return@LaunchedEffect
         if (tab != DetailTab.HISTORY) return@LaunchedEffect
         try {
-            revision = withContext(Dispatchers.Default) { journal.version(position).interrupted() }
+            val at = position
+            val onlyMine = authorOnly
+            val comparing = compare && at > 0
+            val (prior, lines) = withContext(Dispatchers.Default) {
+                val saved = journal.version(at).interrupted()
+                saved to historyExcerpt(saved, source, onlyMine, comparing)
+            }
+            revision = prior
+            excerpt = lines
         } catch (cancel: CancellationException) { throw cancel }
         catch (_: Exception) { playing = false; error = "暂时无法读取这一版。"; return@LaunchedEffect }
         error = ""
@@ -153,7 +197,7 @@ internal fun PaperDetails(
     CollectionPage(title = if (trash) "回收站" else "文稿详情", compactTitle = true, listState = list,
         onBack = ::exit, modifier = modifier, actions = {
             if (draft != source && !busy && !trash) LibraryAction("保存", true) {
-                onUpdate { library.save(draft, force = true) }
+                onUpdate { library.saveIfCurrent(source, draft) }
             }
         }) {
         item(key = "summary", contentType = "summary") {
@@ -164,7 +208,8 @@ internal fun PaperDetails(
                 DetailTab.entries.forEach { option ->
                     PaperChoice(option.title, tab == option) {
                         if (!busy && tab != option) {
-                            if (draft == source) tab = option else { nextTab = option; discard = true }
+                            if (draft == source && branchName.isBlank() && name.isBlank()) tab = option
+                            else { nextTab = option; discard = true }
                         }
                     }
                 }
@@ -205,6 +250,7 @@ internal fun PaperDetails(
                 if (draft == source && !busy) PreferenceGroupItem(true, true) {
                     CollectionLink("打开文稿") { onOpen(source) }
                     CollectionLink("导出与分享") { onExport(false) }
+                    CollectionLink(if (archived) "移回文稿" else "归档", "保留作品、版本和引用，随时可以移回。") { onArchive(!archived) }
                     CollectionLink("移入回收站") { askTrash = true }
                 }
                 if (source.replies.any { it.favorite }) {
@@ -280,9 +326,11 @@ internal fun PaperDetails(
                     }
                     revision?.let { prior ->
                         LibraryNote("${prior.updatedAt.timestamp()} · 第 ${prior.revision} 版 · ${prior.replies.size} 条回答")
-                        val from = (prior.selection - 350).coerceAtLeast(0)
-                        LibraryNote(prior.text.drop(from).take(1100))
-                        prior.replies.lastOrNull()?.let { LibraryNote("伙伴 · ${it.text.take(220)}") }
+                        LibraryRow {
+                            PaperChoice("只看本人", authorOnly) { authorOnly = !authorOnly }
+                            if (position > 0) PaperChoice("与最新稿对照", compare) { compare = !compare }
+                        }
+                        excerpt.forEach { LibraryNote(it) }
                         if (position > 0 && !playing && prior.revision < source.revision) LibraryRow {
                             LibraryAction("恢复这一版", true) { restore = prior }
                         }

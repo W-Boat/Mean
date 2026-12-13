@@ -143,7 +143,7 @@ internal class PaperMarkdown(private val view: PaperInput) {
             val active = caret.right >= offset && caret.left <= end
             val next = if (style.markdown) nextFence(text, offset, end, code) else ""
             if (offset !in from until until && end > offset) {
-                if (style.focusParagraph && !active) foreground(offset, end, style.ink.opacity(.4f))
+                if (style.focusParagraph && !active) foreground(offset, end, style.ink.opacity(.70f))
                 if (style.paragraphGap > 0f) {
                     val px = view.dp(style.paragraphGap.coerceIn(0f, 64f)).roundToInt()
                     mark(end - 1, end, "space$px") { ParagraphHeight(px) }
@@ -161,7 +161,7 @@ internal class PaperMarkdown(private val view: PaperInput) {
                     } else for (word in keyword.findAll(line)) foreground(offset + word.range.first, offset + word.range.last + 1, style.accent)
                 } else {
                     if (style.indent > 0 && text[offset] !in "#-+|> " && (!style.markdown || text[offset] !in "*!_" && !text[offset].isDigit())) {
-                        val amount = (view.textSize * style.indent.coerceAtMost(6)).roundToInt()
+                        val amount = minOf(view.textSize * style.indent.coerceAtMost(6), view.availableWidth * .36f).roundToInt()
                         mark(offset, end, "indent$amount") { LeadingMarginSpan.Standard(amount, 0) }
                     }
                     if (style.markdown) {
@@ -225,7 +225,7 @@ internal class PaperMarkdown(private val view: PaperInput) {
                 line.startsWith('>') -> {
                     val rail = view.dp(3f).roundToInt().coerceAtLeast(1)
                     val gap = (view.textSize * .8f).roundToInt()
-                    val color = style.ink.opacity(.25f)
+                    val color = style.ink.opacity(.58f)
                     mark(start, end, "quote/$rail/$gap/$color") { QuoteSpan(color, rail, gap) }
                     if (!style.focusParagraph || active) foreground(start, end, style.ink.opacity(.8f))
                     if (!active) hide(start, start + if (line.startsWith("> ")) 2 else 1)
@@ -246,7 +246,7 @@ internal class PaperMarkdown(private val view: PaperInput) {
                 }
                 !active && complete && line.trim() in rules -> {
                     mark(start, end, "rule-center") { AlignmentSpan.Standard(Layout.Alignment.ALIGN_CENTER) }
-                    mark(start, end, "rule${style.ink}") { RenderedMark("*   *   *", style.ink.opacity(.38f), -1) }
+                    mark(start, end, "rule${style.ink}") { RenderedMark("*   *   *", style.ink.opacity(.64f), -1) }
                     return
                 }
                 !active && complete && line.startsWith('|') && line.endsWith('|') && line.count { it == '|' } in 3..25 -> {

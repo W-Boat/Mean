@@ -8,6 +8,26 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class EditorModelTest {
+    @Test fun exactNativeSplicesAndMultiWriteFallbackReplayAtBookScale() {
+        for (size in listOf(100_000, 300_000)) {
+            val old = "字".repeat(size)
+            for (start in listOf(0, size / 2, size - 1)) {
+                val copy = old.replaceRange(start, start, "字")
+                val op = Splice.nativeChange(old, copy, Caret(start), Caret(start + 1), start, 0, 1)
+                assertEquals(start, op.start)
+                assertEquals(copy, op.applyTo(old))
+                assertEquals(old, op.inverse().applyTo(copy))
+            }
+            val multi = old.replaceRange(2, 4, "月").replaceRange(size - 3, size - 2, "窗")
+            val fallback = Splice.nativeChange(old, multi, Caret(2), Caret(size - 1), 2, -1, 1)
+            assertEquals(multi, fallback.applyTo(old))
+            assertEquals(old, fallback.inverse().applyTo(multi))
+        }
+        val cluster = Splice.nativeChange("📁", "📂", Caret(2), Caret(2), 1, 1, 1)
+        assertEquals(0, cluster.start)
+        assertEquals("📂", cluster.inserted)
+    }
+
     @Test fun arbitraryUtf16ChangesCanBeReplayedAndReversed() {
         val random = Random(983212)
         val alphabet = listOf("字", "羽", "🫧", "🙂", "👩🏽‍🦱", "@", "\n", "", "*", "a\u0301")

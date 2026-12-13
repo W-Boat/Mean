@@ -37,6 +37,8 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -63,12 +65,13 @@ import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 
 private enum class Detail(val title: String) {
-    PROFILE("人格与心境"), TIMING("唤醒与时机"), MEMORY("管理记忆"), FEEDBACK("偏好与反馈"), BACKUP("备份与清除"),
+    PROFILE("补充描述"), TIMING("陪伴与唤醒"), MEMORY("管理记忆"), FEEDBACK("学习与反馈"), BACKUP("备份与恢复"),
 }
 
 /** Keep private drafts and passwords out of saved instance state. */
 @Composable
-internal fun MindSettings(mind: MeanMind, paper: Paper, modifier: Modifier = Modifier) {
+internal fun MindSettings(mind: MeanMind, paper: Paper, modifier: Modifier = Modifier,
+                          quiet: Boolean = false, onQuiet: ((Boolean) -> Unit)? = null, showMemories: Boolean = false) {
     val state by mind.state.collectAsState()
     var detail by remember(paper.id) { mutableStateOf<Detail?>(null) }
     val colors = Ink.current
@@ -80,38 +83,46 @@ internal fun MindSettings(mind: MeanMind, paper: Paper, modifier: Modifier = Mod
             kotlinx.coroutines.delay(java.time.Duration.between(now, midnight).toMillis().coerceAtLeast(1000L))
         } while (true)
     }
-    Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp, vertical = 12.dp)) {
-        if (!state.ready || state.error.isNotEmpty()) {
-            Small(state.error.ifBlank { "正在打开本机记忆…" })
-            if (state.error.isNotEmpty()) Link("重试", mind::retry)
-            if (!state.ready) return@Column
+    if (showMemories && state.ready) {
+        Column(modifier.fillMaxWidth()) {
+            Column(Modifier.padding(horizontal = 20.dp)) {
+                Heading(Detail.MEMORY.title)
+                StorageNotice(state, mind)
+            }
+            Memories(state, mind, paper, Modifier.fillMaxWidth().weight(1f)) {}
         }
+        return
+    }
+    val alone = quiet || state.quiet
+    Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp, vertical = 12.dp)) {
+        StorageNotice(state, mind)
+        if (!state.ready) return@Column
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button,
-            onClickLabel = Detail.PROFILE.title) { detail = Detail.PROFILE }.padding(vertical = 12.dp),
+            onClickLabel = Detail.TIMING.title) { detail = Detail.TIMING }.padding(vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Spacer(Modifier.width(3.dp).height(38.dp).background(colors.partner, RoundedCornerShape(2.dp)))
             Column(Modifier.weight(1f)) {
-                Label(if (state.expressive) state.name else "人格与心境", size = 21, strong = true, lines = 2)
-                Label(if (state.expressive) "今天${state.mood} · 编辑人格与心境" else "已关闭，使用默认语气",
-                    size = 14, color = colors.muted)
+                Label(if (alone) "独处" else if (state.expressive) state.name else "陪伴方式",
+                    Modifier.semantics { heading() }, size = 21, strong = true, lines = 2)
+                Label(when {
+                    alone -> "暂停自动回应、学习和联想，重启后仍保持。"
+                    state.quietUntil > System.currentTimeMillis() -> "暂时安静，输入 ${state.alias} 仍可提问。"
+                    state.presence == Presence.MANUAL -> "输入 ${state.alias} 或主动提问时才回应。"
+                    else -> state.presence.label + if (state.expressive) " · 语气${state.mood}" else " · 默认语气"
+                }, size = 15, color = colors.muted)
             }
             Chevron()
         }
-        PaperSection("陪伴方式")
-        PresenceControls(state, mind)
-        PaperLink(Detail.TIMING.title, if (state.presence == Presence.MANUAL) "${state.alias} 唤醒" else "${state.alias} 唤醒 · ${state.rhythm.title}") {
-            detail = Detail.TIMING
-        }
-        PaperSection("记忆与学习")
-        PaperLink(Detail.MEMORY.title, when {
-            !state.memory -> "已暂停引用，原有记忆保留在本机"
-            !state.enabled(paper) -> "本稿已暂停学习和引用"
-            else -> "本机共 ${state.memories.size} 条，相关片段可提供给模型"
-        }) { detail = Detail.MEMORY }
-        PaperLink(Detail.FEEDBACK.title, if (state.learn && state.enabled(paper)) "查看本稿的反馈，撤回或修正" else "本稿已暂停学习") {
-            detail = Detail.FEEDBACK
-        }
-        PaperLink(Detail.BACKUP.title, "加密导出、恢复或忘记") { detail = Detail.BACKUP }
+        PaperLink(Detail.PROFILE.title, when {
+            !state.expressive -> "已停用个性化语气"
+            alone || !state.enabled(paper) -> "本稿暂停使用描述"
+            else -> (state.descriptions(paper).firstOrNull()?.text ?: state.character).take(90).ifBlank { "可选。留空时由伙伴随上下文调整表达。" }
+        }) { detail = Detail.PROFILE }
+        Spacer(Modifier.height(18.dp))
+        Rule()
+        PaperLink(Detail.MEMORY.title, status = if (state.memory && state.enabled(paper)) "${state.memories.size} 条" else "已暂停") { detail = Detail.MEMORY }
+        PaperLink(Detail.FEEDBACK.title) { detail = Detail.FEEDBACK }
+        PaperLink(Detail.BACKUP.title) { detail = Detail.BACKUP }
         Spacer(Modifier.height(16.dp))
     }
     val open = detail ?: return
@@ -132,6 +143,7 @@ internal fun MindSettings(mind: MeanMind, paper: Paper, modifier: Modifier = Mod
                     CloseAnswerAction("关闭${open.title}", ::close)
                 }
                 Rule()
+                if (state.error.isNotEmpty()) Column(Modifier.padding(horizontal = 20.dp)) { StorageNotice(state, mind) }
                 if (confirming) Column(Modifier.fillMaxWidth().background(colors.field).padding(horizontal = 20.dp, vertical = 8.dp)) {
                     Label("有未保存的修改，要放弃吗？", strong = true)
                     FlowRow {
@@ -145,8 +157,13 @@ internal fun MindSettings(mind: MeanMind, paper: Paper, modifier: Modifier = Mod
                     Detail.FEEDBACK -> FeedbackList(state, mind, paper, content)
                     else -> Column(content.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 14.dp)) {
                         when (open) {
-                            Detail.PROFILE -> Personality(state, mind, edited)
-                            Detail.TIMING -> Timing(state, mind, paper)
+                            Detail.PROFILE -> Personality(state, mind, paper, edited)
+                            Detail.TIMING -> {
+                                if (onQuiet != null) Toggle("独处", alone, onQuiet)
+                                if (alone) Small("不主动回应、学习或联想。手动提问时可选择仅这一次。")
+                                else PresenceControls(state, mind)
+                                Timing(state, mind, paper)
+                            }
                             Detail.BACKUP -> BackupControls(mind, paper)
                             else -> Unit
                         }
@@ -155,6 +172,19 @@ internal fun MindSettings(mind: MeanMind, paper: Paper, modifier: Modifier = Mod
             }
         }
     }
+}
+
+@Composable
+private fun StorageNotice(state: MindState, mind: MeanMind) {
+    if (state.ready && state.error.isEmpty() && !state.saving) return
+    val message = when {
+        state.saving && !state.ready -> "正在重新读取加密记忆…"
+        state.saving -> "正在写入加密记忆…"
+        else -> state.error.ifBlank { "正在打开本机记忆…" }
+    }
+    Label(message, Modifier.padding(vertical = 6.dp).semantics { liveRegion = LiveRegionMode.Polite }, size = 15)
+    if (!state.saving && state.error.isNotEmpty() && !state.error.startsWith("记忆空间已满"))
+        Link(if (state.ready) "重试保存" else "重新读取", mind::retry)
 }
 
 @Composable
@@ -172,7 +202,7 @@ private fun PresenceControls(state: MindState, mind: MeanMind) {
         Presence.MANUAL -> "等待你主动叫我。"
         Presence.QUIET -> "回应明确提问与学会的时机。"
         Presence.PARTNER -> "停笔时可以出现光标，在未完的句子后留一句建议。"
-        Presence.ACTIVE -> "允许更主动的续写，遇到含糊的地方仍会等待。"
+        Presence.ACTIVE -> "前台保留伙伴光标，回应条件与自动陪伴相同。离开页面后停止观察。"
     })
     if (state.presence != Presence.MANUAL) {
         if (state.quietUntil > now) {
@@ -190,33 +220,49 @@ private fun PresenceControls(state: MindState, mind: MeanMind) {
 }
 
 @Composable
-private fun Personality(state: MindState, mind: MeanMind, edited: (Boolean) -> Unit) {
+private fun Personality(state: MindState, mind: MeanMind, paper: Paper, edited: (Boolean) -> Unit) {
     var name by remember(state.name) { mutableStateOf(state.name) }
-    var character by remember(state.character) { mutableStateOf(state.character) }
+    val scopes = Reach.entries.filter { it != Reach.BOOK || paper.book.isNotBlank() }
+    var scope by remember(paper.id, paper.book) { mutableStateOf(Reach.PAGE) }
+    val original = state.guidance.lastOrNull { it.reach == scope && it.appliesTo(paper) }?.text
+        ?: if (scope == Reach.PERSONAL) state.character else ""
+    var character by remember(original, scope) { mutableStateOf(original) }
     val focus = LocalFocusManager.current
-    Toggle("使用伙伴人格", state.expressive) { enabled -> mind.update { it.copy(expressive = enabled) } }
+    val changed = name != state.name || character != original
+    if (!changed) Toggle("使用伙伴人格", state.expressive) { enabled -> mind.update { it.copy(expressive = enabled) } }
     if (state.expressive) {
-        Label("今天 · ${state.mood}", Modifier.padding(top = 8.dp).semantics { heading() },
-            size = 18, strong = true, color = Ink.current.partner)
-        Small(hearts[state.mood].orEmpty())
-        Choices(hearts.keys.toList(), hearts.keys.indexOf(state.mood)) { i -> mind.update { it.copy(mood = hearts.keys.elementAt(i)) } }
-        Toggle("每天换一种心境", !state.fixed) { enabled -> mind.update { it.copy(fixed = !enabled) } }
-        PaperSection("名字与表达")
-        Field("伙伴名字", name, 32) { name = it; edited(name != state.name || character != state.character) }
-        Field("性格与表达", character, 360, multiline = true) { character = it; edited(name != state.name || character != state.character) }
-        if (name != state.name || character != state.character) {
+        if (!state.enabled(paper)) {
+            Small("已暂停本稿的描述与学习。恢复本稿授权后可编辑。")
+            return
+        }
+        if (!changed) Choices(scopes.map { it.label }, scopes.indexOf(scope)) { scope = scopes[it] }
+        Small(when (scope) {
+            Reach.PAGE -> "只用于本稿。"
+            Reach.BOOK -> "限本书当前分支，从这一章起生效。"
+            Reach.PERSONAL -> "用于所有获准的文稿。"
+        } + "描述会提供给当前模型，清空并保存可恢复自动判断。")
+        Field("${scope.label}的表达偏好", character, 360, multiline = true) { character = it; edited(name != state.name || character != original) }
+        Field("伙伴名字（所有文稿）", name, 32) { name = it; edited(name != state.name || character != original) }
+        if (changed) {
             if (name.isBlank()) Small("请填写伙伴名字。")
             FlowRow {
-                Action("取消修改") { name = state.name; character = state.character; edited(false); focus.clearFocus() }
-                Action("保存人格", chosen = true, enabled = name.isNotBlank()) {
+                Action("取消修改") { name = state.name; character = original; edited(false); focus.clearFocus() }
+                Action("保存修改", chosen = true, enabled = name.isNotBlank()) {
                     name = name.trim()
                     character = character.trim()
-                    mind.update { it.copy(name = name, character = character) }
+                    mind.update { current ->
+                        val updated = if (character != original) current.describe(paper, scope, character) else current
+                        updated.copy(name = name)
+                    }
                     edited(false)
                     focus.clearFocus()
                 }
             }
         }
+        PaperSection("伙伴的语气")
+        Label(state.mood, color = Ink.current.partner, strong = true)
+        Small(hearts[state.mood].orEmpty() + "随近期互动调整，久未交流会回到平静。")
+        Toggle("固定当前语气", state.fixed) { enabled -> mind.update { it.copy(fixed = enabled) } }
         PaperSection("本机便笺")
         Toggle("回顾标记过的记忆", state.echo) { allowed -> mind.update { it.copy(echo = allowed) } }
         Small("学习和记忆开启时，每天最多生成一则。仅用本稿明确标记的材料，可在记忆中删除，不推送。")
@@ -228,18 +274,36 @@ private fun Timing(state: MindState, mind: MeanMind, paper: Paper) {
     Heading("唤醒符号")
     Small("可另选一个符号，@ 始终可用。")
     Choices(wakeAliases, wakeAliases.indexOf(state.alias)) { i -> mind.update { it.copy(alias = wakeAliases[i]) } }
-    Small("独立输入 ${state.alias} 后可以接 ! 反驳、+ 续写、? 查证、~ 陪伴、/ 执行或另一个 ${state.alias} 仿写。普通问号仍在原文中。")
+    var custom by remember(state.alias) { mutableStateOf(state.alias.takeUnless { it in wakeAliases }.orEmpty()) }
+    Field("自定义符号（单个箭头、几何或数学符号）", custom, 2) { custom = it }
+    if (custom.isNotEmpty() && custom != state.alias) {
+        if (validWakeAlias(custom)) Link("使用 $custom 唤醒") { mind.update { it.copy(alias = custom) } }
+        else Small("请选择单个独立符号，例如 △。正文标点、表情和格式符号不能用于唤醒。")
+    }
+    Small("在空行输入 ${state.alias} 进入待命。写好要求后按回车，普通问号会留在正文里。")
+    val labels = listOf("仿写", "反驳", "续写", "查证", "执行", "静听", "普通提问")
+    val actions = gestures.values.toList()
+    var editing by remember { mutableStateOf("") }
+    gestures.keys.filter { it != "@" }.forEach { key ->
+        val index = actions.indexOf(state.wakeIntent(key) ?: gestures.getValue(key))
+        PaperLink(key.replace("@", state.alias), status = labels[index]) { editing = if (editing == key) "" else key }
+        if (editing == key) Choices(labels, index) { selected ->
+            mind.update { it.copy(bindings = it.bindings + (key to actions[selected])) }
+            editing = ""
+        }
+    }
+    if (state.bindings.isNotEmpty()) Link("恢复默认唤醒方式") { mind.update { it.copy(bindings = emptyMap()) } }
     if (state.presence != Presence.MANUAL) {
         PaperSection("停笔后等多久")
         Choices(Rhythm.entries.map { it.title }, state.rhythm.ordinal) { index -> mind.update { it.copy(rhythm = Rhythm.entries[index]) } }
         val pace = state.rhythm
-        Small("问句约 ${pace.question / 1000.0} 秒后判断。未完句约 ${pace.cursor / 1000} 秒后可出现光标，${pace.suggestion / 1000} 秒后才考虑续写。时机还取决于陪伴方式和反馈。")
-        Small("停笔自动发送在「开始与权限」中单独控制。")
+        Small("起初会在停笔约 ${pace.question / 1000.0}、${pace.cursor / 1000}、${pace.suggestion / 1000} 秒时判断。把握不足时保持安静。")
+        Small("自动发送在「隐私与联网」中单独控制。")
     }
     PaperSection("学习范围")
     Toggle("学习出现时机与写作习惯", state.learn) { enabled -> mind.update { it.copy(learn = enabled) } }
     if (paper.privateEdits) {
-        Small("本稿包含独写内容，学习与记忆引用已暂停。请先在文稿中明确解除私密状态。")
+        Small("本稿包含独处期间写下的内容，恢复陪伴后仍暂停学习和记忆引用。")
     } else if (paper.learning) {
         Toggle("允许本稿参与学习和记忆", paper.id !in state.blockedPapers) { allowed ->
             mind.update { it.copy(blockedPapers = if (allowed) it.blockedPapers - paper.id else it.blockedPapers + paper.id) }
@@ -248,16 +312,17 @@ private fun Timing(state: MindState, mind: MeanMind, paper: Paper) {
     Small("只保存情境、统计和主动反馈。普通删除不算拒绝。每类情境积累至少 20 次正负反馈，跨 3 个写作日后才自动判断。")
     PaperSection("允许主动回应的场景")
     Scene.entries.filterNot { it == Scene.PROTECTED }.forEach { scene ->
-        val status = remember(state, paper.book, paper.branch, scene) {
-            state.encounters.lastOrNull { it.features.scene == scene && it.features.book == paper.book && it.features.branch == paper.branch }
-                ?.let { state.predict(it.features, System.currentTimeMillis()) }
+        val status = remember(state, paper.book, paper.branch, paper.chapter, paper.id, paper.privateEdits, paper.learning, scene) {
+            if (!state.enabled(paper)) null else state.encounters.lastOrNull { it.features.scene == scene &&
+                it.features.inScope(paper.book, paper.branch, paper.chapter) }
+                ?.let { state.predict(it.features.copy(chapter = paper.chapter), System.currentTimeMillis()) }
         }
         Toggle(scene.label, scene !in state.muted) { active -> mind.update { it.copy(muted = if (active) it.muted - scene else it.muted + scene) } }
         if (status != null) Small(status.restrained.ifBlank {
             "${status.examples} 条时机反馈 · ${status.days} 天 · ${if (status.calibrated) "已个性化" else "使用保守规则"}"
         })
     }
-    Confirm("清除学习，恢复初始判断", "清除时机、风格统计、反馈和便笺，恢复全部场景。手动记忆会保留。") { mind.update { it.resetLearning() } }
+    Confirm("清除学习，恢复初始判断", "清除时机、风格统计、反馈和便笺。保留手动记忆和已关闭的场景。") { mind.update { it.resetLearning() } }
 }
 
 @Composable
@@ -271,7 +336,7 @@ private fun Memories(state: MindState, mind: MeanMind, paper: Paper, modifier: M
     val records = remember(state.memories, currentOnly, query, paper.id, paper.book, paper.branch, paper.chapter) {
         val term = query.trim()
         state.memories.asReversed().filter { item ->
-            (!currentOnly || item.source == paper.id || item.reach == Reach.BOOK && item.visible(paper)) &&
+            (!currentOnly || item.visible(paper) && (item.source == paper.id || item.reach == Reach.BOOK)) &&
                 (term.isEmpty() || item.text.contains(term, true) || item.book.contains(term, true))
         }
     }
@@ -325,6 +390,7 @@ private fun MemoryEditor(state: MindState, mind: MeanMind, paper: Paper, memory:
     var area by remember(paper.book) { mutableStateOf(Reach.PAGE) }
     var kind by remember { mutableStateOf(Kind.FACT) }
     var problem by remember { mutableStateOf("") }
+    var approved by remember(draft, area, kind) { mutableStateOf(false) }
     Field(if (memory == null) "写下一条记忆" else "更新记忆", draft, 2000, multiline = true) {
         draft = it
         problem = ""
@@ -340,10 +406,15 @@ private fun MemoryEditor(state: MindState, mind: MeanMind, paper: Paper, memory:
         Choices(kinds.map { it.label }, kinds.indexOf(kind)) { kind = kinds[it]; problem = "" }
     }
     if (problem.isNotBlank()) Small(problem)
+    val sensitive = sensitiveMemory(draft)
+    if (sensitive) {
+        Small("可能含有敏感信息。保存后，相关片段可发送给当前模型。请先去掉凭据和不想分享的内容。")
+        Toggle("确认允许在${(memory?.reach ?: area).label}范围使用这条记忆", approved) { approved = it }
+    }
     FlowRow {
         Action("取消") { finish(null) }
         Action(if (memory == null) "保存到${area.label}" else "保存修改", chosen = true,
-            enabled = draft.isNotBlank() && draft.trim() != memory?.text) {
+            enabled = draft.isNotBlank() && draft.trim() != memory?.text && (!sensitive || approved) && !state.quiet) {
             val item = memory?.copy(id = java.util.UUID.randomUUID().toString(), text = draft.trim(), day = state.day,
                 from = "你修改过的记忆", replaces = memory.id, originEvent = "")
                 ?: memoryFrom(paper, draft, kind, area, state.day)
@@ -375,7 +446,10 @@ private fun MemoryRow(mind: MeanMind, state: MindState, memory: Memory, replaced
         }
     }
     if (open) {
-        Small(listOf(memory.book, memory.from, "来源 ${memory.source.take(8)}").filter { it.isNotBlank() }.joinToString(" · "))
+        Small(listOf(memory.book, memory.branch, if (memory.chapter > 0) "第 ${memory.chapter} 章起" else "",
+            memory.from, "来源 ${memory.source.take(8)}").filter { it.isNotBlank() }.joinToString(" · "))
+        if (memory.from == "主动标记的伙伴回答") Small("这是主动保留的伙伴回答，不计入你的写作样本。")
+        if (memory.replaces.isNotEmpty()) Small("已按你的纠正更新。旧版本不再用于回答。")
         FlowRow {
             if (!replaced && memory.kind != Kind.THOUGHT && state.memory && memory.source !in state.blockedPapers) {
                 Link("修改", edit)
@@ -399,7 +473,7 @@ private fun MemoryRow(mind: MeanMind, state: MindState, memory: Memory, replaced
 private fun FeedbackList(state: MindState, mind: MeanMind, paper: Paper, modifier: Modifier) {
     val runs = remember(state.encounters, paper.id) { state.encounters.asReversed().filter { it.paper == paper.id } }
     val votes = remember(state.feedback) { state.feedback.groupBy { it.decisionId } }
-    val preferences = remember(state, paper.id, paper.learning, paper.privateEdits, paper.book, paper.branch) { state.preferences(paper) }
+    val preferences = remember(state, paper.id, paper.learning, paper.privateEdits, paper.book, paper.branch, paper.chapter) { state.preferences(paper) }
     val canLearn = state.enabled(paper) && state.learn
     var expanded by remember { mutableStateOf<String?>(null) }
     LazyColumn(modifier, contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp)) {
@@ -420,16 +494,21 @@ private fun FeedbackList(state: MindState, mind: MeanMind, paper: Paper, modifie
             Column(Modifier.fillMaxWidth()) {
                 Rule()
                 PaperLink("${run.features.scene.label} · ${if (run.explicit) "主动召唤" else "自动出现"}",
-                    listOf(LocalDate.ofEpochDay(run.day).toString(), history.joinToString(" · ") { it.kind.label() })
+                    listOf(LocalDate.ofEpochDay(run.day).toString(), history.joinToString(" · ") { it.meaning.label() })
                         .filter { it.isNotEmpty() }.joinToString(" · ")) {
                     expanded = if (open) null else run.id
                 }
-                if (open) FlowRow {
-                    if (canLearn) listOf(MindFeedback.DISMISS, MindFeedback.TOO_LONG, MindFeedback.WRONG_STYLE).forEach { kind ->
-                        Link(kind.label()) { mind.feedback(run.id, kind) }
+                if (open) {
+                    Small(if (run.timingEligible) "停笔约 ${run.features.pause} 秒。已保留当时的写作情境。" else "本次不参与时机判断。")
+                    if (run.voice != null) Small("本人样本，平均句长约 ${run.voice.sentence} 字。")
+                    FlowRow {
+                        if (canLearn) listOf(MindFeedback.DISMISS, MindFeedback.WRONG_INTENT, MindFeedback.WRONG_FACT,
+                            MindFeedback.TOO_LONG, MindFeedback.WRONG_STYLE).forEach { kind ->
+                            Link(kind.label()) { mind.feedback(run.id, kind) }
+                        }
+                        if (history.isNotEmpty()) Link("撤销上次反馈") { mind.undoFeedback(run.id) }
+                        Confirm("移除此样本", "将移除这次记录、反馈和关联记忆。") { mind.cancel(run.id) }
                     }
-                    if (history.isNotEmpty()) Link("撤销上次反馈") { mind.undoFeedback(run.id) }
-                    Confirm("移除此样本", "将移除这次记录、反馈和关联记忆。") { mind.cancel(run.id) }
                 }
             }
         }
@@ -440,6 +519,8 @@ private fun MindFeedback.label() = when (this) {
     MindFeedback.DISMISS -> "刚才别打扰我"
     MindFeedback.TOO_LONG -> "说得太长"
     MindFeedback.WRONG_STYLE -> "文风不对"
+    MindFeedback.WRONG_INTENT -> "用途不对"
+    MindFeedback.WRONG_FACT -> "事实有误"
     MindFeedback.LIKE -> "喜欢"
     MindFeedback.DISLIKE -> "不喜欢"
     MindFeedback.REMEMBER -> "记住"
@@ -460,8 +541,13 @@ private fun BackupControls(mind: MeanMind, paper: Paper) {
     var waiting by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf("") }
     var pending by remember { mutableStateOf<MindState?>(null) }
+    var undo by remember { mutableStateOf<(() -> Boolean)?>(null) }
     fun transfer(uri: Uri?, write: Boolean) {
         if (uri == null || waiting || pass.length !in 10..256) return
+        if (uri.scheme != "content") {
+            result = "无法访问这个位置，请重新选择文件。"
+            return
+        }
         val chars = pass.toCharArray()
         pass = ""
         waiting = true
@@ -495,14 +581,23 @@ private fun BackupControls(mind: MeanMind, paper: Paper) {
     if (result.isNotEmpty()) Small(result)
     pending?.let { restored ->
         Confirm("恢复这份备份", "将替换本机记忆和偏好。恢复后默认暂停学习和引用，请先检查数据。") {
-            mind.update { current -> restored.today(current.day).copy(learn = false, memory = false, echo = false,
-                blockedPapers = current.blockedPapers + restored.blockedPapers, presence = Presence.MANUAL) }
-            pending = null
-            result = "已载入，学习与记忆引用已暂停。"
+            val rollback = mind.restoreBackup(restored)
+            if (rollback == null) result = "本机记忆尚未保存，请先完成保存再恢复。"
+            else {
+                pending = null
+                undo = rollback
+                result = "已载入本次会话。人格、学习与记忆引用已暂停。离开此页前可撤销。"
+            }
         }
         Link("取消恢复") { pending = null; result = "" }
     }
     if (waiting || pending != null) return
+    undo?.let { rollback ->
+        Link("撤销本次恢复") {
+            result = if (rollback()) "已撤销恢复，请留意加密保存状态。" else "数据已更新，不能覆盖后续修改。"
+            undo = null
+        }
+    }
     PaperSection("清除本机数据")
     Confirm("忘记本稿", "移除本稿的反馈、记忆、便笺和个人样本，正文保留。") { mind.forgetPaper(paper.id) }
     Confirm("清空全部记忆与个性化", "此操作不可撤销，已导出的备份和原文稿保持不变。") {

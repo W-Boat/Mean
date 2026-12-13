@@ -4,6 +4,10 @@ run-name: Mean · ${{ github.sha }} · 签发 ${{ inputs.sign_release }}
 on:
   workflow_dispatch:
     inputs:
+      candidate_sha:
+        description: 已核对的 main 候选提交（40 位小写 SHA）
+        type: string
+        required: true
       ready:
         type: boolean
         description: 已完成全部开发，确认开始远程验证并使用已配置的真机额度
@@ -30,12 +34,16 @@ jobs:
       - name: 限定个人仓库的完整候选版本
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          CANDIDATE: ${{ inputs.candidate_sha }}
           READY: ${{ inputs.ready }}
         run: |
           set -euo pipefail
           [[ "$READY" == true ]] || { echo '::error::请在全部开发完成后确认验证。'; exit 1; }
-          [[ "${GITHUB_REPOSITORY,,}" != mangi-11/eta && "$GITHUB_REF" == "refs/heads/$DEFAULT_BRANCH" ]] || {
+          [[ "$GITHUB_REPOSITORY" == W-Boat/Mean && "$DEFAULT_BRANCH" == main && "$GITHUB_REF" == "refs/heads/$DEFAULT_BRANCH" ]] || {
             echo '::error::仅允许手动验证个人仓库默认分支上的完整提交。'; exit 1;
+          }
+          [[ "$CANDIDATE" =~ ^[0-9a-f]{40}$ && "$CANDIDATE" == "$GITHUB_SHA" ]] || {
+            echo '::error::候选 SHA 与手动选择的 main 提交不一致。'; exit 1;
           }
           echo "候选提交 $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -80,21 +88,35 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
+      - name: 核对 Web 截图起点
+        id: web_start
+        run: python3 .github/ci/visual-evidence.py start web
       - name: 检查网页使用手册、PC 书桌与离线导出
         run: bash .github/ci/web.sh
+      - name: 核对本次手机、书桌、手册与导出图
+        if: always() && steps.web_start.outcome == 'success'
+        run: python3 .github/ci/visual-evidence.py verify web
+      - name: 核对原生截图起点
+        id: native_start
+        run: python3 .github/ci/visual-evidence.py start native
       - name: 运行测试并拒绝空报告和被跳过的 Mean 用例
         run: |
           set -euo pipefail
-          bash gradlew --no-daemon --no-configuration-cache --continue --max-workers=2 \
+          bash gradlew --no-daemon --no-configuration-cache --no-build-cache --continue --max-workers=2 \
             :mean-lint:test :app:testDebugUnitTest 2>&1 | tee tests.log
           python3 .github/ci/assert-junit.py app/build/test-results/testDebugUnitTest io.github.mangi.eta.mean.
           python3 .github/ci/assert-junit.py mean-lint/build/test-results/test io.github.wboat.mean.lint.
+      - name: 核对本次原生渲染图
+        if: always() && steps.native_start.outcome == 'success'
+        run: python3 .github/ci/visual-evidence.py verify native
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:
           name: junit-${{ github.sha }}
           path: |
             app/build/reports/tests/
+            app/build/reports/mean-paper/*.png
+            app/build/reports/mean-paper/manifest.json
             app/build/test-results/**/*.xml
             mean-lint/build/reports/tests/
             mean-lint/build/test-results/**/*.xml

@@ -15,6 +15,7 @@ internal enum class QuickEntry(val action: String) {
 /** Navigation only. Never interpret an intent payload, current selection or clipboard as a question. */
 internal fun Desk.quickEntry(entry: QuickEntry) {
     if (!ready) return
+    cancelPrompt()
     taskId = null
     pending = null
     // The library already saved the outgoing draft and may have deleted or edited it since.
@@ -23,14 +24,14 @@ internal fun Desk.quickEntry(entry: QuickEntry) {
     if (fromLibrary) switch(Paper())
     when (entry) {
         QuickEntry.CHAT -> {
-            page = Page.WRITE
+            openPage(Page.WRITE)
             focusChat = true
             show(1, .94f)
         }
         QuickEntry.TASKS -> {
             focusChat = false
             editor.hideKeyboard()
-            page = Page.TASKS
+            openPage(Page.TASKS)
         }
         QuickEntry.WRITE -> {
             focusChat = false

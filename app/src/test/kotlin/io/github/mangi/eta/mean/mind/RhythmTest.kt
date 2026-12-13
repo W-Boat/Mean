@@ -8,8 +8,9 @@ class RhythmTest {
         val state = available.copy(quietUntil = 10000L)
         val note = page("明天早上八点提醒我去拿快递。")
         assertEquals(MindAction.SILENT, inferMind(state, note, 8000L, now = 9999L).action)
-        assertEquals(MindAction.ANSWER, inferMind(state, note, symbol = "@", now = 9999L).action)
-        assertEquals(MindAction.ANSWER, inferMind(state, note, 1000L, now = 10000L).action)
+        assertEquals(MindAction.CURSOR, inferMind(state, note, symbol = "@", now = 9999L).action)
+        assertEquals(MindAction.ANSWER, inferMind(state, note, symbol = "@", instruction = note.text, allowCommands = true, now = 9999L).action)
+        assertEquals(MindAction.SILENT, inferMind(state, note, 90_000L, now = 10000L).action)
     }
     @Test fun focusRhythmLeavesTimeForTypingAndReachesTheLearnedThreshold() {
         val state = available.copy(presence = Presence.PARTNER, rhythm = Rhythm.FOCUS)

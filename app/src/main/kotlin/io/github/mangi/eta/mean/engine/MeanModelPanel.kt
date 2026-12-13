@@ -21,13 +21,16 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.text.style.TextOverflow
@@ -58,6 +61,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -96,9 +100,11 @@ internal fun MeanToolApprovals(engine: MeanEngine) {
                     .verticalScroll(rememberScrollState()).padding(22.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text("允许这一次调用？")
-                Note("${pending.title}\n以下参数将被执行，返回的文字会交给 ${pending.destination}。请核对地址、命令和文件范围。")
-                Text(pending.arguments.replace(Regex("[\\u202A-\\u202E\\u2066-\\u2069]"), "�"))
+                Text("允许这一次调用？", Modifier.semantics { heading() })
+                Text(pending.title.visibleArgument())
+                Note("请核对地址、命令和文件范围。返回的文字将发给 ${pending.destination.visibleArgument()}，继续回答可能产生模型费用。")
+                Text(pending.arguments.visibleArgument())
+                Note("拒绝或 90 秒内未确认，本轮将停止调用工具。")
                 ModelActions {
                     Action("拒绝") { pending.decision.complete(false) }
                     Action("仅允许这次", active = true) { pending.decision.complete(true) }
@@ -108,12 +114,20 @@ internal fun MeanToolApprovals(engine: MeanEngine) {
     }
 }
 
-private data class PanelData(val options: EngineOptions, val catalog: ModelCatalog, val charges: List<Charge>)
+private val invisibleDirection = Regex("[\\u202A-\\u202E\\u2066-\\u2069]")
+private fun String.visibleArgument() = replace(invisibleDirection, "�")
 
-private suspend fun MeanEngine.panelData(ledger: Boolean, edit: ((EngineOptions) -> EngineOptions)?): PanelData = withContext(Dispatchers.IO) {
+internal data class ModelPanelData(val options: EngineOptions, val catalog: ModelCatalog, val charges: List<Charge>) {
+    override fun toString() = "ModelPanelData(${catalog.providers.size} providers, ${charges.size} records)"
+}
+
+/** A read-only snapshot allows rendering the real page without touching the user's encrypted settings. */
+internal val LocalModelPanelData = staticCompositionLocalOf<ModelPanelData?> { null }
+
+private suspend fun MeanEngine.panelData(ledger: Boolean, edit: ((EngineOptions) -> EngineOptions)?): ModelPanelData = withContext(Dispatchers.IO) {
     val options = if (edit != null) MeanSettings.change(vault, edit) else MeanSettings.read(vault)
     val charges = if (ledger) MeanLedger.read(vault).map { it.repriceIfUnknown(options.prices) } else emptyList()
-    PanelData(options, availableModels(options), charges)
+    ModelPanelData(options, availableModels(options), charges)
 }
 
 private enum class Section { PICK, LENGTH, CONNECT, PERMISSIONS, PRICE, BUDGET, LEDGER, TASK, EFFORT, REMOVE }
@@ -190,24 +204,27 @@ internal fun MeanModelPanel(
     onManage: (() -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
-    val offline = if (active) engine.offline.collectAsState().value else false
-    var data by remember(engine) { mutableStateOf<PanelData?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
+    val snapshot = LocalModelPanelData.current
+    val offline = engine.offline.collectAsState().value
+    var data by remember(engine, snapshot) { mutableStateOf(snapshot) }
+    var error by remember(engine) { mutableStateOf<String?>(null) }
     var operation by remember(engine) { mutableStateOf<Job?>(null) }
     val busy = operation != null
-    var section by remember { mutableStateOf<Section?>(null) }
-    var route by remember { mutableStateOf(Lane.PRIMARY) }
+    var section by rememberSaveable { mutableStateOf<Section?>(null) }
+    var route by rememberSaveable { mutableStateOf(Lane.PRIMARY) }
     fun reload(keep: Boolean = false, change: ((EngineOptions) -> EngineOptions)? = null): Job? {
-        if (operation != null || !active) return null
+        if (operation != null || !active || snapshot != null) return null
         error = null
         val ledger = keep && section == Section.LEDGER
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
-                data = engine.panelData(ledger, change)
+                val loaded = engine.panelData(ledger, change)
+                if (operation !== coroutineContext[Job]) return@launch
+                data = loaded
                 if (!keep) section = null
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
-                error = (e as? MeanFailure)?.hint ?: "未能读写模型设置，请检查可用存储"
+                if (operation === coroutineContext[Job]) error = (e as? MeanFailure)?.hint ?: "未能读写模型设置，请检查可用存储"
             } finally {
                 if (operation === coroutineContext[Job]) operation = null
             }
@@ -223,27 +240,35 @@ internal fun MeanModelPanel(
         }
     }
     if (active) {
-        LifecycleResumeEffect(engine) {
+        LifecycleResumeEffect(engine, snapshot) {
             val read = reload(keep = true)
             onPauseOrDispose {
                 if (operation === read) operation = null
                 read?.cancel()
             }
         }
+        // A blocked provider store may ignore cancellation. Free the retry action independently.
+        val load = operation
+        if (load != null && data == null) LaunchedEffect(load) {
+            delay(10_000)
+            if (operation === load && data == null) {
+                operation = null
+                load.cancel()
+                error = "读取模型超时，请检查本机存储后重试。"
+            }
+        }
         BackHandler(section != null && section != Section.PICK) { section = null; error = null }
     }
     Column(modifier.fillMaxWidth().padding(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (onManage != null) {
-            Text("选择模型", modifier = Modifier.padding(vertical = 8.dp).semantics { heading() },
-                style = MiuixTheme.textStyles.body1.copy(fontSize = 21.sp, lineHeight = 30.sp, fontWeight = FontWeight.SemiBold))
-        }
         if (!active && data == null) {
-            Note("日常与深研")
-            Text("回答长度", modifier = Modifier.padding(vertical = 16.dp))
+            Text("模型与服务", modifier = Modifier.padding(vertical = 16.dp))
             return@Column
         }
-        if (offline) Note("已离线，仍可调整模型设置。")
-        error?.let { Note(it) }
+        if (offline) Note("完全离线，联网回答已暂停。仍可调整模型设置。")
+        error?.let {
+            Note(it)
+            if (data != null) Action("重新读取", enabled = !busy) { reload(keep = true) }
+        }
         val state = data
         if (state == null) {
             if (busy || error == null) Note("正在读取模型…") else Action("重新读取") { reload() }
@@ -261,6 +286,23 @@ internal fun MeanModelPanel(
         val id = catalog.idFor(options, lane)
         val current = catalog.find(id)
         val modelName = current?.second?.let { it.displayName.ifBlank { it.modelId } }
+        val config = remember(catalog, id) { current?.let { runCatching { catalog.config(id) }.getOrNull() } }
+        val selectable = catalog.providers.any { provider -> provider.isEnabled && provider.models.any { it.isEnabled } }
+        if (onManage != null) {
+            Text(modelName ?: if (selectable) "尚未选择${lane.label}模型" else "尚未连接模型",
+                modifier = Modifier.padding(vertical = 8.dp).semantics { heading() },
+                style = MiuixTheme.textStyles.body1.copy(fontSize = 21.sp, lineHeight = 30.sp, fontWeight = FontWeight.SemiBold))
+            Note(when {
+                !selectable -> "添加服务商和密钥后即可提问。现在仍可写作。"
+                current == null -> "原连接不可用，请重新选择。"
+                config == null -> "配置无法读取，请检查服务地址和密钥。"
+                else -> "${current.first.name} · ${lane.label} · 已配置" + if (config.supportsImageInput) " · 可读图" else " · 仅文字"
+            })
+            if (!selectable) {
+                PaperLink("管理模型与用量", "添加模型", go = onManage)
+                return@Column
+            }
+        }
         if (onManage != null && primary != null) {
             Row(Modifier.fillMaxWidth().selectableGroup().background(Ink.current.field, RoundedCornerShape(15.dp))
                 .padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -286,7 +328,7 @@ internal fun MeanModelPanel(
                 fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
             Options(Lane.entries, route, !busy, Lane::label) { route = it; section = null; error = null }
         }
-        if (catalog.providers.isNotEmpty()) {
+        if (selectable) {
             val follow = lane != Lane.PRIMARY && options.routes[lane] == null
             Row(Modifier.fillMaxWidth().heightIn(min = 58.dp).clip(RoundedCornerShape(12.dp))
                 .clickable(enabled = active && !busy, role = Role.Button, onClickLabel = "选择${lane.label}模型") {
@@ -296,9 +338,9 @@ internal fun MeanModelPanel(
                 .padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(modelName ?: "选择${lane.label}模型", maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    Text(if (onManage != null && modelName != null) "更换${lane.label}模型" else modelName ?: "选择${lane.label}模型", maxLines = 2, overflow = TextOverflow.Ellipsis,
                         color = Ink.current.accent, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                    if (current != null) Text((if (follow) "跟随日常模型  " else "") + current.first.name,
+                    if (current != null && onManage == null) Text((if (follow) "跟随日常模型  " else "") + current.first.name,
                         maxLines = 1, overflow = TextOverflow.Ellipsis, color = Ink.current.muted, fontSize = 13.sp)
                 }
                 Chevron()
@@ -321,14 +363,14 @@ internal fun MeanModelPanel(
                     }
                 }
             }
-        } else if (onManage != null) Note("先在管理页添加一个模型。")
+        } else Note("未找到已启用的模型。请添加连接，或在服务商设置中启用已有模型。")
         Box(Modifier.fillMaxWidth().heightIn(min = 1.dp).background(Ink.current.line))
         SettingRow("回答长度", options.lengths.label, section == Section.LENGTH) { toggle(Section.LENGTH) }
         if (section == Section.LENGTH) {
             LengthEditor(options.lengths, busy || !active) { lengths -> reload { it.copy(lengths = lengths) } }
         }
         if (onManage != null) {
-            PaperLink("管理模型与用量") { if (active && !busy) onManage() }
+            PaperLink("管理模型与用量", "密钥、用途与权限") { if (active && !busy) onManage() }
             return@Column
         }
         if (lane != Lane.PRIMARY && options.routes[lane] != null) {
@@ -347,17 +389,18 @@ internal fun MeanModelPanel(
             }
         }
         if (id != null && current != null) {
-            val config = remember(catalog, id) { catalog.config(id) }
-            Note("${config.baseUrl.toHttpUrlOrNull()?.host.orEmpty()} · 窗口 ${config.knownContextWindow?.toString() ?: "未知"}")
-            val efforts = config.reasoningCapabilities?.selectableEfforts.orEmpty()
+            if (config == null) Note("连接配置不可用，请检查服务地址和密钥。")
+            else Note("${config.baseUrl.toHttpUrlOrNull()?.host.orEmpty()} · 窗口 ${config.knownContextWindow?.toString() ?: "未知"} · " +
+                if (config.supportsImageInput) "可读图" else "仅文字，可用本机识别的文字提问")
+            val efforts = config?.reasoningCapabilities?.selectableEfforts.orEmpty()
             if (efforts.isNotEmpty()) {
-                val selected = config.reasoningCapabilities?.normalize(ReasoningEffort.fromWireValue(options.effort) ?: ReasoningEffort.DEFAULT)
+                val selected = config?.reasoningCapabilities?.normalize(ReasoningEffort.fromWireValue(options.effort) ?: ReasoningEffort.DEFAULT)
                 SettingRow("推理强度", selected?.displayName.orEmpty(), section == Section.EFFORT) { toggle(Section.EFFORT) }
                 if (section == Section.EFFORT) {
                     Note("所有连接共享偏好，快答优先低延迟。")
                     Options(efforts, selected, !busy, ReasoningEffort::displayName) { effort -> reload { it.copy(effort = effort.wireValue) } }
                 }
-            }
+            } else if (config != null) Note("此模型未提供可调整的推理强度。")
             val tariff = options.prices[id]
             SettingRow("本模型单价", if (tariff == null) "未设置" else "¥${tariff.input} 入 / ¥${tariff.output} 出",
                 section == Section.PRICE) { toggle(Section.PRICE) }
@@ -373,7 +416,7 @@ internal fun MeanModelPanel(
                     ModelActions {
                         Action("取消") { section = null }
                         Action("确认移除", enabled = !busy) {
-                            engine.cancelAll()
+                            if (snapshot == null) engine.cancelAll()
                             reload { it.removeModel(id) }
                         }
                     }
@@ -405,7 +448,7 @@ internal fun MeanModelPanel(
                 val allowed = item in options.permissions
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                     .toggleable(allowed, enabled = !busy, role = Role.Checkbox) { next ->
-                        if (!next) engine.cancelAll()
+                        if (!next && snapshot == null) engine.cancelAll()
                         reload(keep = true) { it.copy(permissions = if (next) it.permissions + item else it.permissions - item) }
                     }, verticalAlignment = Alignment.CenterVertically) {
                     Text(item.label, Modifier.weight(1f))

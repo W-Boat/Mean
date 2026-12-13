@@ -2,6 +2,11 @@ name: Mean · 日常精简构建
 run-name: Mean · Debug · ${{ github.sha }}
 on:
   workflow_dispatch:
+    inputs:
+      candidate_sha:
+        description: 已核对的 main 候选提交（40 位小写 SHA）
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -17,7 +22,15 @@ jobs:
     timeout-minutes: 60
     steps:
       - name: 仅限个人仓库默认分支
-        run: test "$GITHUB_REPOSITORY" = W-Boat/Mean && test "$GITHUB_REF" = refs/heads/main
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          CANDIDATE: ${{ inputs.candidate_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == W-Boat/Mean && "$DEFAULT_BRANCH" == main && "$GITHUB_REF" == refs/heads/main ]]
+          [[ "$CANDIDATE" =~ ^[0-9a-f]{40}$ && "$CANDIDATE" == "$GITHUB_SHA" ]] || {
+            echo '::error::候选 SHA 与手动选择的 main 提交不一致。'; exit 1;
+          }
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
@@ -51,9 +64,15 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
+      - name: 核对 Web 截图起点
+        id: web_start
+        run: python3 .github/ci/visual-evidence.py start web
       - name: 网页测试、桌面与窄屏预览
         id: web
         run: bash .github/ci/web.sh
+      - name: 核对本次手机、书桌、手册与导出图
+        if: always() && steps.web_start.outcome == 'success'
+        run: python3 .github/ci/visual-evidence.py verify web
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: Mean-Web-${{ github.sha }}
@@ -81,12 +100,18 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-build
+      - name: 核对原生截图起点
+        id: native_start
+        run: python3 .github/ci/visual-evidence.py start native
       - name: 应用单元测试、Robolectric 与规则正反例
         run: |
           set -euo pipefail
-          bash gradlew --no-configuration-cache --max-workers=2 --continue :mean-lint:test :app:testDebugUnitTest 2>&1 | tee tests.log
+          bash gradlew --no-configuration-cache --no-build-cache --max-workers=2 --continue :mean-lint:test :app:testDebugUnitTest 2>&1 | tee tests.log
           python3 .github/ci/assert-junit.py app/build/test-results/testDebugUnitTest io.github.mangi.eta.mean.
           python3 .github/ci/assert-junit.py mean-lint/build/test-results/test io.github.wboat.mean.lint.
+      - name: 核对本次原生渲染图
+        if: always() && steps.native_start.outcome == 'success'
+        run: python3 .github/ci/visual-evidence.py verify native
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:
@@ -95,6 +120,7 @@ jobs:
             tests.log
             app/build/test-results/**/*.xml
             app/build/reports/mean-paper/*.png
+            app/build/reports/mean-paper/manifest.json
             mean-lint/build/test-results/**/*.xml
           retention-days: 14
           overwrite: true

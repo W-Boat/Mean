@@ -8,16 +8,35 @@ import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.BroadcastFrameClock
 import androidx.compose.runtime.Recomposer
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import io.github.mangi.eta.mean.Paper
 import io.github.mangi.eta.mean.Reply
+import io.github.mangi.eta.mean.engine.*
+import io.github.mangi.eta.mean.library.LocalLibraryPapers
+import io.github.mangi.eta.mean.mind.*
+import io.github.mangi.eta.mean.time.LocalTaskEntries
+import kotlinx.serialization.encodeToString
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import java.io.File
 import java.time.Duration
 import kotlinx.coroutines.CoroutineScope
@@ -46,21 +65,98 @@ class NativePaperRenderTest {
     @Config(qualifiers = "zh-rCN-w320dp-h600dp-xhdpi")
     @Test fun narrowPaperKeepsWritingAndDeckControlsReachable() = render(true)
 
-    private fun render(narrow: Boolean) {
+    @Config(qualifiers = "zh-rCN-w850dp-h390dp-land-xhdpi")
+    @Test fun landscapeKeepsTheSourceAndTheAnswerTogether() = render(false, "39-landscape")
+
+    @Config(qualifiers = "zh-rCN-sw800dp-w800dp-h1100dp-port-xhdpi")
+    @Test fun tabletPreservesTheWritingColumn() = render(false, "40-tablet")
+
+    @Config(qualifiers = "zh-rCN-w320dp-h600dp-xhdpi")
+    @Test fun largeTypeOnNarrowPaper() = render(false, "41-large-text", 1.3f)
+
+    @Test fun maximumTypeKeepsControlsReachable() = render(false, "42-accessible", 2f)
+
+    @Test fun restoredCoordinatesRequireTheSameRevisionAndNeverReplayApproval() {
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        try {
+            val desk = ViewModelProvider(controller.get())[Desk::class.java]
+            val paper = Paper(id = "return-test", text = "窗前的两盏灯。", revision = 9, selection = 3)
+            desk.applyRestored(PaperOptions(), paper, resume = true)
+            desk.show(PaperCard.CONTEXT.code, .56f)
+            desk.openPage(Page.APPEARANCE)
+            desk.questionDraft.value = "未提交的问题"
+            val saved = android.os.Bundle()
+            PaperReturn.capture(desk).save(saved)
+            val point = requireNotNull(PaperReturn.read(saved))
+            assertEquals(setOf("paper", "paperRevision", "paperBlank", "paperPage", "paperCard", "paperEdge", "paperPosition"), saved.keySet())
+            desk.switch(paper.copy(selection = 0, revision = 10))
+            point.applyTo(desk)
+            assertEquals(Page.WRITE, desk.page)
+            assertEquals(0, desk.paper.selection)
+            assertEquals(0f, desk.height, 0f)
+            desk.switch(paper.copy(selection = 0))
+            point.applyTo(desk)
+            assertEquals(Page.APPEARANCE, desk.page)
+            desk.backToSource()
+            assertEquals(PaperCard.CONTEXT, desk.route.current)
+            assertEquals(.56f, desk.height, .001f)
+            assertEquals(paper.selection, desk.paper.selection)
+            desk.switch(paper)
+            point.copy(page = Page.PERMISSION).applyTo(desk)
+            assertEquals(Page.WRITE, desk.page)
+            assertNull(desk.pending)
+            assertTrue(desk.startedCalls.isEmpty() && desk.questionDraft.value.isEmpty())
+        } finally { controller.pause().stop().destroy() }
+    }
+
+    private fun render(narrow: Boolean, viewport: String? = null, fontScale: Float = 1f) {
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup().visible()
         val clock = BroadcastFrameClock()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + clock)
         val recomposer = Recomposer(scope.coroutineContext)
         val activity = controller.get()
-        val desk = ViewModelProvider(activity)[Desk::class.java]
         val text = "# 屋檐下的雨\n站台上已经没有人了。\n从这里看去，河面上只剩一盏灯。\n她把车票放回了口袋。"
+        val manuscript = Paper(id = "station", text = text, title = "屋檐下的雨", selection = text.length)
+        val day = localDay(System.currentTimeMillis())
+        val memory = memoryFrom(manuscript, "车票夹在旧日记里。", Kind.FACT, Reach.PAGE, day)
+        var stored = mindJson.encodeToString(MindState(day = day, memories = listOf(memory)))
+        val failed = java.util.concurrent.atomic.AtomicBoolean(true)
+        val mind = MeanMind(read = {
+            if (failed.getAndSet(false)) throw java.io.IOException("synthetic unavailable storage")
+            stored
+        }, write = { stored = it })
+        fun awaitMind(predicate: (MindState) -> Boolean) = runBlocking { withTimeout(5000) { mind.state.first(predicate) } }
+        awaitMind { it.error.isNotEmpty() }
+        val desk = ViewModelProvider(activity, viewModelFactory {
+            initializer { Desk(activity.application, mind) }
+        })[Desk::class.java]
+        val papers = mutableStateOf(emptyList<Paper>())
+        val modelData = mutableStateOf(ModelPanelData(EngineOptions(), ModelCatalog(emptyList(), null), emptyList()))
+        val preview = mutableStateOf<CleanupPlan?>(null)
+        val memories = mutableStateOf(false)
         try {
-            desk.applyRestored(PaperOptions(discovered = true),
-                Paper(text = text, title = "屋檐下的雨", selection = text.length), resume = true)
+            desk.applyRestored(PaperOptions(discovered = true), manuscript, resume = true)
             scope.launch { recomposer.runRecomposeAndApplyChanges() }
             val view = ComposeView(activity).apply {
                 setParentCompositionContext(recomposer)
-                setContent { MeanRoot(desk) {} }
+                setContent {
+                    CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale),
+                        LocalModelPanelData provides modelData.value,
+                        LocalLibraryPapers provides papers.value, LocalTaskEntries provides emptyList()) {
+                        MeanRoot(desk) {}
+                        if (memories.value) MindSettings(mind, manuscript,
+                            Modifier.fillMaxSize().background(Ink.current.paper), showMemories = true)
+                        preview.value?.let { plan ->
+                            Box(Modifier.fillMaxSize().background(Ink.current.ink.copy(alpha = .22f)).padding(18.dp),
+                                contentAlignment = Alignment.Center) {
+                                CleanupContent(plan, { preview.value = null }) {
+                                    preview.value = null
+                                    desk.confirmCleanup(plan, it)
+                                }
+                            }
+                        }
+                    }
+                }
             }
             activity.setContentView(view)
             val root = view.getChildAt(0) as ViewRootForTest
@@ -104,7 +200,25 @@ class NativePaperRenderTest {
             }
             advance(10)
             assertEquals(text, desk.editor.target?.text.toString())
+            if (viewport != null) {
+                if (viewport == "39-landscape") {
+                    assertTrue(view.width > view.height)
+                    desk.openTools()
+                    advance(50)
+                    assertTrue(node("mean_deck").boundsInRoot.height > 0)
+                } else if (fontScale > 1f) {
+                    desk.show(1, .94f)
+                    advance(54)
+                    assertTrue(node("mean_answer_input").boundsInRoot.height > 0f)
+                    assertTrue(node("mean_menu").boundsInRoot.height >= 48f * activity.resources.displayMetrics.density)
+                } else assertTrue(view.width >= 1500)
+                capture(viewport)
+                return
+            }
             capture("01-writing")
+            desk.editor.target?.requestFocus()
+            desk.editor.openToolsForKeyboard()
+            advance(8)
             assertTrue(node("mean_shortcut_toggle").config[SemanticsActions.OnClick].action?.invoke() == true)
             advance(30)
             for (key in listOf("mean_shortcut_menu", "mean_tool_BOLD", "mean_tool_page_CURSOR", "mean_tool_page_SYMBOLS")) {
@@ -118,12 +232,16 @@ class NativePaperRenderTest {
             advance(24)
             assertTrue(node("mean_handle").config[SemanticsActions.OnClick].action?.invoke() == true)
             advance(50)
-            assertTrue(desk.toolsHome)
+            assertFalse(desk.toolsHome)
+            assertEquals(PaperCard.ANSWER, desk.route.current)
+            assertTrue(node("mean_answer_input").boundsInRoot.height > 0f)
             assertTrue(node("mean_editor").boundsInRoot.bottom <= node("mean_handle").boundsInRoot.top + 1f)
-            for (item in listOf("新纸", "文稿", "任务", "设置", "mean_answer_input")) {
+            capture("11-drawer")
+            assertTrue(node("mean_menu").config[SemanticsActions.OnClick].action?.invoke() == true)
+            advance(46)
+            for (item in listOf("新纸", "文稿", "任务", "设置")) {
                 assertTrue(item, node(item).boundsInRoot.height > 0f)
             }
-            capture("11-drawer")
             if (narrow) {
                 desk.show(2, .94f)
                 advance(60)
@@ -143,9 +261,23 @@ class NativePaperRenderTest {
             assertTrue(desk.options.contextHistory)
             capture("12-context")
             desk.show(3, .94f)
-            advance(22)
+            advance(60)
             assertEquals(3, desk.pane)
             capture("13-reading")
+            val discussion = Reply(chat = true, question = "车站在哪一段？", text = "第二段写到站台，下一段转向河面。")
+            desk.paper = desk.paper.copy(replies = listOf(discussion))
+            desk.readingDraft.value = "再看一次站台的描写"
+            advance(30)
+            assertEquals(4, desk.route.cards.size)
+            assertTrue(node("mean_card_3").boundsInRoot.width > 0f)
+            capture("31-reading-fourth")
+            desk.reconcileCards(true)
+            desk.reconcileCards(false)
+            advance(45)
+            assertEquals(PaperCard.CONTEXT, desk.route.current)
+            assertEquals(discussion, desk.paper.replies.single())
+            assertEquals("再看一次站台的描写", desk.readingDraft.value)
+            desk.paper = desk.paper.copy(replies = emptyList())
             desk.show(0, .94f)
             advance(70)
             assertEquals(0, desk.pane)
@@ -155,6 +287,12 @@ class NativePaperRenderTest {
             }
             assertTrue(node("管理模型与用量").boundsInRoot.height > 0f)
             capture("14-model")
+            val model = PrivateModel(id = "fixture", url = "https://example.invalid/v1", name = "纸面测试模型",
+                secret = "fixture", wire = Wire.CHAT)
+            modelData.value = ModelPanelData(EngineOptions(routes = mapOf(Lane.PRIMARY to model.id)),
+                ModelCatalog(listOf(model.provider()), model.id), emptyList())
+            advance(30)
+            capture("34-model-ready")
             assertTrue(node("管理模型与用量").config[SemanticsActions.OnClick].action?.invoke() == true)
             advance(24)
             capture("15-manage")
@@ -163,6 +301,8 @@ class NativePaperRenderTest {
             assertEquals(Page.WRITE, desk.page)
             assertEquals(0, desk.pane)
             assertEquals("这一段的节奏如何？", desk.questionDraft.value)
+            assertFalse(desk.questionOptions.contextHistory)
+            capture("37-return")
             desk.questionDraft.value = ""
             desk.closeSheet()
             advance(48)
@@ -192,6 +332,13 @@ class NativePaperRenderTest {
             desk.openPage(Page.PERSONALITY)
             advance(20)
             capture("16-personality")
+            mind.retry()
+            val recovered = awaitMind { it.ready && !it.saving && it.error.isEmpty() }
+            assertEquals(memory.id, recovered.memories.single().id)
+            memories.value = true
+            advance(24)
+            capture("33-memory-saved")
+            memories.value = false
             desk.backToSource()
             desk.openPage(Page.APPEARANCE)
             advance(12)
@@ -224,6 +371,25 @@ class NativePaperRenderTest {
             advance(8)
             assertEquals(text, desk.editor.target?.text.toString())
             assertTrue(desk.runs.isEmpty())
+            val mixed = desk.paper.adopt(text.length, text.length, "窗上的雾又浓了。", reply)
+            val edited = mixed.insert(text.length + 3, text.length + 4, "水汽")
+            val clean = edited.adopt(edited.text.length, edited.text.length, "她抬起头。", reply)
+            desk.paper = clean
+            advance(10)
+            val plan = clean.cleanupPlan()
+            preview.value = plan
+            advance(16)
+            capture("35-cleanup")
+            preview.value = null
+            desk.confirmCleanup(plan, plan.defaults)
+            assertEquals(edited.text, desk.paper.text)
+            assertTrue(desk.paper.replies.isEmpty())
+            requireNotNull(desk.message).action()
+            assertEquals(clean.text, desk.paper.text)
+            assertEquals(clean.origins, desk.paper.origins)
+            desk.message = null
+            advance(24)
+            capture("36-cleanup-undo")
             desk.notice("已保存")
             assertNull(requireNotNull(desk.message).button)
             desk.message = null
@@ -236,12 +402,25 @@ class NativePaperRenderTest {
             advance(18)
             capture("21-night-deck")
             desk.closeSheet()
+            desk.applyRestored(desk.options.copy(theme = 4, motion = false), manuscript, resume = true)
+            advance(28)
+            capture("38-oled")
             desk.applyRestored(desk.options.copy(theme = 1), Paper(), resume = true)
             advance(20)
+            assertNull(lookup("mean_shortcuts"))
+            assertNull(lookup("mean_shortcut_toggle"))
+            assertNull(lookup("mean_menu"))
             capture("22-blank")
             desk.openPage(Page.LIBRARY)
             advance(24)
             capture("23-library")
+            desk.backToSource()
+            advance(18)
+            papers.value = listOf(manuscript, Paper(id = "window", title = "给月亮留扇窗", text = "她在起雾的车窗上擦了两个圆。"),
+                Paper(id = "collection", book = "南站", chapter = 3, title = "站台上那盏一直没有熄灭的灯和一封尚未寄出的长信", text = "一班车驶过。"))
+            desk.openPage(Page.LIBRARY)
+            advance(32)
+            capture("32-library-results")
             desk.backToSource()
             desk.openPage(Page.TASKS)
             advance(26)

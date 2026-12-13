@@ -56,12 +56,13 @@ class MindLanguageTest {
         val doc = page("为什么月亮显得更大？")
         assertEquals(MindAction.SILENT, inferMind(available, doc.copy(origins = listOf(Origin(0, 2, "paste"))), 15000).action)
         assertEquals(MindAction.SILENT, inferMind(available, doc.copy(text = doc.text + "   他问。"), 15000).action)
-        val first = inferMind(available, doc, 1000)
+        assertEquals(MindAction.SILENT, inferMind(available, doc, 2999).action)
+        val first = inferMind(available, doc, 3000)
         assertEquals(MindAction.ANSWER, first.action)
         assertFalse(first.explicit)
         assertEquals(MindAction.SILENT, inferMind(available, doc, 8000, shownStamp = first.stamp).action)
-        assertEquals(MindAction.CURSOR, inferMind(available, doc.copy(book = "白塔"), 1000).action)
-        assertEquals(MindIntent.FILE, inferMind(available, doc, 1000, hasFiles = true).intent)
+        assertEquals(MindAction.CURSOR, inferMind(available, doc.copy(book = "白塔"), 3000).action)
+        assertEquals(MindIntent.FILE, inferMind(available, doc, 3000, hasFiles = true).intent)
     }
 
     @Test fun `natural language actions require a real direct command`() {
@@ -79,7 +80,14 @@ class MindLanguageTest {
         for ((text, intent) in cases) {
             val doc = page(text)
             assertEquals(MindAction.SILENT, inferMind(available, doc, 400).action)
-            val decision = inferMind(available, doc, 1000)
+            val prose = inferMind(available, doc, 90_000)
+            assertFalse(text, prose.explicit)
+            assertEquals(text, MindAction.SILENT, prose.action)
+            assertTrue(text, prose.prompt.isBlank())
+            assertNull(text, prose.sample)
+            val selection = inferMind(available, doc, symbol = "@", instruction = text, manual = true, submitted = true)
+            assertFalse(text, selection.intent in guardedIntents)
+            val decision = inferMind(available, doc, symbol = "@", instruction = text, manual = true, submitted = true, allowCommands = true)
             assertTrue(text, decision.explicit)
             assertEquals(text, intent, decision.intent)
             assertEquals(text, MindAction.ANSWER, decision.action)
@@ -98,7 +106,8 @@ class MindLanguageTest {
         assertEquals(MindAction.SILENT, inferMind(s.copy(muted = setOf(Scene.OPEN)), doc, 15000).action)
         val passive = s.copy(presence = Presence.MANUAL)
         assertEquals(MindAction.SILENT, inferMind(passive, page("今天星期几？"), 15000).action)
-        assertEquals(MindAction.ANSWER, inferMind(passive, doc, symbol = "@!").action)
+        assertEquals(MindAction.CURSOR, inferMind(passive, doc, symbol = "@!").action)
+        assertEquals(MindAction.ANSWER, inferMind(passive, doc, symbol = "@!", instruction = "试试看").action)
         assertEquals(MindAction.CURSOR, inferMind(passive, page(""), symbol = "@").action)
     }
 }

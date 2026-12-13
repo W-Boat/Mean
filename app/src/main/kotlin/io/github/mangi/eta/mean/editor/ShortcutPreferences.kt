@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -82,10 +81,14 @@ internal fun ShortcutPreferences(vault: MeanVault, expandedInitially: Boolean = 
             hint = ::showHint, onDelete = { showHint("退格 · 删除选区或前一个字符") }, editing = editing)
     }
     Box(Modifier.fillMaxWidth().height(1.dp).background(colors.ink.copy(alpha = .1f)))
-    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
-        .background(colors.sheet, RoundedCornerShape(16.dp)).padding(12.dp),
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Label(previewHint.ifEmpty { "横滑中间的标点，点按已固定的键可移动或修改。长按查看名称。" }, size = 14, color = colors.muted)
+        Label(previewHint.ifEmpty { "长按下方按键拖动排序，轻点编辑。" }, size = 14, color = colors.muted)
+        if (config.pinned.isNotEmpty()) ShortcutOrder(config.pinned, editing) {
+            editing = it
+            reset = false
+            showHint("")
+        }
         val candidate = proposed
         if (candidate != null && config.pinned.none { it.tool == candidate } && config.pinned.size < ShortcutConfig.LIMIT) {
             Action("固定${candidate.title}", chosen = true) {
@@ -118,10 +121,10 @@ internal fun ShortcutPreferences(vault: MeanVault, expandedInitially: Boolean = 
         Flag("按输入习惯推荐", config.recommend) { enabled ->
             ShortcutStore.change { it.copy(recommend = enabled) }
         }
-        Label("在固定项后推荐最多三个常用操作。只在本机加密保存内置按键的次数，不记录原文或自定义片段的使用情况。独写或关闭学习时暂停。",
+        Label("按频率、最近使用和书写场景推荐，固定顺序不变。本机加密保存内置按键计数和最近 16 次按键及场景。独处或关闭学习时暂停。",
             size = 14, color = colors.muted)
         Action(if (config.counts.isEmpty()) "暂无使用记录" else "清除使用记录", enabled = config.counts.isNotEmpty()) {
-            ShortcutStore.change { it.copy(counts = emptyMap()) }
+            ShortcutStore.change { it.copy(counts = emptyMap(), recent = emptyList()) }
         }
     }
 }

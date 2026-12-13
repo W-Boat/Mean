@@ -5,6 +5,11 @@ import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.mean.Origin
 import io.github.mangi.eta.mean.Paper
 import io.github.mangi.eta.mean.Reply
+import io.github.mangi.eta.mean.editor.EditorEdit
+import io.github.mangi.eta.mean.mind.MindAction
+import io.github.mangi.eta.mean.mind.MindIntent
+import io.github.mangi.eta.mean.mind.MindDecision
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.*
 import org.junit.Test
@@ -19,13 +24,22 @@ class NativePaperTest {
     }
 
     @Test fun oldDataHasNativeDefaultsAndNoAutomaticNetworkConsent() {
-        val prefs = Json.decodeFromString<PaperOptions>("{}")
+        val prefs = readPaperOptions("{}")
         assertEquals(1, prefs.theme)
         assertTrue(prefs.serif)
         assertTrue(prefs.markdownPairs && prefs.paperHeader)
         assertFalse(prefs.webPanel)
         assertFalse(prefs.automaticSend)
         assertTrue(Json.decodeFromString<PaperOptions>("""{"webPanel":true}""").webPanel)
+        assertFalse(readPaperOptions(null).paperHeader)
+        assertFalse(readPaperOptions(deskJson.encodeToString(PaperOptions())).paperHeader)
+        val hidden = readPaperOptions("""{"webPanel":true, "paperHeader":false,"retainInstructions":true}""")
+        assertTrue(hidden.webPanel)
+        assertFalse(hidden.paperHeader)
+        assertTrue(readPaperOptions("""{"paperHeader":true}""").paperHeader)
+        assertTrue(runCatching { readPaperOptions("not JSON") }.isFailure)
+        assertEquals("", Paper(text = "\n# 屋檐下的雨\n他没有回头。", title = "屋檐下的雨").headerTitle())
+        assertEquals("一封信", Paper(text = "明天见。", title = "一封信").headerTitle())
         val old = Json.decodeFromString<Reply>("""{"text":"从前的回答"}""")
         assertFalse(old.folded)
         assertTrue(old.replyingTo.isEmpty())
@@ -51,24 +65,86 @@ class NativePaperTest {
         }
     }
 
-    @Test fun theDeckHasThreeSeatsAndItsReferenceDetailNeverBecomesAFourthCard() {
-        assertEquals(listOf(0, 1, 2, 2), (0..3).map(::cardIndex))
-        assertEquals(3, landingPane(2, 3))
-        assertEquals(1, landingPane(1, 3))
-        assertEquals(2, landingPane(2, 1))
-        for (page in 0..2) assertEquals(cardDistance(page, 1, .5f), cardDistance(page, 2, -.5f), .0001f)
+    @Test fun theReadingCardIsIndependentAndCollapsesOnlyAfterLastRemoval() {
+        val route = CardRoute()
+        assertEquals(PaperCard.ANSWER, route.current)
+        assertEquals(listOf(0, 1, 2), route.cards.map { it.code })
+        val reading = route.select(PaperCard.READING).files(false)
+        assertEquals(listOf(0, 1, 2, 3), reading.cards.map { it.code })
+        assertEquals(PaperCard.READING, reading.current)
+        assertEquals(4, reading.select(PaperCard.CONTEXT).cards.size)
+        val removed = reading.files(true).files(false)
+        assertEquals(PaperCard.CONTEXT, removed.current)
+        assertEquals(3, removed.cards.size)
+        for (card in route.cards) assertEquals(route.select(card), route.select(card).files(true).files(false))
+        for (page in 0..3) assertEquals(cardDistance(page, 1, .5f), cardDistance(page, 2, -.5f), .0001f)
+    }
+
+    @Test fun draggingPastAStopAndReversingUsesNetTravel() {
         val stops = PaperStops(764.dp, 48.dp)
-        assertEquals(.56f, stops.release(0f, 42.dp, 0f), 0f)
+        assertEquals(.16f, stops.release(0f, 42.dp, 0f), 0f)
+        assertEquals(.34f, stops.release(.16f, 65.dp, 0f), 0f)
         assertEquals(.94f, stops.release(.56f, 16.dp, -920f), 0f)
         assertEquals(.56f, stops.release(.94f, (-60).dp, 160f), 0f)
-        assertEquals(0f, stops.release(.56f, (-90).dp, 20f), 0f)
+        assertEquals(.34f, stops.release(.56f, (-90).dp, 20f), 0f)
+        assertEquals(0f, stops.release(.56f, (-330).dp, 20f), 0f)
         assertEquals(.56f, stops.release(.56f, 2.dp, -900f), 0f)
+    }
+
+    @Test fun anInstructionIsOnlyAnEditorProjectionIncludingDuringComposition() {
+        val doc = Paper(text = "甲乙", selection = 1, title = "短文")
+        val waiting = PromptLine(1, "@", doc)
+        val typed = EditorEdit("甲接一句乙", 4, 1, 0, 3, composing = true, pasted = false)
+        val line = requireNotNull(waiting.editWithin(typed))
+        assertEquals(typed.text, line.project(doc).text)
+        assertEquals(typed.selection, line.project(doc).selection)
+        assertEquals("甲乙", doc.text)
+        assertFalse(deskJson.encodeToString(doc).contains("接一句"))
+        assertEquals("甲乙", line.project(doc.copy(id = "another")).text)
+        assertNull(line.editWithin(typed.copy(start = 0)))
+        assertNull(line.editWithin(typed.copy(text = "丙接一句乙", count = 0)))
+    }
+
+    @Test fun aPredictedIntentNeverGrantsPermissionToSchedule() {
+        val paper = Paper(text = "明天早上八点提醒我去拿快递。")
+        val decision = MindDecision(MindAction.ANSWER, MindIntent.SCHEDULE, true, "", "", paperId = paper.id, approvedInstruction = true)
+        val call = Call(paper, decision, paper.text, submitted = true)
+        assertTrue(call.directCommand)
+        for (request in listOf(call.copy(submitted = false), call.copy(chat = true), call.copy(start = 0),
+            call.copy(instruction = "讨论"), call.copy(parentId = "reply"), call.copy(decision = decision.copy(explicit = false)),
+            call.copy(decision = decision.copy(approvedInstruction = false)))) {
+            assertFalse(request.directCommand)
+        }
     }
 
     @Test fun aQuestionCanOverrideSourcesButNeverPrivacyOrConsent() {
         val defaults = PaperOptions(quiet = true, contextLocal = false, contextBook = false)
         val scope = ReferenceScope(PaperOptions(contextHistory = false, automaticSend = true))
         assertEquals(defaults.copy(contextLocal = true, contextBook = true, contextHistory = false), scope.applyTo(defaults))
+    }
+
+    @Test fun restoringAnInterruptedAnswerNeverReplaysItOrDropsTheAcceptedText() {
+        val interrupted = Reply(anchor = 2, text = "只到这里", streaming = true, sequence = 3)
+        val accepted = Reply(anchor = 0, text = "月光", accepted = true)
+        val paper = Paper(text = "月光", selection = 2, revision = 12, replies = listOf(accepted, interrupted))
+        val result = paper.stoppedOnLoad()
+        assertEquals(paper.copy(replies = result.replies), result)
+        assertEquals(accepted, result.replies.first())
+        assertFalse(result.replies.last().streaming)
+        assertTrue(result.replies.last().error.isNotEmpty())
+        assertEquals(interrupted.text, result.replies.last().text)
+        assertSame(result, result.stoppedOnLoad())
+    }
+
+    @Test fun aPendingQuestionKeepsFullSourceIdentityIncludingVisionPermission() {
+        val item = SelectedSource("abcdef123456-A", 2, "digest", false)
+        val set = setOf(item)
+        val call = Call(Paper(), MindDecision(MindAction.ANSWER, MindIntent.DISCUSS, true, "", ""),
+            "这一段写了什么？", references = set).copy(fromComposer = true, once = false)
+        assertEquals(set, call.references)
+        assertNotEquals(emptySet<SelectedSource>(), call.references)
+        for (changed in listOf(item.copy(id = "abcdef123456-B"), item.copy(vision = true),
+            item.copy(version = 3), item.copy(fingerprint = "changed"))) assertNotEquals(setOf(changed), call.references)
     }
 
     @Test fun typingFoldsTheAnswerWithoutAcceptingItOrLosingLateText() {

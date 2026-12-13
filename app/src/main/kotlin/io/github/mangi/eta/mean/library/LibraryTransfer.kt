@@ -43,6 +43,11 @@ import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
+private class TransferDraft {
+    var importing by mutableStateOf<ImportType?>(null)
+    var saving by mutableStateOf(false)
+}
+
 @Composable
 internal fun LibraryTransfer(
     library: PaperLibrary,
@@ -56,10 +61,10 @@ internal fun LibraryTransfer(
     var active by remember { mutableStateOf<Job?>(null) }
     var pass by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("") }
-    var importType by rememberSaveable { mutableStateOf(ImportType.MEAN) }
+    val request = rememberCollectionDraft("library-transfer") { TransferDraft() }
     var preview by remember { mutableStateOf<ImportPreview?>(null) }
     var committing by remember { mutableStateOf(false) }
-    var backup by remember { mutableStateOf(false) }
+    var backup by rememberSaveable { mutableStateOf(false) }
     DisposableEffect(Unit) {
         onDispose {
             val pending = preview
@@ -68,9 +73,9 @@ internal fun LibraryTransfer(
             }
         }
     }
-    fun transfer(uri: Uri, importing: Boolean) {
+    fun transfer(uri: Uri, importing: Boolean, formatIn: ImportType = ImportType.MEAN) {
         if (active != null) return
-        val formatIn = importType
+        if (uri.scheme != "content") { status = "无法访问这个位置，请用系统文件选择器重试。"; return }
         val encrypted = !importing || formatIn == ImportType.MEAN
         if (encrypted && pass.length < 8) {
             status = "请重新输入备份口令，再选择文件。"
@@ -106,22 +111,30 @@ internal fun LibraryTransfer(
         }
     }
     val saveBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) {
-        if (it != null) transfer(it, false)
+        val expected = request.saving
+        request.saving = false
+        if (it != null && expected) transfer(it, false)
+        else if (it != null) status = "保存操作已失效，请重新选择位置。"
     }
     val openFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
-        if (it != null) transfer(it, true)
+        val type = request.importing
+        request.importing = null
+        if (it != null && type != null) transfer(it, true, type)
+        else if (it != null) status = "导入操作已失效，请重新选择文件。"
     }
     fun selectFile(type: ImportType) {
-        importType = type
+        if (request.importing != null || request.saving) return
+        request.importing = type
         status = ""
         runCatching { openFile.launch(arrayOf("*/*")) }
-            .onFailure { status = "无法打开文件选择器，请检查系统文件管理器。" }
+            .onFailure { request.importing = null; status = "无法打开文件选择器，请检查系统文件管理器。" }
     }
     fun leave() {
         if (committing) return
         val staged = preview
         when {
             active != null -> active?.cancel()
+            request.importing != null || request.saving -> { request.importing = null; request.saving = false; pass = "" }
             staged != null -> {
                 preview = null
                 kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch { staged.discard() }
@@ -138,12 +151,13 @@ internal fun LibraryTransfer(
             if (status.isNotBlank()) CollectionStatus(status)
             when {
                 active != null -> if (!committing) LibraryRow { LibraryAction("取消") { active?.cancel() } }
+                request.importing != null || request.saving -> CollectionStatus("等待系统文件选择器…")
                 staged != null -> PreferenceGroupItem(true, true) {
                     LibraryNote("${staged.count} 篇文稿 · ${staged.attachments} 份附件 · ${staged.conflicts} 篇同编号")
                     LibraryNote("已有编号的整篇文稿及附件会跳过，包括回收站中的内容。恢复的附件默认不选中。")
                     LibraryRow {
                         LibraryAction("取消") { leave() }
-                        LibraryAction("导入新文稿", true) {
+                        if (staged.count > staged.conflicts) LibraryAction("导入新文稿", true) {
                             if (!committing) {
                                 committing = true
                                 status = "正在导入…"
@@ -203,8 +217,8 @@ internal fun LibraryTransfer(
                     )
                     LibraryRow {
                         LibraryAction("加密导出", pass.length >= 8) {
-                            if (pass.length >= 8) runCatching { saveBackup.launch("Mean-${LocalDate.now()}.mean") }
-                                .onFailure { status = "无法选择保存位置，请检查系统文件管理器。" }
+                            if (pass.length >= 8) runCatching { request.saving = true; saveBackup.launch("Mean-${LocalDate.now()}.mean") }
+                                .onFailure { request.saving = false; status = "无法选择保存位置，请检查系统文件管理器。" }
                             else status = "口令至少需要 8 位。"
                         }
                         LibraryAction("恢复备份") {

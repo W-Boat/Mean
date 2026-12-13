@@ -9,7 +9,15 @@ internal data class PaperJournal(
     val head: Paper,
     val undo: List<PreviousPaper> = emptyList(),
     val trashedAt: Long = 0,
+    val archived: Boolean = false,
 ) {
+    fun atRevision(revision: Long): Paper? {
+        if (trashedAt != 0L) return null
+        if (head.revision == revision) return head.interrupted()
+        val index = undo.indexOfFirst { it.old.revision == revision }
+        return if (index < 0) null else version(index + 1).interrupted()
+    }
+
     fun version(index: Int): Paper {
         require(index in 0..undo.size)
         var current = head
@@ -47,7 +55,7 @@ internal data class PaperJournal(
                 add(item)
             }
         }
-        return PaperJournal(next, history)
+        return copy(head = next, undo = history)
     }
 
     fun validate() {
@@ -87,8 +95,10 @@ internal data class PreviousPaper(
         origins = if (sameOrigins) newer.origins else old.origins,
     )
 
-    fun cost(): Long = insert.length.toLong() + old.blocks.size * 80L + old.origins.size * 48L +
-        old.replies.sumOf { it.text.length.toLong() + it.question.length + it.details.length + 256 }
+    fun cost(): Long = insert.length.toLong() + old.blocks.size * 80L + old.origins.sumOf {
+        96L + it.source.length + it.adoptionId.length + it.originalText.length + it.fingerprint.length + it.originalMarks.size * 64L
+    } +
+        old.replies.sumOf { it.text.length.toLong() + it.question.length + it.details.length + it.quickAnswer.length + 256 }
 
     companion object {
         fun between(older: Paper, newer: Paper): PreviousPaper {
@@ -131,7 +141,7 @@ internal fun Paper.label(): String = title.ifBlank {
     text.lineSequence().map { it.trim().trimStart('#', ' ') }.firstOrNull { it.isNotBlank() }
         ?: replies.firstOrNull()?.question?.takeIf { it.isNotBlank() }
         ?: if (chapter > 0) "第 $chapter 章" else "未命名文稿"
-}.take(72)
+}.clipped(72)
 
 internal fun Paper.authorText(): String {
     if (origins.isEmpty()) return text

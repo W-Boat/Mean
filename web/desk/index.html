@@ -87,13 +87,13 @@
       </main>
       <aside id="conversation" aria-label="手机对话" hidden>
         <div class="row space chat-head"><h2>对话</h2><div class="row"><button id="clear-chat">清空</button><button data-close-panel class="icon" aria-label="收起对话"><svg><use href="#s-close"/></svg><span class="small-only">收起</span></button></div></div>
-        <div id="thread" role="log" aria-label="本次对话"></div>
+        <div id="thread" role="log" aria-label="本稿对话" tabindex="0"></div>
         <div class="composer">
-          <label id="context-label"><input type="checkbox" id="context"><span>带上当前手机文稿</span><span id="context-title"></span></label>
+          <label id="context-label"><input type="checkbox" id="context"><span>本次引用手机稿</span><span id="context-title"></span></label>
           <div class="prompt"><textarea id="question" maxlength="4000" rows="3" placeholder="向手机上的伙伴提问…" aria-label="提问" enterkeyhint="send" autocomplete="off" spellcheck="false"></textarea>
             <div class="row space"><small>Enter 发送 · Shift + Enter 换行</small><button class="primary icon" id="send" aria-label="发送"><svg><use href="#s-send"/></svg><span class="small-only">发送</span></button></div>
           </div>
-          <p id="chat-note">问题和近期对话由手机处理，模型密钥留在手机上。</p>
+          <p id="chat-note">问题、勾选的引用和本稿近期对话会交给手机上的模型，可能产生费用。</p>
         </div>
       </aside>
     </div>
@@ -107,14 +107,16 @@
       <a class="accent" href="../index.html#desktop" target="_blank" rel="noopener noreferrer">查看配对方法 ↗</a>
     </section>
     <section id="pairing" hidden>
-      <p>核对手机上的书桌地址，只在可信网络输入配对码。配对码 3 分钟内有效，最多尝试 5 次。</p>
+      <p>只在可信网络配对。先逐位核对浏览器证书与手机显示的 SHA-256 指纹。看不到或不一致时立即停止，不要安装根证书。</p>
+      <p>配对码 3 分钟内有效，连续输错 5 次后需在手机重新开启连接。</p>
       <label for="code">手机上的 8 位配对码</label>
       <input id="code" type="text" inputmode="numeric" maxlength="8" pattern="[0-9]{8}" autocomplete="off" placeholder="00000000" spellcheck="false">
       <p id="pair-info" role="alert"></p><button id="pair" class="primary wide">配对</button>
     </section>
     <section id="paired" hidden>
-      <p>本次连接仅在当前页面有效。15 分钟没有请求，或手机服务启动满 1 小时，连接会结束。断开后会清除手机文稿和对话，已另存的本地副本会保留。</p>
       <p id="sharing"></p>
+      <p id="expiry" role="status"></p>
+      <p>断开后清除本页的手机原稿和对话。已另存的副本和下载的文件仍在电脑上。</p>
       <button class="wide danger" id="disconnect">断开并清除手机内容</button>
     </section>
   </dialog>
@@ -129,6 +131,7 @@
       <ol id="order"></ol>
     </fieldset>
     <div class="export-actions">
+      <small>导出文件未加密。分享前请核对篇目和附带的回答。</small>
       <p id="export-info" role="status"></p><progress id="progress" value="0" max="1" hidden aria-label="导出进度"></progress>
       <div class="row"><button id="generate" class="primary wide">生成文件</button><button id="cancel-export" hidden>取消</button><a id="download" class="button primary wide" hidden download>下载</a></div>
     </div>

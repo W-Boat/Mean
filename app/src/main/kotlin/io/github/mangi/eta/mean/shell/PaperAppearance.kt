@@ -17,31 +17,30 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import io.github.mangi.eta.mean.editor.paperInsetPx
 import kotlin.math.roundToInt
 import top.yukonga.miuix.kmp.basic.Slider
 
@@ -64,6 +63,7 @@ internal fun resolvePaperTypeface(family: String, serif: Boolean): Typeface = wh
 }
 
 private val paperNames = listOf("跟随系统", "纸白", "雾白", "墨黑", "纯黑", "茶夜", "青纸", "暖纸")
+internal val paperSamples = listOf(1, 7, 2, 6, 5, 3, 4, 0)
 internal fun paperName(theme: Int) = paperNames.getOrNull(theme) ?: paperNames[1]
 
 private fun PaperOptions.faceName() = when {
@@ -74,7 +74,17 @@ private fun PaperOptions.faceName() = when {
 }
 
 private enum class AppearancePage(val title: String) {
-    PAPER("纸张与排版"), FONT("正文字体"), PARAGRAPH("页边距与段落"), READ("全屏预览"),
+    PAPER("纸张与排版"), FONT("正文字体"), PARAGRAPH("页边距与段落"), READ("全屏试读"),
+}
+
+// Save only the slider values, never a stale copy of privacy, network or other settings.
+internal fun PaperOptions.measurements() = listOf(font, spacing, margins, gap, indent.toFloat())
+
+internal fun PaperOptions.withMeasurements(values: List<Float>): PaperOptions {
+    if (values.size != 5 || values.any { !it.isFinite() }) return this
+    return copy(font = values[0].coerceIn(13f, 36f), spacing = values[1].coerceIn(1.1f, 2.5f),
+        margins = values[2].coerceIn(12f, 54f), gap = values[3].coerceIn(0f, 36f),
+        indent = values[4].roundToInt().coerceIn(0, 4))
 }
 
 @Composable
@@ -84,10 +94,18 @@ internal fun PaperAppearance(desk: Desk, close: () -> Unit) {
     val holder = rememberSaveableStateHolder()
     val focus = LocalFocusManager.current
     val saved = desk.options
-    // The local draft only lives for the current drag. Never queue vault writes on every tick.
-    var draft by remember(saved) { mutableStateOf(saved) }
+    var pending by rememberSaveable { mutableStateOf<FloatArray?>(null) }
+    val draft = pending?.let { saved.withMeasurements(it.asList()) } ?: saved
+    val haptic = LocalHapticFeedback.current
+    fun adjust(next: PaperOptions) {
+        pending = next.takeUnless { it == saved }?.measurements()?.toFloatArray()
+    }
     fun commit() {
-        if (saved == desk.options && draft != saved) desk.configure(draft)
+        val values = pending ?: return
+        val current = desk.options
+        val next = current.withMeasurements(values.asList())
+        pending = null
+        if (current != next) desk.configure(next)
     }
     fun back() {
         focus.clearFocus()
@@ -103,21 +121,19 @@ internal fun PaperAppearance(desk: Desk, close: () -> Unit) {
         page = AppearancePage.READ
     }
     BackHandler(page != AppearancePage.PAPER, ::back)
-    if (page == AppearancePage.READ) {
-        ReadingSample(draft, ::back)
-        return
-    }
     holder.SaveableStateProvider(page.name) {
+        if (page == AppearancePage.READ) {
+            ReadingSample(draft, ::back)
+            return@SaveableStateProvider
+        }
         SettingsFrame(page.title, ::back) {
             AppearanceControls(draft, ::preview) {
                 if (page == AppearancePage.PAPER) {
                     SettingsGroup("纸色") {
-                        Column(Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) {
-                            Palette(draft.theme) { id ->
-                                if (draft.theme != id) desk.configure(desk.options.copy(theme = id))
-                            }
-                            MorePapers(draft.theme) { id ->
-                                if (draft.theme != id) desk.configure(desk.options.copy(theme = id))
+                        Palette(draft) { id ->
+                            if (desk.options.theme != id) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                desk.configure(desk.options.copy(theme = id))
                             }
                         }
                     }
@@ -127,32 +143,37 @@ internal fun PaperAppearance(desk: Desk, close: () -> Unit) {
                         SettingsGroup("正文") {
                             SettingRow("正文字体", draft.faceName()) { page = AppearancePage.FONT }
                             MeasureSlider("字号", draft.font, 13f..36f, 1f, "${draft.font.roundToInt()} sp", ::commit) {
-                                draft = draft.copy(font = it)
+                                adjust(draft.copy(font = it))
                             }
                             MeasureSlider("行高", draft.spacing, 1.1f..2.5f, .05f, "%.2f".format(draft.spacing), ::commit) {
-                                draft = draft.copy(spacing = it)
+                                adjust(draft.copy(spacing = it))
                             }
                             SettingRow("页边距与段落", "${draft.margins.toInt()} dp") { page = AppearancePage.PARAGRAPH }
                         }
                         SettingsGroup("纸面") {
                             Flag("显示文稿栏", draft.paperHeader) { desk.configure(desk.options.copy(paperHeader = it)) }
+                            SettingsHint("显示文稿名与字数。关闭后，提起纸边仍可查看。")
                         }
                     }
                     AppearancePage.PARAGRAPH -> SettingsGroup("段落") {
                         MeasureSlider("页边距", draft.margins, 12f..54f, 2f, "${draft.margins.toInt()} dp", ::commit) {
-                            draft = draft.copy(margins = it)
+                            adjust(draft.copy(margins = it))
                         }
                         MeasureSlider("段间距", draft.gap, 0f..36f, 2f, "${draft.gap.toInt()} dp", ::commit) {
-                            draft = draft.copy(gap = it)
+                            adjust(draft.copy(gap = it))
                         }
                         MeasureSlider("首行缩进", draft.indent.toFloat(), 0f..4f, 1f, "${draft.indent} 字", ::commit) {
-                            draft = draft.copy(indent = it.roundToInt())
+                            adjust(draft.copy(indent = it.roundToInt()))
                         }
                     }
                     AppearancePage.FONT -> FontChoices(desk)
                     AppearancePage.READ -> Unit
                 }
-                Action("全屏预览", Modifier.fillMaxWidth().padding(top = 12.dp), chosen = true, click = ::preview)
+                if (draft != saved) {
+                    Action("应用排版", Modifier.fillMaxWidth(), chosen = true, click = ::commit)
+                    Action("还原未应用的调整", Modifier.fillMaxWidth()) { pending = null }
+                }
+                Action("全屏试读", Modifier.fillMaxWidth().padding(top = 12.dp), chosen = true, click = ::preview)
             }
         }
     }
@@ -161,16 +182,15 @@ internal fun PaperAppearance(desk: Desk, close: () -> Unit) {
 /** Keep the text near the sliders. In landscape or under the IME it scrolls with the controls. */
 @Composable
 private fun AppearanceControls(draft: PaperOptions, preview: () -> Unit, controls: @Composable ColumnScope.() -> Unit) {
-    BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 13.dp).padding(top = 8.dp)) {
-        val pinSample = maxHeight >= 460.dp
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val pinSample = maxHeight >= 440.dp && LocalDensity.current.fontScale <= 1.5f
         Column(Modifier.fillMaxSize()) {
             if (pinSample) {
                 SampleCard(draft, preview)
-                Spacer(Modifier.height(8.dp))
             }
             Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
                 if (!pinSample) SampleCard(draft, preview)
-                controls()
+                Column(Modifier.padding(horizontal = 8.dp), content = controls)
             }
         }
     }
@@ -207,9 +227,13 @@ private fun FontChoices(desk: Desk) {
     var extra by rememberSaveable { mutableStateOf(custom.isNotEmpty()) }
     var name by rememberSaveable(p.family) { mutableStateOf(custom) }
     val focus = LocalFocusManager.current
+    val haptic = LocalHapticFeedback.current
     fun apply(family: String, serif: Boolean) {
         focus.clearFocus()
-        if (p.family != family || p.serif != serif) desk.configure(desk.options.copy(family = family, serif = serif))
+        if (p.family != family || p.serif != serif) {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            desk.configure(desk.options.copy(family = family, serif = serif))
+        }
     }
     SettingsGroup("本机字体") {
         Column(Modifier.fillMaxWidth().selectableGroup()) {
@@ -283,53 +307,45 @@ private fun CheckMark(color: Color) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Palette(selected: Int, choose: (Int) -> Unit) {
+private fun Palette(p: PaperOptions, choose: (Int) -> Unit) {
     val systemDark = isSystemInDarkTheme()
-    val colors = Ink.current
-    val shape = RoundedCornerShape(13.dp)
-    BoxWithConstraints(Modifier.fillMaxWidth().selectableGroup()) {
-        val minimum = maxOf(48.dp, 26.dp * LocalDensity.current.fontScale)
+    val face = remember(p.family, p.serif) { resolvePaperTypeface(p.family, p.serif) }
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+        val minimum = 86.dp * LocalDensity.current.fontScale + 34.dp
         val columns = when {
-            maxWidth >= minimum * 6 + 20.dp -> 6
-            maxWidth >= minimum * 3 + 8.dp -> 3
-            else -> 2
+            maxWidth >= minimum * 4 + 24.dp -> 4
+            maxWidth >= minimum * 2 + 8.dp -> 2
+            else -> 1
         }
-        FlowRow(Modifier.fillMaxWidth(), maxItemsInEachRow = columns, horizontalArrangement = Arrangement.SpaceBetween,
-            verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (id in listOf(1, 7, 2, 6, 5, 3)) {
-                val sample = inks(id, systemDark)
-                val active = id == selected
-                Column(Modifier.widthIn(min = 48.dp).clip(shape)
-                    .selectable(active, role = Role.RadioButton) { choose(id) }.padding(vertical = 6.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(Modifier.size(48.dp).background(sample.paper, shape)
-                        .border(if (active) 1.6.dp else .8.dp, if (active) sample.accent else colors.line, shape),
-                        contentAlignment = Alignment.Center) {
-                        if (active) CheckMark(sample.accent)
-                        else BasicText("文", modifier = Modifier.clearAndSetSemantics { },
-                            style = TextStyle(color = if (sample.dark) sample.ink else sample.muted,
-                                fontSize = 18.sp, fontFamily = FontFamily.Serif))
+        Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (row in paperSamples.chunked(columns)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (id in row) key(id) {
+                        val sample = inks(id, systemDark)
+                        val active = id == p.theme
+                        Column(Modifier.weight(1f).heightIn(min = 64.dp).background(sample.paper)
+                            .border(if (active) 2.dp else 1.dp, if (active) sample.accent else sample.line)
+                            .testTag("mean_paper_sample_$id").selectable(active, role = Role.RadioButton) { choose(id) }
+                            .padding(horizontal = 10.dp, vertical = 7.dp)) {
+                            Row(Modifier.fillMaxWidth().heightIn(min = 22.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Label(paperName(id), Modifier.weight(1f), size = 14, color = sample.ink, strong = active)
+                                if (active) CheckMark(sample.accent)
+                            }
+                            AndroidView(factory = { context -> TextView(context).apply {
+                                includeFontPadding = false
+                                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+                                text = "渡口的灯。"
+                            } }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp).clearAndSetSemantics { },
+                                update = { view ->
+                                    if (view.typeface != face) view.typeface = face
+                                    if (view.currentTextColor != sample.ink.toArgb()) view.setTextColor(sample.ink.toArgb())
+                                })
+                        }
                     }
-                    Label(paperName(id), Modifier.padding(top = 6.dp), size = 13,
-                        color = if (active) colors.accent else colors.muted, strong = active)
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun MorePapers(selected: Int, choose: (Int) -> Unit) {
-    var extra by rememberSaveable { mutableStateOf(false) }
-    if (selected == 0 || selected == 4 || extra) {
-        Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.SpaceEvenly) {
-            PaperChoice("跟随系统", selected == 0) { choose(0) }
-            PaperChoice("纯黑", selected == 4) { choose(4) }
-        }
-    } else {
-        Action("更多纸色", Modifier.fillMaxWidth()) { extra = true }
     }
 }
 
@@ -345,24 +361,35 @@ private val ferry = listOf(
 )
 
 @Composable
+private fun SampleColumn(p: PaperOptions, modifier: Modifier, content: @Composable ColumnScope.(Int) -> Unit) {
+    BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
+        val density = LocalDensity.current
+        val size = with(density) { p.font.sp.toPx() }
+        val edge = paperInsetPx(constraints.maxWidth, size, p.margins, density.density)
+        val indent = minOf(size * p.indent, (constraints.maxWidth - 2 * edge) * .36f).roundToInt()
+        Column(Modifier.fillMaxWidth().padding(horizontal = with(density) { edge.toDp() }),
+            verticalArrangement = Arrangement.Center) { content(indent) }
+    }
+}
+
+@Composable
 private fun SampleCard(p: PaperOptions, preview: () -> Unit) {
     val colors = Ink.current
-    val shape = RoundedCornerShape(19.dp)
     // Only show complete lines in the pinned swatch. The expanded preview keeps all paragraphs.
     val line = with(LocalDensity.current) { p.font.sp.toDp() * maxOf(1.5f, p.spacing) }
     val titleHeight = with(LocalDensity.current) { (p.font + 4f).sp.toDp() * 1.6f + 8.dp }
     val pair = line * 2 + p.gap.dp
-    Column(Modifier.fillMaxWidth().height(maxOf(188.dp, line + 38.dp)).clip(shape).background(colors.paper)
-        .border(1.dp, colors.line, shape).clickable(role = Role.Button, onClickLabel = "全屏预览", onClick = preview)
-        .padding(horizontal = p.margins.dp, vertical = 14.dp), verticalArrangement = Arrangement.Center) {
+    SampleColumn(p, Modifier.fillMaxWidth().height(maxOf(180.dp, line + 38.dp)).background(colors.paper)
+        .testTag("mean_reading_sample").clickable(role = Role.Button, onClickLabel = "全屏试读", onClick = preview)
+        .padding(vertical = 12.dp)) { indent ->
         if (titleHeight + pair <= 150.dp) {
             SampleText("渡口", p, title = true, compact = true)
             Spacer(Modifier.height(8.dp))
         }
-        SampleText(ferry[0], p, compact = true)
+        SampleText(ferry[0], p, indent = indent, compact = true)
         if (pair <= 150.dp) {
             Spacer(Modifier.height(p.gap.dp))
-            SampleText("父亲站在栈桥尽头。", p, compact = true)
+            SampleText("父亲站在栈桥尽头。", p, indent = indent, compact = true)
         }
     }
 }
@@ -371,14 +398,13 @@ private fun SampleCard(p: PaperOptions, preview: () -> Unit) {
 private fun ReadingSample(p: PaperOptions, back: () -> Unit) {
     val colors = Ink.current
     Column(Modifier.fillMaxSize().background(colors.paper)) {
-        Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())
-            .clickable(role = Role.Button, onClickLabel = "返回排版", onClick = back)
-            .padding(horizontal = p.margins.dp).padding(top = 30.dp, bottom = 24.dp)) {
+        SampleColumn(p, Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())
+            .padding(top = 24.dp, bottom = 24.dp)) { indent ->
             SampleText("渡口", p, title = true)
             Spacer(Modifier.height(22.dp))
             ferry.forEachIndexed { i, text ->
                 if (i > 0) Spacer(Modifier.height(p.gap.dp))
-                SampleText(text, p)
+                SampleText(text, p, indent = indent)
             }
         }
         Box(Modifier.fillMaxWidth().height(48.dp).semantics { contentDescription = "返回排版" }
@@ -390,7 +416,7 @@ private fun ReadingSample(p: PaperOptions, back: () -> Unit) {
 
 /** Use the same Android text metrics as PaperInput, including the user's named system face. */
 @Composable
-private fun SampleText(value: String, p: PaperOptions, title: Boolean = false, compact: Boolean = false) {
+private fun SampleText(value: String, p: PaperOptions, title: Boolean = false, compact: Boolean = false, indent: Int = 0) {
     val colors = Ink.current
     val face = remember(p.family, p.serif, title) {
         val normal = resolvePaperTypeface(p.family, p.serif)
@@ -398,7 +424,6 @@ private fun SampleText(value: String, p: PaperOptions, title: Boolean = false, c
     }
     val size = p.font + if (title) (if (compact) 4f else 6f) else 0f
     val px = with(LocalDensity.current) { size.sp.toPx() }
-    val indent = if (title) 0 else (px * p.indent).roundToInt()
     val text = remember(value, indent) {
         SpannableString(value).apply {
             if (indent > 0) setSpan(LeadingMarginSpan.Standard(indent, 0), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -414,14 +439,15 @@ private fun SampleText(value: String, p: PaperOptions, title: Boolean = false, c
         } },
         modifier = Modifier.fillMaxWidth(),
         update = { view ->
-            view.gravity = if (title) android.view.Gravity.CENTER_HORIZONTAL else android.view.Gravity.START
-            view.typeface = face
-            view.setTextColor(colors.ink.toArgb())
-            view.setTextSize(TypedValue.COMPLEX_UNIT_PX, px)
+            val gravity = if (title) android.view.Gravity.CENTER_HORIZONTAL else android.view.Gravity.START
+            if (view.gravity != gravity) view.gravity = gravity
+            if (view.typeface != face) view.typeface = face
+            if (view.currentTextColor != colors.ink.toArgb()) view.setTextColor(colors.ink.toArgb())
+            if (view.textSize != px) view.setTextSize(TypedValue.COMPLEX_UNIT_PX, px)
             val extra = (px * (if (title) 1.5f else p.spacing) - view.paint.fontSpacing).coerceAtLeast(0f)
-            view.setLineSpacing(extra, 1f)
+            if (view.lineSpacingExtra != extra) view.setLineSpacing(extra, 1f)
             val inset = (extra / 2).roundToInt()
-            view.setPadding(0, inset, 0, inset)
+            if (view.paddingTop != inset || view.paddingBottom != inset) view.setPadding(0, inset, 0, inset)
             if (view.tag !== text) {
                 view.text = text
                 view.tag = text

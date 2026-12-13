@@ -13,6 +13,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -64,6 +66,8 @@ internal enum class ToolIcon(val geometry: String) {
     COLOR("M12 3C1 3 0 20 12 21Q15 21 14 18Q13 15 17 15Q22 15 21 10Q19 3 12 3M7 10H7.1M10 7H10.1M15 8H15.1M7 14H7.1"),
     FORMAT("M2 5H22V19H2ZM6 15V9L9 13L12 9V15M17 9V15M15 13L17 15L19 13"),
     SELECT("M4 8V4H8M16 4H20V8M20 16V20H16M8 20H4V16M8 12H16"),
+    LEFT("M20 12H4M11 5L4 12L11 19"), RIGHT("M4 12H20M13 5L20 12L13 19"),
+    UP("M12 20V4M5 11L12 4L19 11"), DOWN("M12 4V20M5 13L12 20L19 13"),
 }
 
 @Composable
@@ -90,9 +94,10 @@ internal fun ToolButton(
     val tint = if (active || down || focused) Color(style.accent) else ink.copy(alpha = .73f)
     Box(modifier.semantics { contentDescription = label }
         .combinedClickable(interactionSource = source, indication = null, role = Role.Button,
-            onLongClickLabel = "显示名称", onLongClick = { onHint(label) }, onClick = action)
+            onLongClickLabel = "查看用法", onLongClick = { onHint(label) }, onClick = action)
         .drawBehind {
             if (strength > 0f) drawRoundRect(ink.copy(alpha = .105f * strength), cornerRadius = CornerRadius(11.dp.toPx()))
+            if (focused) drawRoundRect(ink, cornerRadius = CornerRadius(11.dp.toPx()), style = Stroke(2.dp.toPx()))
         }, contentAlignment = Alignment.Center) {
         Box(Modifier.graphicsLayer {
             val s = if (style.reduceMotion || focused && !down) 1f else 1f - .05f * strength
@@ -107,7 +112,22 @@ internal enum class ToolPage(val label: String, val icon: ToolIcon) {
     SYMBOLS("标点与符号", ToolIcon.MORE), CURSOR("移动光标", ToolIcon.CURSOR), SELECTION("选中文字", ToolIcon.SELECT),
 }
 
-internal data class FormatFace(val tool: Tool, val mark: String, val glyph: ToolIcon? = null, val letter: String = "")
+internal data class FormatFace(val tool: Tool, val mark: String, val glyph: ToolIcon? = null, val letter: String = "") {
+    val hint get() = when (tool) {
+        Tool.BLOCK_MATH -> "独立公式　用 $$ 包围公式行"
+        Tool.MATH -> "行内公式　$│$"
+        Tool.CENTER -> "居中　<center>│</center>"
+        Tool.COLOR -> "文字颜色　<span style=…>│</span>"
+        Tool.TABLE -> "表格　插入两列 Markdown 表格"
+        Tool.WIDTH -> "图片宽度　<img width=\"80%\" />"
+        Tool.UNDERLINE -> "下划线　<u>│</u>"
+        Tool.CODE -> "代码块　用三反引号围住选区"
+        Tool.STRIKE -> "删除线　~~│~~"
+        Tool.HEADING, Tool.HEADING2, Tool.HEADING3, Tool.CITE, Tool.LIST, Tool.BULLET, Tool.NUMBERED, Tool.TASK, Tool.DONE ->
+            "${tool.title}　行首插入 $mark"
+        else -> "${tool.title}　$mark"
+    }
+}
 
 internal val formatFaces = listOf(
     FormatFace(Tool.BOLD, "**│**", letter = "B"), FormatFace(Tool.ITALIC, "*│*", letter = "I"),
@@ -125,18 +145,28 @@ internal val formatFaces = listOf(
 
 @Composable
 private fun FormatKey(face: FormatFace, color: Color) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (face.glyph != null) ToolGlyph(face.glyph, color, 18)
-        if (face.letter.isNotEmpty()) BasicText(face.letter, style = TextStyle(fontSize = 18.sp,
-            fontWeight = FontWeight.Bold, color = color, fontStyle = if (face.tool == Tool.ITALIC) FontStyle.Italic else FontStyle.Normal))
-        val size = when {
-            face.letter.isEmpty() && face.glyph == null -> 18
-            face.mark.length >= 5 -> 11
-            else -> 13
-        }
-        BasicText(face.mark, maxLines = 2, style = TextStyle(fontSize = size.sp, lineHeight = (size + 2).sp,
-            color = color, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center))
+    val sample = when (face.tool) {
+        Tool.HEADING -> "大标题"
+        Tool.HEADING2 -> "小标题"
+        Tool.HEADING3 -> "副标题"
+        Tool.WIDTH -> "图宽"
+        Tool.BULLET -> "• 列表"
+        Tool.MATH -> "行内式"
+        Tool.BLOCK_MATH -> "公式块"
+        Tool.CODE -> "代码块"
+        else -> null
     }
+    if (sample == null && face.glyph != null) return ToolGlyph(face.glyph, color)
+    val size = when (face.tool) {
+        Tool.HEADING -> 18
+        Tool.HEADING2 -> 16
+        Tool.HEADING3 -> 14
+        else -> if (sample != null) 14 else 20
+    }
+    BasicText(sample ?: face.letter.ifBlank { face.mark }, maxLines = 1,
+        style = TextStyle(fontSize = size.sp, color = color,
+            fontWeight = if (face.letter.isNotEmpty()) FontWeight.Bold else FontWeight.Medium,
+            fontStyle = if (face.tool == Tool.ITALIC) FontStyle.Italic else FontStyle.Normal))
 }
 
 private enum class CaretAction(val label: String) {
@@ -147,6 +177,7 @@ private enum class CaretAction(val label: String) {
 }
 
 private fun PaperInput.moveCaret(action: CaretAction) {
+    if (busy) return
     val text = editableText
     if (BaseInputConnection.getComposingSpanStart(text) >= 0) return
     val at = Caret(selectionStart, selectionEnd).bounded(length())
@@ -166,7 +197,7 @@ private fun PaperInput.moveCaret(action: CaretAction) {
         CaretAction.ALL -> place(Caret(0, length()))
         CaretAction.LINE -> place(Caret(start, end))
         CaretAction.CLEAR -> place(Caret(at.end))
-        CaretAction.ENTER -> put("\n")
+        CaretAction.ENTER -> useShortcut(Shortcut(Tool.BREAK))
         CaretAction.DELETE -> deleteBackward()
         CaretAction.COPY -> if (at.left != at.right) onTextContextMenuItem(android.R.id.copy)
         CaretAction.CUT -> if (at.left != at.right) onTextContextMenuItem(android.R.id.cut)
@@ -177,6 +208,39 @@ private fun PaperInput.moveCaret(action: CaretAction) {
 
 private data class PanelKey(val name: String, val label: String, val face: FormatFace? = null,
     val tag: String = name, val action: () -> Unit)
+
+private val directions = mapOf(CaretAction.UP to ToolIcon.UP, CaretAction.LEFT to ToolIcon.LEFT,
+    CaretAction.RIGHT to ToolIcon.RIGHT, CaretAction.DOWN to ToolIcon.DOWN)
+
+/** Keep the four directions in the same spatial relationship even when type scales or wraps. */
+@Composable
+private fun CursorPad(style: PaperStyle, controller: EditorController, dock: ShortcutDock, hint: (String) -> Unit) {
+    val rows = remember {
+        listOf(listOf(CaretAction.START, CaretAction.UP, CaretAction.END),
+            listOf(CaretAction.LEFT, CaretAction.LINE, CaretAction.RIGHT),
+            listOf(CaretAction.LINE_START, CaretAction.DOWN, CaretAction.LINE_END),
+            listOf(CaretAction.COPY, CaretAction.CUT, CaretAction.PASTE),
+            listOf(CaretAction.ALL, CaretAction.CLEAR, CaretAction.ENTER, CaretAction.DELETE))
+    }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).testTag("mean_shortcut_grid")) {
+        rows.forEachIndexed { index, row ->
+            Row(Modifier.fillMaxWidth().then(if (index != 3) Modifier else Modifier.drawBehind {
+                drawLine(Color(style.ink).copy(alpha = .12f), Offset(16.dp.toPx(), 0f), Offset(size.width - 16.dp.toPx(), 0f))
+            })) {
+                row.forEach { action ->
+                    val icon = directions[action]
+                    ToolButton(action.label, style, Modifier.weight(1f).heightIn(min = 48.dp).testTag("mean_tool_${action.label}"),
+                        active = icon != null, onHint = hint, action = {
+                            controller.target?.takeIf { it.idOfPaper == dock.owner }?.moveCaret(action)
+                        }) { tint ->
+                        if (icon != null) ToolGlyph(icon, tint, 24) else BasicText(action.label,
+                            style = TextStyle(color = tint, fontSize = 14.sp, textAlign = TextAlign.Center))
+                    }
+                }
+            }
+        }
+    }
+}
 
 /** A five-column panel shares one physical area with the keyboard. At reduced heights, render a
  * whole number of rows and snap to the next row, rather than clipping the last line of labels. */
@@ -197,7 +261,7 @@ internal fun ShortcutPanel(
             ToolPage.SYMBOLS -> {
                 punctuationKeys.forEach { builtIn(it, it.symbol) }
                 builtIn(Tool.BREAK)
-                config.pinned.filter { it.tool == null }.forEach { key -> add(PanelKey(key.title, key.symbol) { dispatch(key) }) }
+                config.pinned.filter { it.tool == null }.forEach { key -> add(PanelKey(key.title, key.symbol, tag = "snippet_${key.label}") { dispatch(key) }) }
             }
             ToolPage.PAPER -> {
                 if (onSettings != null) {
@@ -207,11 +271,7 @@ internal fun ShortcutPanel(
                 listOf(Tool.WAKE, Tool.WRITE, Tool.CHAT, Tool.TASKS, Tool.UP, Tool.DOWN, Tool.FOLD,
                     Tool.FOOTNOTE, Tool.RULE, Tool.IMAGE, Tool.LINK, Tool.UNDO, Tool.REDO).forEach { builtIn(it) }
             }
-            ToolPage.CURSOR -> CaretAction.entries.forEach { action ->
-                add(PanelKey(action.label, action.label) {
-                    controller.target?.takeIf { it.idOfPaper == dock.owner }?.moveCaret(action)
-                })
-            }
+            ToolPage.CURSOR -> Unit
             ToolPage.SELECTION -> {
                 selectionActions.forEach { name -> add(PanelKey(name, name) { ask(name) }) }
                 listOf(Tool.BOLD, Tool.ITALIC, Tool.QUOTE, Tool.BOOK, Tool.LINK, Tool.STRIKE, Tool.CITE, Tool.CODE).forEach { builtIn(it) }
@@ -220,7 +280,9 @@ internal fun ShortcutPanel(
     }
     val density = LocalDensity.current
     Column(Modifier.fillMaxSize().testTag("mean_shortcut_menu")) {
-        BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
+        if (page == ToolPage.CURSOR) Box(Modifier.fillMaxWidth().weight(1f)) {
+            CursorPad(style, controller, dock, hint)
+        } else BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
             val columns = when (page) {
                 ToolPage.FORMAT, ToolPage.SYMBOLS -> shortcutColumns(maxWidth.value, density.fontScale)
                 else -> (maxWidth.value / (81 * density.fontScale.coerceAtLeast(1f))).toInt().coerceIn(1, 4)
@@ -231,9 +293,9 @@ internal fun ShortcutPanel(
             if (maxHeight >= 1.dp) LazyVerticalGrid(columns = GridCells.Fixed(columns), state = gridState,
                 flingBehavior = rememberSnapFlingBehavior(lazyGridState = gridState, snapPosition = SnapPosition.Start),
                 modifier = Modifier.fillMaxSize().testTag("mean_shortcut_grid")) {
-                items(keys) { item ->
+                items(keys, key = { it.tag }, contentType = { if (it.face != null) "format" else "label" }) { item ->
                     ToolButton(item.name, style, Modifier.height(cell).testTag("mean_tool_${item.tag}"),
-                        onHint = hint, action = item.action) { tint ->
+                        onHint = { hint(item.face?.hint ?: it) }, action = item.action) { tint ->
                         if (item.face != null) FormatKey(item.face, tint)
                         else BasicText(item.label, maxLines = 2, overflow = TextOverflow.Ellipsis,
                             style = TextStyle(fontSize = if (page == ToolPage.SYMBOLS && item.label.length <= 2) 18.sp else 14.sp,
@@ -247,12 +309,14 @@ internal fun ShortcutPanel(
         }, horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
             for (tab in ToolPage.entries) {
                 if (tab == ToolPage.SELECTION && !selected) continue
-                ToolButton(tab.label, style, Modifier.size(48.dp).testTag("mean_tool_page_${tab.name}")
+                ToolButton(tab.label, style, Modifier.weight(1f).height(48.dp).testTag("mean_tool_page_${tab.name}")
+                    .drawBehind {
+                        if (page == tab) drawLine(Color(style.accent), Offset(center.x - 9.dp.toPx(), 2.dp.toPx()),
+                            Offset(center.x + 9.dp.toPx(), 2.dp.toPx()), 2.dp.toPx(), StrokeCap.Round)
+                    }
                     .semantics { if (page == tab) stateDescription = "已选中" },
-                    active = page == tab, onHint = hint, action = { dock.page = tab }) { tint -> ToolGlyph(tab.icon, tint) }
+                    active = page == tab, onHint = hint, action = { dock.choose(tab) }) { tint -> ToolGlyph(tab.icon, tint) }
             }
-            ToolButton("切回输入法", style, Modifier.size(48.dp), onHint = hint,
-                action = { controller.focus() }) { tint -> ToolGlyph(ToolIcon.KEYBOARD, tint) }
         }
     }
 }

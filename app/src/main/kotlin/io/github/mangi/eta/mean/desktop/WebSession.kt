@@ -13,12 +13,22 @@ internal class WebSession(private val clock: () -> Long) {
     private var tries = 0
     private var token = ""
     private var locked = false
+    private var timeoutAtClose = false
     val code = random.nextInt(100_000_000).toString().padStart(8, '0')
     val paired get() = synchronized(this) { token.isNotEmpty() && !expired() }
     private fun same(a: String, b: String) = MessageDigest.isEqual(a.toByteArray(), b.toByteArray())
 
-    @Synchronized fun expired(): Boolean = locked || clock() - created >= 3_600_000L ||
-        clock() - last >= (if (token.isEmpty()) 180_000L else 900_000L)
+    @Synchronized fun remainingMs(): Long {
+        if (locked) return 0L
+        val idleLimit = if (token.isEmpty()) 180_000L else 900_000L
+        return (minOf(created + 3_600_000L, last + idleLimit) - clock()).coerceAtLeast(0L)
+    }
+
+    @Synchronized fun serviceRemainingMs(): Long = if (locked) 0L else (3_600_000L - (clock() - created)).coerceAtLeast(0L)
+
+    // The UI samples the reason after the socket owner has already erased the token.
+    @Synchronized fun timedOut(): Boolean = if (locked) timeoutAtClose else remainingMs() == 0L
+    @Synchronized fun expired(): Boolean = locked || timedOut()
 
     @Synchronized fun pair(pin: String): String? {
         if (expired() || token.isNotEmpty()) return null
@@ -35,7 +45,11 @@ internal class WebSession(private val clock: () -> Long) {
         last = clock()
         return true
     }
-    @Synchronized fun revoke() { locked = true; token = "" }
+    @Synchronized fun revoke() {
+        if (!locked) timeoutAtClose = timedOut()
+        locked = true
+        token = ""
+    }
 }
 
 internal data class WebRequest(val method: String, val uri: URI, val headers: Map<String, String>, val body: String)

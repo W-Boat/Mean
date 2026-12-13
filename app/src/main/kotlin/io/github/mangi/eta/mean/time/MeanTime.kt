@@ -13,10 +13,12 @@ import io.github.mangi.eta.mean.engine.MeanEngine
 import io.github.mangi.eta.mean.engine.MeanRequest
 import io.github.mangi.eta.mean.engine.MeanSettings
 import io.github.mangi.eta.mean.engine.ModelCatalog
+import io.github.mangi.eta.mean.engine.PermissionGroup
 import io.github.mangi.eta.mean.engine.availableModels
 import io.github.mangi.eta.mean.library.PaperLibrary
 import java.security.MessageDigest
 import java.time.ZoneId
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -81,7 +83,8 @@ internal object MeanTime {
                 }
             }
             changes.value = tasks.toList()
-            if (rearm) schedule.value = MeanNotice.arm(context, tasks.mapNotNull { it.due }.minOrNull())
+            if (rearm) schedule.value = runCatching { MeanNotice.arm(context, tasks.mapNotNull { it.due }.minOrNull()) }
+                .getOrDefault(MeanNotice.Registration.DENIED)
         }
     }
 
@@ -101,14 +104,18 @@ internal object MeanTime {
         val run = intent.getStringExtra(MeanNotice.RUN)
         intent.removeExtra(MeanNotice.TASK)
         intent.removeExtra(MeanNotice.RUN)
-        val valid = Regex("[0-9a-f-]{36}")
-        if (!valid.matches(id)) return null
-        return if (run != null && valid.matches(run)) "$id:$run" else id
+        val valid = Regex("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+        if (!valid.matches(id) || run != null && !valid.matches(run)) return null
+        return if (run != null) "$id:$run" else id
     }
 
-    /** Null lets the caller route ordinary writing or questions elsewhere. Never use model inference here. */
+    /** A recognized sentence is a proposal. Only the native task editor commits it. */
     suspend fun submit(context: Context, text: String, paper: Paper): String? =
-        create(context, text, paper, null)
+        when (val proposed = TimeLanguage.parse(text)) {
+            TimeIntent.None -> null
+            is TimeIntent.Clarify -> proposed.message
+            is TimeIntent.Plan -> "尚未创建，请在任务中核对时间和关联文稿后保存。"
+        }
 
     suspend fun create(context: Context, text: String, paper: Paper, replacing: String?): String? {
         val draft = when (val parsed = TimeLanguage.parse(text)) {
@@ -116,36 +123,46 @@ internal object MeanTime {
             is TimeIntent.Clarify -> return parsed.message
             is TimeIntent.Plan -> parsed
         }
+        return savePlan(context, text, paper, replacing, draft).message
+    }
+
+    internal data class SavedTask(val message: String, val id: String? = null)
+
+    /** Commit exactly the time shown, even if a midnight or time-zone change occurred during editing. */
+    suspend fun savePlan(context: Context, text: String, paper: Paper, replacing: String?, draft: TimeIntent.Plan,
+                         requestId: UUID = UUID.randomUUID()): SavedTask {
         val now = System.currentTimeMillis()
-        val next = draft.timing.next(now) ?: return "没有未来可用的触发时间。"
-        val entry = TimeEntry(paperId = paper.id, revision = paper.revision, book = paper.book, original = text.trim(),
+        val next = draft.timing.next(now) ?: return SavedTask("所选时间已过，请重新选择。")
+        val entry = TimeEntry(id = requestId.toString(), paperId = paper.id, revision = paper.revision, book = paper.book, original = text.trim(),
             words = draft.words, timing = draft.timing, agent = draft.agent, idleDays = draft.idleDays,
-            onlyChanges = draft.onlyChanges, created = now, next = next, snapshotAllowed = paper.learning && !paper.privateEdits)
+            onlyChanges = draft.onlyChanges, created = now, next = next, snapshotAllowed = paper.learning && !paper.privateEdits,
+            branch = paper.branch, chapter = paper.chapter)
         return try {
             val added = update(context) {
+                if (byId(entry.id) != null) return@update false
                 val old = replacing?.let { byId(it) }
                 if (replacing != null && (old == null || old.aborted)) return@update false
                 if (tasks.any { it.id != replacing && it.paperId == (old?.paperId ?: entry.paperId) && it.original == entry.original &&
-                        !it.done && !it.paused }) return@update false
-                val source = if (old != null) vault.read(snapshot(old.id)).orEmpty() else paper.text
+                        !it.done && !it.aborted }) return@update false
+                val source = if (old != null) requireNotNull(vault.read(snapshot(old.id))) else paper.text
                 vault.write(snapshot(entry.id), source)
                 if (old != null) {
                     active[old.id]?.cancel()
                     old.history.forEach { MeanNotice.cancel(context, it.id) }
-                    replace(old.copy(next = null, paused = true, snoozeAt = null, aborted = true,
+                    replace(old.copy(next = null, paused = true, snoozeAt = null, aborted = true, approved = false, approvalKey = "", grantId = "",
                         history = old.history.map { if (it.running) it.copy(running = false, message = "已修改") else it }))
                 }
                 replace(if (old == null) entry else entry.copy(paperId = old.paperId, revision = old.revision,
-                    book = old.book, snapshotAllowed = old.snapshotAllowed))
+                    book = old.book, branch = old.branch, chapter = old.chapter, snapshotAllowed = old.snapshotAllowed))
                 true
             }
-            if (!added) "已有相同约定或原任务已变更，请在任务中心核对。"
-            else if (entry.agent) "待授权 · ${entry.timing.display(next)}。请到任务中心确认模型、联网关键词及资料范围，确认前不会执行。"
-            else describe(context, entry)
+            if (!added) SavedTask("已有相同约定或原任务已变更，请在任务中心核对。")
+            else SavedTask(if (entry.agent) "待授权 · ${entry.timing.display(next)}。确认模型、费用和资料范围后才会执行。"
+                else describe(context, entry), entry.id)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            "无法确认保存与调度状态，请打开任务中心核对。"
+            SavedTask("无法确认保存与调度状态，请打开任务中心核对。")
         }
     }
 
@@ -207,18 +224,24 @@ internal object MeanTime {
         val (provider, model) = catalog.find(id) ?: return null
         val label = "${provider.name} · ${model.displayName.ifBlank { model.modelId }} · ${options.lengths.detail.label} · 单次上限 ${options.limits.request?.let { "¥$it" } ?: "未设"}"
         val fingerprint = digest(listOf(id, label, provider.id, provider.baseUrl, provider.authMode, model.baseUrlOverride, model.modelId, options.limits,
-            options.prices[id], options.searchDepth, options.lengths, options.permissions.sortedBy { it.name }).joinToString("\n"))
-        return label to fingerprint
+            options.prices[id], options.searchDepth, options.lengths, options.permissions.sortedBy { it.name },
+            options.contextBudget, options.effort).joinToString("\n"))
+        return (label + if (options.prices[id] == null) " · 价格未知" else "") to fingerprint
     }
 
     suspend fun approve(context: Context, id: String, identity: String, query: String, source: TimeSource): String {
+        val options = withContext(Dispatchers.IO) { MeanSettings.read(MeanVault(context)) }
+        if (query.isNotBlank() && (PermissionGroup.WEB !in options.permissions || options.searchDepth <= 0)) {
+            return "搜索已关闭。请清空关键词，或先在模型设置里开启搜索。"
+        }
         if (modelIdentity(context)?.second != identity) return "模型或预算已变更，请重新查看并确认。"
         val item = update(context) {
             val current = byId(id)?.takeIf { it.agent && !it.approved && !it.aborted } ?: return@update null
-            val next = current.timing.next(System.currentTimeMillis()) ?: return@update null
+            val now = System.currentTimeMillis()
+            val next = current.nextAfter(now) ?: return@update null
             if (source == TimeSource.SNAPSHOT && !current.snapshotAllowed) return@update null
             if (source == TimeSource.WEEK && current.book.isBlank()) return@update null
-            current.copy(next = next, approved = true, approvalKey = identity, source = source,
+            current.copy(next = next, approved = true, failures = 0, approvalKey = identity, source = source, grantId = UUID.randomUUID().toString(),
                 query = query.trim().take(256), paused = false).also { replace(it) }
         } ?: return "原时间已过或任务已变更，请修改时间。"
         return describe(context, item)
@@ -226,9 +249,9 @@ internal object MeanTime {
 
     suspend fun pause(context: Context, id: String, pause: Boolean): String {
         val task = update(context) {
-            val item = byId(id)?.takeUnless { it.aborted } ?: return@update null
+            val item = byId(id)?.takeUnless { it.aborted || it.done || it.paused == pause || it.agent && !it.approved } ?: return@update null
             if (pause) active[item.id]?.cancel()
-            val future = if (pause) null else item.timing.next(System.currentTimeMillis()) ?: return@update null
+            val future = if (pause) item.next else item.nextAfter(System.currentTimeMillis()) ?: return@update null
             item.copy(paused = pause, next = future, failures = 0, snoozeAt = null,
                 history = item.history.map { if (it.running && pause) it.copy(running = false, message = "已暂停") else it })
                 .also { replace(it) }
@@ -253,6 +276,17 @@ internal object MeanTime {
         }
     }
 
+    suspend fun cancel(context: Context, id: String): String {
+        val prior = update(context) {
+            val task = byId(id)?.takeUnless { it.aborted || it.done } ?: return@update null
+            replace(task.cancel())
+            task
+        } ?: return "任务已结束，请核对记录。"
+        active[id]?.cancel()
+        prior.history.forEach { MeanNotice.cancel(context, it.id) }
+        return "已取消后续执行，已保存的结果和快照仍可查看。"
+    }
+
     suspend fun changeCatchUp(context: Context, id: String, allow: Boolean) {
         update(context, rearm = false) { byId(id)?.let { replace(it.copy(catchUp = allow)) } }
     }
@@ -261,7 +295,7 @@ internal object MeanTime {
         update(context) {
             val item = byId(id)?.takeIf { it.agent && it.approved } ?: return@update
             active[id]?.cancel()
-            replace(item.copy(approvalKey = "", approved = false, snoozeAt = null,
+            replace(item.copy(approvalKey = "", approved = false, snoozeAt = null, grantId = "",
                 query = "", source = TimeSource.NONE, history = item.history.map {
                     if (it.running) it.copy(running = false, message = "已撤销授权") else it
                 }))
@@ -269,18 +303,30 @@ internal object MeanTime {
     }
 
     suspend fun action(context: Context, intent: Intent) {
+        if (intent.action != MeanNotice.SNOOZE && intent.action != MeanNotice.DONE) return
         val id = intent.getStringExtra(MeanNotice.TASK) ?: return
         val run = intent.getStringExtra(MeanNotice.RUN) ?: return
         respond(context, id, run, intent.action == MeanNotice.SNOOZE)
     }
 
     suspend fun respond(context: Context, id: String, run: String, snooze: Boolean) {
-        update(context) {
-            val item = byId(id)?.takeUnless { it.paused || it.aborted } ?: return@update
-            if (item.history.none { it.id == run && it.saved && !it.dismissed }) return@update
-            val changed = item.updateRun(run) { it.copy(dismissed = true) }
-            replace(if (snooze) changed.copy(snoozeAt = System.currentTimeMillis() + 600_000L, snoozeSource = run) else changed)
-            MeanNotice.cancel(context, run)
+        respondToReceipt(context, id, run, snooze)
+    }
+
+    suspend fun respondToReceipt(context: Context, id: String, run: String, snooze: Boolean): String {
+        val changed = update(context) {
+            val responded = byId(id)?.respond(run, snooze, System.currentTimeMillis()) ?: return@update false
+            replace(responded)
+            true
+        }
+        if (!changed) return "任务或记录已变化，未重复处理。"
+        MeanNotice.cancel(context, run)
+        return when {
+            !snooze -> "已处理本次结果。"
+            schedule.value == MeanNotice.Registration.DENIED -> "已保存，系统未接受闹钟，请检查提醒权限。"
+            !MeanNotice.available(context) -> "已保存，通知未开启，请稍后到任务中查看。"
+            schedule.value == MeanNotice.Registration.APPROXIMATE -> "已延后，系统可能延迟提醒。"
+            else -> "已延后十分钟，不会重新发起研究。"
         }
     }
 
@@ -296,24 +342,28 @@ internal object MeanTime {
                 })
                 val claim = ready.claim(now) ?: return@mapNotNull null
                 replace(claim)
-                if (!claim.history.first().running) return@mapNotNull null
+                if (claim.history.firstOrNull()?.id == ready.history.firstOrNull()?.id || !claim.history.first().running) return@mapNotNull null
                 inFlight.add(claim.history.first().id)
-                claim to item.snoozeAt
+                claim
             }
         }
-        for ((task, snooze) in claimed) {
+        for (task in claimed) {
             val run = task.history.first()
-            val fromSnooze = snooze == run.due
+            val fromSnooze = run.snoozed
             if (task.agent && !fromSnooze) {
                 val lease = "mean-time:${run.id}"
                 if (offline(app)) {
-                    finish(app, task, run, "离线模式，已跳过。恢复联网后不会补发。", alert = false)
-                    inFlight.remove(run.id)
+                    try { finish(app, task, run, "离线模式，已跳过。恢复联网后不会补发。", alert = false) }
+                    catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { /* The next restore reconciles the claimed occurrence. */ }
+                    finally { inFlight.remove(run.id) }
                     continue
                 }
                 if (!AgentExecutionService.acquire(app, lease) { active[task.id]?.cancel() }) {
-                    finish(app, task, run, "系统限制了后台执行，请调整时间。", failed = true)
-                    inFlight.remove(run.id)
+                    try { finish(app, task, run, "系统限制了后台执行，请调整时间。", failed = true) }
+                    catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { /* Keep dispatching the other claimed occurrences. */ }
+                    finally { inFlight.remove(run.id) }
                     continue
                 }
                 val work = background.launch(start = CoroutineStart.LAZY) {
@@ -340,7 +390,10 @@ internal object MeanTime {
                 work.start()
             } else {
                 jobs += launch(Dispatchers.IO) {
-                    try { execute(app, task, run, fromSnooze) } finally { inFlight.remove(run.id) }
+                    try { execute(app, task, run, fromSnooze) }
+                    catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { /* Recoverable storage failure for one receipt. */ }
+                    finally { inFlight.remove(run.id) }
                 }
             }
         }
@@ -352,11 +405,14 @@ internal object MeanTime {
             if (!isCurrent(task.id, run.id, true)) return
             val vault = MeanVault(context)
             when {
-                snooze -> finish(context, task, run, vault.read(result(task.snoozeSource)) ?: task.words)
+                snooze -> {
+                    val original = vault.read(result(task.snoozeSource))
+                    finish(context, task, run, original ?: "原结果已不可用，未重新执行。", failed = original == null)
+                }
                 task.idleDays > 0 -> {
                     val library = PaperLibrary(vault)
                     val latest = if (task.book.isBlank()) library.load(task.paperId)?.updatedAt else {
-                        library.all().filter { it.book == task.book }.maxOfOrNull { it.updatedAt }
+                        library.all().filter { it.book == task.book && it.branch == task.branch }.maxOfOrNull { it.updatedAt }
                     }
                     if (latest == null || !task.inactiveSince(latest, System.currentTimeMillis())) {
                         finish(context, task, run, "尚未满足未写作条件", alert = false)
@@ -369,8 +425,8 @@ internal object MeanTime {
                 offline(context) -> finish(context, task, run, "离线模式，已跳过。", alert = false)
                 else -> {
                     val engine = MeanEngine(context)
-                    val previous = task.history.firstOrNull { it.saved && it.digest.isNotEmpty() }
                     val inputs = mutableListOf<String>()
+                    val references = mutableListOf<TimeReference>()
                     if (task.source != TimeSource.NONE) {
                         val library = PaperLibrary(vault)
                         val candidates = when (task.source) {
@@ -380,16 +436,23 @@ internal object MeanTime {
                         val selected = TimeMaterial.selected(task, candidates, System.currentTimeMillis())
                         val frozen = if (task.source == TimeSource.SNAPSHOT) vault.read(snapshot(task.id)) else null
                         inputs.addAll(TimeMaterial.excerpts(task, selected, frozen))
+                        references.addAll(TimeMaterial.references(task, selected, frozen))
                         if (inputs.isEmpty()) {
                             finish(context, task, run, "授权范围内无可用正文，未发起模型请求。", alert = false)
                             return
                         }
                     }
-                    if (task.onlyChanges && previous != null) inputs.add("上次摘要\n${previous.message}")
+                    val previous = TimeMaterial.previous(task, references)
+                    if (previous != null) inputs.add("上次摘要\n${previous.message}")
+                    if (!isCurrent(task.id, run.id, true)) return
+                    if (offline(context)) {
+                        finish(context, task, run, "离线模式，已跳过。", alert = false)
+                        return
+                    }
                     val request = MeanRequest(
                         id = run.id, taskId = task.id, question = task.original, context = inputs,
                         instruction = "现在是已授权的只读定时任务。仅撰写本次结果，不创建任务，不执行其他操作。没有证据时说明限制。" +
-                            if (task.onlyChanges) "如与上次相比没有重要变化，只返回 NO_CHANGE。" else "",
+                            if (previous != null) "如与上次相比没有重要变化，只返回 NO_CHANGE。" else "",
                         automatic = true, deep = false, toolsConfirmed = false, documentId = task.paperId,
                         scheduled = true, scheduledSearch = task.query.ifBlank { null }, scheduledApproval = task.approvalKey,
                     )
@@ -404,7 +467,7 @@ internal object MeanTime {
                             append(answer)
                             if (reply.sources.isNotEmpty()) append("\n\n" + reply.sources.joinToString("\n"))
                         }
-                        finish(context, task, run, text, alert = changed, hash = if (changed) hash else "")
+                        finish(context, task, run, text, alert = changed, hash = if (changed) hash else "", references = references)
                     }
                 }
             }
@@ -427,19 +490,27 @@ internal object MeanTime {
     private suspend fun finish(
         context: Context, task: TimeEntry, run: TimeRecord, text: String, alert: Boolean = true,
         failed: Boolean = false, revoke: Boolean = false, idleSource: Long? = null, hash: String = "",
+        references: List<TimeReference> = run.references,
     ) {
         val valid = update(context) {
             val item = byId(task.id) ?: return@update false
             if (item.paused || item.history.none { it.id == run.id && it.running }) return@update false
             vault.write(result(run.id), text)
             val failures = if (failed) item.failures + 1 else 0
-            val done = item.updateRun(run.id) { it.copy(message = text.take(320), running = false, saved = true, digest = hash) }
+            val done = item.updateRun(run.id) { it.copy(message = text.take(320), running = false, saved = true,
+                digest = hash, failed = failed, references = references) }
             replace(done.copy(failures = failures, paused = failures >= 3, approved = !revoke && done.approved,
+                approvalKey = if (revoke) "" else done.approvalKey,
+                grantId = if (revoke) "" else done.grantId,
+                snoozeAt = if (revoke) null else done.snoozeAt,
                 lastIdleSource = idleSource ?: done.lastIdleSource))
             true
         }
         if (!valid || !alert) return
-        val accepted = MeanNotice.post(context, task.id, run.id, text) { isCurrent(task.id, run.id, false) }
+        val accepted = try {
+            MeanNotice.post(context, task.id, run.id, text) { isCurrent(task.id, run.id, false) }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { false }
         if (accepted) update(context, false) {
             byId(task.id)?.let { item -> replace(item.updateRun(run.id) { it.copy(posted = true) }) }
         }

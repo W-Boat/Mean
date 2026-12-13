@@ -11,16 +11,31 @@ import io.github.mangi.eta.mean.files.visionInput
 import io.github.mangi.eta.mean.mind.MindAction
 import io.github.mangi.eta.mean.mind.MindIntent
 import io.github.mangi.eta.mean.mind.priorExchange
-import io.github.mangi.eta.mean.time.MeanTime
 import java.util.Locale
 import kotlinx.coroutines.*
 
 private val privileged = setOf(MindIntent.EXECUTE, MindIntent.RESEARCH)
+private val changesData = setOf(MindIntent.REMEMBER, MindIntent.FORGET, MindIntent.CHAPTER)
+private val explicitOnly = changesData + privileged + setOf(MindIntent.SCHEDULE, MindIntent.RECALL)
 
 /** Only the caller's explicit command can reach either a local mutation or the approval sheet. */
 internal fun Desk.request(call: Call) {
     val d = call.decision
-    if (call.paper.id != paper.id || d.id in runs || paper.replies.any { it.id == d.id }) return
+    if (call.paper.id != paper.id || d.id in runs || d.id in startedCalls || paper.replies.any { it.id == d.id }) return
+    if (call.paper.text != paper.text || draft != null || composing || pending != null ||
+        call.paper.selection != paper.selection && call.start < 0 ||
+        call.start >= 0 && call.fromComposer && quote?.let { it.start == call.start && it.end == call.end } != true ||
+        call.paper.book != paper.book || call.paper.chapter != paper.chapter || call.paper.branch != paper.branch) {
+        if (d.explicit) notice("文稿或输入已变化，请重新提交")
+        return
+    }
+    if (!d.explicit && (!foreground || d.intent in explicitOnly || options.quiet || paper.privateEdits || page != Page.WRITE ||
+            height > 0f || engine.offline.value || transient?.streaming == true)) return
+    if (call.parentId?.isNotBlank() == true && paper.replies.none {
+            it.id == call.parentId && !it.stale && !it.streaming && it.chat == call.chat }) {
+        notice("原回答已变化，请重新提问")
+        return
+    }
     if (call.start >= 0 && (call.end !in call.start..paper.text.length ||
             paper.text.substring(call.start, call.end) != call.question)) {
         notice("原句已经变化，请重新选取")
@@ -35,9 +50,24 @@ internal fun Desk.request(call: Call) {
             reason = if (withAttachments) "有附件的文稿请主动提问" else "自动发送已关闭，轻点后主动提问")
         return
     }
-    if (d.explicit && d.intent in privileged && !call.tools && !withAttachments && !call.chat && !engine.offline.value) {
+    if (call.directCommand && d.intent in changesData && !call.confirmedLocal) {
         pending = call
         page = Page.PERMISSION
+        return
+    }
+    if (call.directCommand && d.intent in privileged && !call.tools && !withAttachments && !engine.offline.value) {
+        pending = call
+        page = Page.PERMISSION
+        return
+    }
+    if (!startedCalls.add(d.id)) return
+    if (startedCalls.size > 512) startedCalls.remove(startedCalls.first())
+    if (call.directCommand && d.intent == MindIntent.SCHEDULE) {
+        if (call.fromComposer || questionDraft.value.trim() == call.question) { questionDraft.value = ""; questionParent = null }
+        resetScope()
+        taskDraft = call.question
+        taskId = null
+        openPage(Page.TASKS)
         return
     }
     discardTransient()
@@ -46,20 +76,24 @@ internal fun Desk.request(call: Call) {
     if (d.explicit && call.referenceScope != null) resetScope()
     if (call.fromComposer) {
         questionDraft.value = ""
+        questionParent = null
         quote = null
         show(1, .56f)
         classicPanel = true
     }
     val suggestion = d.action == MindAction.SUGGEST
-    val replyingTo = if (call.instruction == CONTINUE_DISCUSSION && call.start < 0 && !call.chat &&
-        !call.once && !call.paper.privateEdits && scope.contextHistory) active?.id.orEmpty() else ""
+    val replyingTo = call.parentId.orEmpty()
     val frame = Reply(id = d.id, decisionId = d.id, question = call.question, instruction = call.instruction,
         anchor = call.paper.selection, baseRevision = call.paper.revision, start = call.start, end = call.end,
         blockId = call.paper.blocks.find { call.paper.selection in it.start..it.end }?.id.orEmpty(),
-        streaming = true, chat = call.chat, reason = d.reason, suggestion = suggestion, memoryIds = d.memoryIds,
+        streaming = true, chat = call.chat, reason = d.reason, suggestion = suggestion,
+        memoryIds = if (call.once || call.paper.privateEdits) emptyList() else d.memoryIds,
         replyingTo = replyingTo)
-    if (!options.quiet) mind.started(d)
-    if (suggestion) transient = frame else {
+    if (!options.quiet && !call.once && !paper.privateEdits) mind.started(d)
+    if (suggestion) {
+        transient = frame
+        focused = frame.id
+    } else {
         val current = if (call.chat) paper else paper.retireInline()
         paper = current.copy(replies = current.replies + frame, revision = current.revision + 1)
         if (!call.chat) focused = frame.id
@@ -69,16 +103,12 @@ internal fun Desk.request(call: Call) {
     val edgeCommand = sheetCommand
     val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
         try {
-            if (d.explicit && !call.chat) {
+            if (call.directCommand) {
                 val local = when (d.intent) {
-                    MindIntent.SCHEDULE -> {
-                        val result = MeanTime.submit(app, call.question, call.paper)
-                        if (result?.startsWith("已安排") == true || result?.startsWith("待授权") == true) offerNotification()
-                        result ?: "请写明提醒内容、日期和时间。"
-                    }
                     MindIntent.RECALL -> if (listOf("写过", "文稿", "上个月", "日记", "笔记", "以前写").any(call.question::contains)) {
                         echoes = withContext(Dispatchers.IO) { library.recall(call.question).filterNot { it.id == call.paper.id }.take(20) }
-                        if (echoes.isNotEmpty() && page == Page.WRITE) openPage(Page.ECHOES)
+                        if (echoes.isNotEmpty() && page == Page.WRITE && sheetCommand == edgeCommand &&
+                            sourceMatches(call.paper) && paper.text == call.paper.text) openPage(Page.ECHOES)
                         if (echoes.isEmpty()) "没有找到相符的旧稿。" else "找到 ${echoes.size} 篇旧稿。"
                     } else mind.localReply(d)
                     MindIntent.CHAPTER -> {
@@ -90,10 +120,10 @@ internal fun Desk.request(call: Call) {
                             }
                             completeLocal(d.id, "已新建《${target.book}》第 ${target.chapter} 章。")
                             flush()
-                            if (paper.id == source.id && paper.text == source.text) {
+                            if (paper.id == source.id && paper.text == source.text && sheetCommand == edgeCommand && page == Page.WRITE) {
                                 runs.remove(d.id)
                                 switch(target)
-                                if (listOf("参考", "建议", "方向", "开头").any(call.question::contains)) {
+                                if (!call.once && !source.privateEdits && scope.contextBook && listOf("参考", "建议", "方向", "开头").any(call.question::contains)) {
                                     show()
                                     ask("请基于上章给出三个可选开头，保留正文空白。\n${source.text.takeLast(1600)}", "@+")
                                 }
@@ -111,14 +141,20 @@ internal fun Desk.request(call: Call) {
             }
             val source = call.paper
             val limited = call.once || source.privateEdits
-            val selected = !limited && files.items.value.any { it.paperId == source.id && it.selected }
+            fun consentCurrent() = limited || (call.references == referenceSelection(source.id) &&
+                (d.explicit || !withAttachments))
+            if (!consentCurrent()) {
+                completeLocal(d.id, "资料选择已变化，请核对范围后重试。")
+                return@launch
+            }
+            val selected = !limited && call.references.isNotEmpty()
             val pictures = if (selected && d.explicit) files.items.value.visionIds(source.id) else emptyList()
             if (pictures.size > 4) {
                 completeLocal(d.id, "每次最多发送 4 张图片。请在附件页取消部分引用，或将部分图片切换为仅 OCR。")
                 return@launch
             }
             val reference = if (selected) files.prepare(source.id, call.question) else SourceContext()
-            if ((call.chat || d.intent == MindIntent.FILE || selected) && withAttachments && reference.content.isBlank()) {
+            if (!consentCurrent() || (selected || withAttachments && (call.chat || d.intent == MindIntent.FILE)) && reference.content.isBlank()) {
                 val reason = files.blockingReason(source.id) ?: "所选资料中还没有可用片段，请确认附件及解析进度。"
                 if (d.explicit || d.intent == MindIntent.FILE) completeLocal(d.id, reason) else dropAuto(d.id)
                 return@launch
@@ -151,36 +187,47 @@ internal fun Desk.request(call: Call) {
                 }
             }
             val instruction = buildString {
-                if (d.prompt.isNotBlank()) appendLine(d.prompt)
+                if (!limited && d.prompt.isNotBlank()) appendLine(d.prompt)
                 if (call.instruction.isNotBlank()) appendLine(if (limited && call.start < 0) call.instruction.substringBefore('\n') else call.instruction)
                 if (suggestion) appendLine("只写一句贴合原文的续写，不复述前文，不加说明。")
                 else if (d.explicit && !call.chat && call.start < 0 && d.intent != MindIntent.COMPANION) appendLine(CARD_INSTRUCTION)
                 if (call.start >= 0) appendLine("用户选中的原文是待处理的材料。按用户的要求回答。若要求改写、润色、翻译或提供替代写法，可先简短解释，然后单独一行写 [替换原句]，下一行开始只写一份可直接替换的正文，末尾不要再加解释。纯讨论或查证不要加标记。")
             }
             ensureActive()
-            if (source.id != paper.id || (options.quiet && !call.once) || engine.offline.value || !mind.permits(d, paper) ||
+            if (source.id != paper.id || (options.quiet && !call.once) || engine.offline.value || !mind.permits(d, paper) || !consentCurrent() ||
                 (references.isNotEmpty() && !files.permits(source.id, references))) {
                 completeLocal(d.id, "资料范围已更改，本次请求已停止。")
                 return@launch
             }
             val images = files.visionInput(source.id, pictures)
+            ensureActive()
+            if (source.id != paper.id || d.id !in runs || engine.offline.value || !consentCurrent() ||
+                !mind.permits(d, paper) || (options.quiet && !call.once)) {
+                this@request.cancel(d.id)
+                return@launch
+            }
             val request = MeanRequest(d.id, call.question, context, instruction,
                 automatic = !d.explicit, deep = call.deep || d.intent == MindIntent.RESEARCH,
-                toolsConfirmed = call.tools && d.explicit && !withAttachments && !call.chat && d.intent in privileged,
+                toolsConfirmed = call.tools && call.directCommand && !withAttachments && d.intent in privileged,
                 documentId = source.id, images = images, imageConsent = {
                     files.items.value.visionIds(source.id) == pictures && files.permits(source.id, references)
+                }, referenceSources = reference.sources, referenceConsent = {
+                    consentCurrent() && (references.isEmpty() || files.permits(source.id, references)) && mind.permits(d, source)
                 })
             val tags = buildList {
+                if (history.isNotEmpty()) add("本稿讨论 · ${history.size} 轮")
+                if (replyingTo.isNotEmpty() && parent < 0) add("原回答超出本次参考范围，未发送上轮内容")
+                if (context.any { it.startsWith("文稿片段") }) add("光标附近的正文")
                 if (book.isNotEmpty()) add("作品 · ${source.book}")
-                if (d.memoryIds.isNotEmpty()) add("记忆 · ${d.memoryIds.size} 条")
-                if (reference.sources.isNotEmpty()) add("资料 · ${reference.sources.size} 段")
+                if (frame.memoryIds.isNotEmpty()) add("记忆 · ${frame.memoryIds.size} 条")
+                if (reference.sources.isNotEmpty()) add("备选摘录 · ${reference.sources.size} 段")
                 if (pictures.isNotEmpty()) add("视觉 · ${pictures.size} 张图")
             }
             var seq = 0L
             engine.stream(request).collect { response ->
                 ensureActive()
                 if (paper.id != source.id || d.id !in runs) return@collect
-                if (!mind.permits(d, paper) || references.isNotEmpty() && !files.permits(source.id, references) ||
+                if (!mind.permits(d, paper) || !consentCurrent() || references.isNotEmpty() && !files.permits(source.id, references) ||
                     pictures.isNotEmpty() && files.items.value.visionIds(source.id) != pictures) {
                     this@request.cancel(d.id)
                     return@collect
@@ -193,16 +240,21 @@ internal fun Desk.request(call: Call) {
                     val full = response.detail.ifBlank { response.quick }.ifBlank { previous.text }
                     val preview = answerPreview(response.quick.ifBlank { full }, !response.done).substringBefore("[替换原句]").trim().take(260)
                     val next = previous.copy(text = full, preview = preview, model = response.model,
-                        sources = (reference.sources + response.sources).distinct(),
+                        quickAnswer = if (response.detail.isNotBlank() && response.quick != response.detail) response.quick else "",
+                        sources = ((response.referenceSources ?: reference.sources) + response.sources).distinct(),
                         details = (tags + response.describe()).joinToString("\n"),
                         error = response.error.orEmpty(), streaming = !response.done && response.error == null)
                     if (next.start >= 0) next.copy(preview = next.editCandidate()?.take(260) ?: preview.substringBeforeLast("[替", preview)) else next
                 }
-                if (suggestion) transient = transient?.takeIf { it.id == d.id }?.let(update)
+                if (suggestion) {
+                    val old = transient
+                    if (old != null && old.id == d.id && old.streaming && old.baseRevision == source.revision &&
+                        paper.text == source.text && paper.selection == source.selection) transient = update(old).copy(sequence = ++seq)
+                }
                 else {
-                    paper = paper.receive(source.id, d.id, ++seq, update)
+                    paper = paper.receive(source.id, d.id, frame.blockId, frame.baseRevision, ++seq, update)
                     if (d.explicit && !call.chat && page == Page.WRITE && height == 0f && focused == d.id && sheetCommand == edgeCommand &&
-                        paper.replies.any { it.id == d.id && !it.folded } &&
+                        paper.replies.any { it.id == d.id && !it.folded && !it.stale } &&
                         (response.detail.length > 260 || response.quick.length > 260 || request.deep || request.mayUseTools ||
                             "```mean" in response.quick || "```mean" in response.detail)) show(1, .16f)
                     if (response.done || seq % 32L == 0L) changed()
@@ -215,8 +267,9 @@ internal fun Desk.request(call: Call) {
             else dropAuto(d.id)
         } finally {
             if (runs.remove(d.id) != null && sourceMatches(call.paper)) {
-                if (suggestion && transient?.text.isNullOrBlank()) transient = null
-                else update(d.id) { it.copy(streaming = false) }
+                if (suggestion) {
+                    if (transient?.id == d.id) transient = transient?.takeIf { it.text.isNotBlank() }?.copy(streaming = false)
+                } else if (paper.replies.any { it.id == d.id && it.streaming }) update(d.id) { it.copy(streaming = false) }
             }
             automatic.remove(d.id)
         }

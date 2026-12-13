@@ -53,7 +53,7 @@ internal fun Canvas.drawBreathingCaret(paint: Paint, x: Float, top: Float, botto
     ink: Int, radius: Float, pulse: Float, halo: Boolean, companion: Boolean = false,
     opacity: Float = 1f, haloX: Float = x) {
     if (!companion) {
-        paint.color = ink.opacity((.13f + .87f * pulse) * opacity)
+        paint.color = ink.opacity((.59f + .41f * pulse) * opacity)
         drawRect(x - radius, top, x + radius, bottom, paint)
         return
     }
@@ -61,13 +61,13 @@ internal fun Canvas.drawBreathingCaret(paint: Paint, x: Float, top: Float, botto
     val first = top + inset
     val last = bottom - inset
     if (halo) {
-        val reach = radius * (1.6f + 7.1f * pulse)
-        for (i in 5 downTo 1) {
-            val glow = radius + reach * i * .2f
-            paint.color = ink.opacity((.008f + pulse * .008f * (6 - i)) * opacity)
+        val reach = radius * (1f + 3f * pulse)
+        for (i in 3 downTo 1) {
+            val glow = radius + reach * i / 3f
+            paint.color = ink.opacity((.012f + pulse * .01f * (4 - i)) * opacity)
             drawRoundRect(haloX - glow, first - glow * .48f, haloX + glow, last + glow * .48f, glow, glow, paint)
         }
     }
-    paint.color = ink.opacity((.36f + .64f * pulse) * opacity)
+    paint.color = ink.opacity((.81f + .19f * pulse) * opacity)
     drawRoundRect(x - radius, first, x + radius, last, radius, radius, paint)
 }

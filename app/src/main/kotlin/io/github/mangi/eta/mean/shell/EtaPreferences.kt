@@ -3,6 +3,7 @@ package io.github.mangi.eta.mean.shell
 import android.content.Intent
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -50,8 +51,8 @@ internal fun rememberEtaLauncher(desk: Desk): (EtaSection?) -> Unit {
                 desk.editor.hideKeyboard()
                 val intent = Intent(context, MainActivity::class.java).setAction(MainActivity.ACTION_SETTINGS)
                     .putExtra(MainActivity.EXTRA_SETTINGS_SECTION, section?.name)
-                runCatching { context.startActivity(intent) }.onFailure { desk.notice("暂时无法打开原生设置") }
-            }
+                runCatching { context.startActivity(intent) }.onFailure { desk.notice("无法打开原生设置，请再点一次") }
+            } else desk.notice("完全离线时只能管理系统权限")
             Unit
         }
     }
@@ -67,22 +68,23 @@ internal fun NativeTasks(desk: Desk) {
             desk.editor.hideKeyboard()
             desk.flush()
             // Enter Eta's ordinary Home route. Never pass a draft, selection, permission or credential.
-            context.startActivity(Intent(context, MainActivity::class.java))
+            runCatching { context.startActivity(Intent(context, MainActivity::class.java)) }
+                .onFailure { desk.notice("无法打开工作台，请再点一次") }
         }
     }
-    SettingsHint("工作台使用独立会话和权限，不会自动附带文稿。费用单独管理。")
+    SettingsHint("工作台使用独立会话和权限，不会附带当前文稿。用量和费用在工作台单独管理。")
 }
 
 @Composable
 internal fun EtaPreferences(desk: Desk) {
     val offline by desk.engine.offline.collectAsState()
     val open = rememberEtaLauncher(desk)
-    var query by remember { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf("") }
     if (offline) {
         SettingsGroup("Eta 原生设置") {
             SettingRow("权限管理") { open(EtaSection.PERMISSIONS) }
         }
-        SettingsHint("完全离线时可管理权限。恢复联网后可进入其他原生设置。")
+        SettingsHint("完全离线时可管理权限。恢复联网后可进入完整原生设置和任务工作台。")
         return
     }
     SettingsGroup("Eta 原生设置") {
@@ -90,7 +92,10 @@ internal fun EtaPreferences(desk: Desk) {
         NativeTasks(desk)
     }
     SettingsHint("服务商与 Mean 共用。纸张、文稿备份、记忆与约定在 Mean 中单独管理。")
-    Entry(query, "查找原生设置", Modifier.fillMaxWidth().padding(top = 8.dp)) { query = it.substringBefore('\n').take(60) }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Entry(query, "查找原生设置", Modifier.weight(1f)) { query = it.substringBefore('\n').take(60) }
+        if (query.isNotEmpty()) Action("清空") { query = "" }
+    }
     val groups = remember(query) { EtaSection.entries.filter { it.matches(query) }.groupBy { it.group } }
     if (groups.isEmpty()) SettingsHint("没有匹配项，试试「语音」或「工具」。")
     for ((name, entries) in groups) {

@@ -36,24 +36,37 @@ import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 
+private class PublicationDraft(initial: Publication) {
+    var papers by mutableStateOf(initial.papers)
+    var title by mutableStateOf(initial.name)
+    var format by mutableStateOf(PublicationFormat.MARKDOWN)
+    var answers by mutableStateOf(initial.answers)
+    var split by mutableStateOf(false)
+    var pendingSave by mutableStateOf(false)
+    var preview by mutableStateOf(false)
+    var index by mutableStateOf(0)
+}
+
 @Composable
 internal fun PublicationScreen(initial: Publication, modifier: Modifier, onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var papers by remember(initial) { mutableStateOf(initial.papers) }
-    var title by remember(initial) { mutableStateOf(initial.name) }
-    var format by remember(initial) { mutableStateOf(PublicationFormat.MARKDOWN) }
-    var answers by remember(initial) { mutableStateOf(initial.answers) }
-    var preview by remember(initial) { mutableStateOf(false) }
-    var pendingSave by remember(initial) { mutableStateOf(false) }
+    val key = remember(initial) { initial.papers.joinToString(",") { "${it.id}:${it.revision}" } }
+    val draft = rememberCollectionDraft("publication:$key") { PublicationDraft(initial) }
+    var papers by draft::papers
+    var title by draft::title
+    var format by draft::format
+    var answers by draft::answers
+    var preview by draft::preview
+    var index by draft::index
+    var pendingSave by draft::pendingSave
+    val separate = draft.split && papers.size > 1
     var active by remember { mutableStateOf<Job?>(null) }
     var status by remember { mutableStateOf("") }
     val edition = remember(papers, title, answers) { Publication(papers, title, answers) }
     val characters = remember(papers) { papers.sumOf { it.text.length.toLong() } }
     val privateCount = remember(papers) { papers.count { it.privateEdits } }
-    val answered = remember(papers) { papers.any { it.replies.any { reply ->
-        !reply.accepted && !reply.streaming && !reply.waiting && reply.text.isNotBlank()
-    } } }
+    val answered = remember(papers) { papers.any { it.replies.any { reply -> reply.publishable } } }
 
     fun export(uri: Uri?) {
         if (active != null || pendingSave) return
@@ -62,19 +75,23 @@ internal fun PublicationScreen(initial: Publication, modifier: Modifier, onBack:
         active = scope.launch {
             var pending: PublicationShare? = null
             val progress: (Int) -> Unit = { page ->
-                launch(Dispatchers.Main.immediate) { status = "已生成 $page 张长图…" }
+                launch(Dispatchers.Main.immediate) { status = if (selected == PublicationFormat.IMAGE) "已生成 $page 张长图…" else "已生成 $page 篇…" }
             }
             try {
                 if (uri == null) {
-                    runInterruptible(Dispatchers.IO) { pending = edition.prepareShare(context, selected, progress) }
+                    runInterruptible(Dispatchers.IO) { pending = edition.prepareShare(context, selected, separate, progress) }
                     val ready = requireNotNull(pending)
                     context.startActivity(ready.chooser)
                     expirePublication(ready.directory)
                     pending = null
-                    status = if (ready.packed) "长图已打包，已打开分享菜单。" else "已打开分享菜单。"
+                    status = if (ready.packed) "文件已打包，已打开分享菜单。" else "已打开分享菜单。"
                 } else {
-                    val n = runInterruptible(Dispatchers.IO) { edition.saveTo(context.contentResolver, uri, selected, progress) }
-                    status = if (selected == PublicationFormat.IMAGE) "已保存 $n 张长图。" else "已保存 ${edition.fileStem}.${selected.extension}"
+                    val n = runInterruptible(Dispatchers.IO) { edition.saveTo(context.contentResolver, uri, selected, separate, progress) }
+                    status = when {
+                        selected == PublicationFormat.IMAGE -> "已保存 $n 张长图。"
+                        separate -> "已分篇保存 $n 个文件。"
+                        else -> "已保存 ${edition.fileStem}.${selected.extension}"
+                    }
                 }
             } catch (_: CancellationException) {
                 status = if (uri == null) "已取消分享。" else "已取消。请检查目标位置是否有未写完的文件。"
@@ -91,13 +108,13 @@ internal fun PublicationScreen(initial: Publication, modifier: Modifier, onBack:
     }
 
     val create = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        if (!pendingSave) return@rememberLauncherForActivityResult
+        if (!pendingSave) { status = "导出设置已失效，请重新核对并保存。"; return@rememberLauncherForActivityResult }
         pendingSave = false
         val uri = result.data?.data
         if (result.resultCode == Activity.RESULT_OK && uri != null) export(uri)
     }
     val chooseFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        if (!pendingSave) return@rememberLauncherForActivityResult
+        if (!pendingSave) { status = "导出设置已失效，请重新核对并保存。"; return@rememberLauncherForActivityResult }
         pendingSave = false
         if (uri != null) export(uri)
     }
@@ -106,7 +123,7 @@ internal fun PublicationScreen(initial: Publication, modifier: Modifier, onBack:
         pendingSave = true
         status = ""
         try {
-            if (format == PublicationFormat.IMAGE) chooseFolder.launch(null)
+            if (format == PublicationFormat.IMAGE || separate) chooseFolder.launch(null)
             else create.launch(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE)
                 type = format.mime
@@ -114,7 +131,14 @@ internal fun PublicationScreen(initial: Publication, modifier: Modifier, onBack:
             })
         } catch (_: Exception) { pendingSave = false; status = "设备未提供可用的文件选择器，可以尝试分享。" }
     }
-    fun back() { active?.cancel() ?: onBack() }
+    fun back() {
+        when {
+            active != null -> active?.cancel()
+            pendingSave -> { pendingSave = false; status = "已取消选择保存位置。" }
+            preview -> preview = false
+            else -> onBack()
+        }
+    }
     BackHandler { back() }
     CollectionPage(title = "导出", modifier = modifier, onBack = ::back,
         actions = {
@@ -123,7 +147,8 @@ internal fun PublicationScreen(initial: Publication, modifier: Modifier, onBack:
         }) {
         item(key = "export-settings", contentType = "settings") {
             if (status.isNotBlank()) CollectionStatus(status)
-            if (active == null) {
+            if (pendingSave) CollectionStatus("等待选择保存位置…")
+            if (active == null && !pendingSave) {
                 CollectionHeading("文件格式")
                 PreferenceGroupItem(true, true) {
                     LibraryRow {
@@ -141,9 +166,12 @@ internal fun PublicationScreen(initial: Publication, modifier: Modifier, onBack:
                 }
                 CollectionHeading("导出内容")
                 PreferenceGroupItem(true, true) {
-                    LibraryField(if (papers.size == 1) "标题与文件名" else "文集名称", title) { title = it.clipped(96); status = "" }
+                    if (papers.size > 1) SwitchPreference(title = "分篇导出",
+                        summary = "每篇按当前顺序编号。分享超过 32 个文件时打包成 ZIP。", checked = draft.split,
+                        onCheckedChange = { draft.split = it; status = "" })
+                    if (!separate) LibraryField(if (papers.size == 1) "标题与文件名" else "文集名称", title) { title = it.clipped(96); status = "" }
                     if (answered) SwitchPreference(title = "附上回答", checked = answers,
-                        summary = if (answers) "各篇末尾附上已完成且未采纳的回答，不含提问、来源和推理记录。" else "只导出正文",
+                        summary = if (answers) "篇末附上未采纳的完整回答，排除候选、过期和中断的回答。" else "只导出正文",
                         onCheckedChange = { answers = it; status = "" })
                     if (papers.size == 1) {
                         val first = papers.first()
@@ -155,11 +183,27 @@ internal fun PublicationScreen(initial: Publication, modifier: Modifier, onBack:
                         if (privateCount > 0) "其中包含 $privateCount 篇独写文稿。" else "")
                 }
                 PreferenceGroupItem(true, true) {
-                    CollectionLink(if (preview) "收起预览" else "排版预览", "查看首篇开头的排版效果") { preview = !preview }
-                    if (preview) PublicationPreview(edition)
+                    CollectionLink(if (preview) "收起预览" else "排版预览", "查看${format.label}的开头节选") { preview = !preview }
+                    if (preview) {
+                        if (papers.size > 1) {
+                            LibraryNote("${index + 1} / ${papers.size} · ${papers[index].printTitle()}")
+                            LibraryRow {
+                                if (index > 0) LibraryAction("上一篇") { index-- }
+                                if (index < papers.lastIndex) LibraryAction("下一篇") { index++ }
+                            }
+                        }
+                        val sample = remember(edition, index) {
+                            Publication(listOf(papers[index]), edition.sectionTitle(papers[index]), answers)
+                        }
+                        if (format == PublicationFormat.MARKDOWN) {
+                            LibraryNote(sample.markdownSample())
+                        } else {
+                            LibraryNote("按导出内容预览，分页与字形以阅读器或图片为准。")
+                            PublicationPreview(sample)
+                        }
+                    }
                 }
                 LibraryRow {
-                    LibraryAction(if (format == PublicationFormat.IMAGE) "选择文件夹" else "保存到设备", true, ::save)
                     LibraryAction("分享") { export(null) }
                 }
                 if (papers.size > 1) {
@@ -175,7 +219,7 @@ internal fun PublicationScreen(initial: Publication, modifier: Modifier, onBack:
                 }
             }
         }
-        if (active == null && papers.size > 1) itemsIndexed(papers, key = { _, paper -> paper.id },
+        if (active == null && !pendingSave && papers.size > 1) itemsIndexed(papers, key = { _, paper -> paper.id },
             contentType = { _, _ -> "order" }) { index, paper ->
             PreferenceGroupItem(false, index == papers.lastIndex) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {

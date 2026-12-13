@@ -14,12 +14,12 @@ internal enum class MindIntent {
 @Serializable
 internal enum class MindFeedback {
     LIKE, SAMPLE, DISLIKE, DELETE, MORE, VERIFY, REWRITE, REMEMBER, DISMISS,
-    ACCEPT, OPEN, TOO_LONG, WRONG_STYLE,
+    ACCEPT, OPEN, TOO_LONG, WRONG_STYLE, WRONG_INTENT, WRONG_FACT,
 }
 
 internal data class Wake(val start: Int, val end: Int, val symbol: String, val intent: MindIntent)
 
-private val gestures = mapOf(
+internal val gestures = mapOf(
     "@@" to MindIntent.MIRROR, "@!" to MindIntent.CHALLENGE, "@+" to MindIntent.CONTINUE,
     "@?" to MindIntent.RESEARCH, "@/" to MindIntent.EXECUTE, "@~" to MindIntent.COMPANION,
     "@" to MindIntent.DISCUSS,
@@ -27,6 +27,26 @@ private val gestures = mapOf(
 
 /** Deliberately no prefix shared with Markdown, emoji sequences or feedback tokens. */
 internal val wakeAliases = listOf("@", "§", "∴", "◇", "※")
+
+// One independent BMP mark. Keep Markdown, control characters, letters,
+// surrogate pairs, full-width operators and feedback punctuation literal.
+internal fun validWakeAlias(value: String): Boolean {
+    if (value in wakeAliases) return true
+    val mark = value.singleOrNull() ?: return false
+    return mark.code in 0x2190..0x22ff || mark.code in 0x25a0..0x25ff || mark.code in 0x27c0..0x27ef
+}
+
+/** Only the six suffixes can be reassigned. A bare prefix always opens the draft. */
+internal fun MindState.wakeIntent(symbol: String): MindIntent? {
+    val key = normalize(symbol).let { if (validWakeAlias(alias)) it.replace(alias, "@") else it }
+    val default = gestures[key] ?: return null
+    return if (key == "@") default else bindings[key]?.takeIf { it in gestures.values } ?: default
+}
+
+internal fun wakeAt(text: String, caret: Int, policy: MindState): Wake? {
+    val found = wakeAt(text, caret, policy.alias) ?: return null
+    return found.copy(intent = policy.wakeIntent(found.symbol) ?: return null)
+}
 
 internal fun feedbackSymbol(symbol: String): MindFeedback? = when (symbol) {
     "++" -> MindFeedback.LIKE
@@ -51,7 +71,7 @@ private const val quoteEnds = "”’」』\""
 internal fun wakeAt(text: String, caret: Int, alias: String = "@"): Wake? {
     if (caret !in 1..text.length) return null
     val suffix = normalize(text.substring((caret - 2).coerceAtLeast(0), caret))
-    val two = if (alias in wakeAliases) suffix.replace(alias, "@") else suffix
+    val two = if (validWakeAlias(alias)) suffix.replace(alias, "@") else suffix
     val symbol = two.takeIf { it in gestures } ?: two.takeLast(1)
     val intent = gestures[symbol] ?: return null
     val start = caret - symbol.length
@@ -62,7 +82,8 @@ internal fun wakeAt(text: String, caret: Int, alias: String = "@"): Wake? {
     val token = text.substring((start - 512).coerceAtLeast(0), start).takeLastWhile { !it.isWhitespace() }
     if (token.contains("://") || token.contains("www.", true) || token.contains('@') || token.contains("](")) return null
     if (before == '.' && token.any { it.isLetter() } && '.' in token.dropLast(1)) return null
-    if (protectedAt(text, start)) return null
+    val lineStart = text.lastIndexOf('\n', start - 1) + 1
+    if (protectedAt(text, start) || followsSpeech(text, lineStart)) return null
     return Wake(start, caret, symbol, intent)
 }
 
@@ -71,7 +92,7 @@ internal fun wakeAt(text: String, caret: Int, alias: String = "@"): Wake? {
 internal fun protectedAt(text: String, end: Int): Boolean {
     if (end <= 0) return false
     val lineStart = text.lastIndexOf('\n', end - 1) + 1
-    val first = text.substring(maxOf(lineStart, end - 2048), end)
+    val first = text.substring(lineStart, end)
     if (first.trimStart().startsWith('>') || first.startsWith("    ") || first.startsWith('\t')) return true
     if ('`' in text || '~' in text) {
         var fence = ' '
@@ -120,7 +141,7 @@ internal fun protectedAt(text: String, end: Int): Boolean {
             }
         }
     }
-    return ticks != 0 || quote != null
+    return ticks != 0 || quote != null || escaped
 }
 
 private val timeWords = Regex("明天|后天|今晚|今早|今天|下周|下个|周[一二三四五六日天末]|星期|每天|每周|每月|每隔|每日|每年|每个|定时|分钟后|小时后|天后|天之[后内]|[零一二三四五六七八九十两0-9]+(?:点|时|[:：][0-9]{2}|月|号|日)")
@@ -138,7 +159,7 @@ private val action = Regex("^(?:打开|启动|发送|转发|写入日历|创建�
 private val commandStart = Regex("^(?:请你|请|麻烦你|麻烦|帮我|替我|给我|为我)")
 private val quoted = Regex("^[“‘「『\"']|[”’」』\"'](?:她|他|我|.*(?:问道|说道|低声|喃喃))|^(?:摘录|引文|对白|台词|旁白|例如|比如|示例|原文)[：:]|(?:说|问|道)[：:]")
 private val rhetorical = Regex("难道|岂|何尝|何必|谁又|谁能|怎么可能|还用问|庸人自扰|不是吗|[?？]{2,}$|[?？][!！]$")
-private val questionLead = Regex("为什么|怎么|如何|为何|什么|哪[个些里儿]|是否|有没有|能否|可否|几[个次点天]|多少|[吗么呢]$|^(?:what|who|where|when|why|how|is |are |do |can )", RegexOption.IGNORE_CASE)
+private val questionLead = Regex("为什么|怎么|如何|为何|因何|什么|哪[个些里儿]|是否|有没有|能否|可否|几[个次点天]|多少|[吗么呢]$|^(?:what|who|where|when|why|how|is |are |do |can )", RegexOption.IGNORE_CASE)
 private val concern = Regex("难过|好累|很累|好烦|孤独|有点想念|很想念|睡不着|很失落|很焦虑|好开心|有些害怕")
 // These signals can invite a *local* second caret. Never promote a personal
 // statement into a manual request, even if it sounds addressed to the partner.
@@ -163,7 +184,7 @@ internal fun asksForListening(text: String): Boolean = listenOnly.containsMatchI
 
 /** Keep dialogue introduced on the previous line out of automatic timing.
  * Do not copy the preceding text into the decision or remote context. */
-private fun followsSpeech(text: String, start: Int): Boolean {
+internal fun followsSpeech(text: String, start: Int): Boolean {
     if (start == 0) return false
     val previous = text.substring((start - 1025).coerceAtLeast(0), start - 1).trimEnd()
     if (introducesSpeech.containsMatchIn(previous.substringAfterLast('\n'))) return true
@@ -196,13 +217,17 @@ internal fun commandOf(raw: String, manual: Boolean = false): MindIntent? {
         research.containsMatchIn(core) -> MindIntent.RESEARCH
         core.startsWith("反驳我") || core.startsWith("反驳这") || core.startsWith("找出漏洞") || core.startsWith("提出反对意见") -> MindIntent.CHALLENGE
         core.startsWith("模仿我的") || core.startsWith("照我的文风") || core.startsWith("按我的文风") -> MindIntent.MIRROR
-        core.startsWith("续写") || core.startsWith("接着写") || core.startsWith("继续写") -> MindIntent.CONTINUE
-        core.startsWith("润色") || core.startsWith("改写") || core.startsWith("扩写") || core.startsWith("翻译") || core.startsWith("校对") -> MindIntent.EDIT
+        core.startsWith("续写") || core.startsWith("接着写") || core.startsWith("继续写") || core.startsWith("接一句") -> MindIntent.CONTINUE
+        editing.containsMatchIn(core) -> MindIntent.EDIT
         addressed && (core.startsWith("聊聊") || core.startsWith("陪我") || core.startsWith("听我说")) -> MindIntent.COMPANION
         addressed && action.containsMatchIn(core) -> MindIntent.EXECUTE
         else -> null
     }
 }
+
+private val editing = Regex("^(润色|改写|扩写|缩写|精简|翻译|译成|译为|校对|纠错|改错|修正错别字|压缩成)")
+internal val guardedIntents = setOf(MindIntent.SCHEDULE, MindIntent.EXECUTE, MindIntent.CHAPTER,
+    MindIntent.REMEMBER, MindIntent.RECALL, MindIntent.FORGET, MindIntent.RESEARCH)
 
 @Serializable
 internal enum class Scene(val label: String) {
@@ -221,9 +246,12 @@ internal data class Reading(
     val midSentence: Boolean,
     val authored: Boolean,
     val listening: Boolean = false,
+    val commandLike: Boolean = false,
 )
 
-internal fun readContext(paper: Paper, instruction: String, symbol: String, hasFiles: Boolean, manual: Boolean): Reading {
+internal fun readContext(paper: Paper, instruction: String, symbol: String, hasFiles: Boolean, manual: Boolean,
+                         allowCommands: Boolean = false, submitted: Boolean = false,
+                         binding: MindIntent? = gestures[normalize(symbol)]): Reading {
     val text = paper.text
     val end = paper.selection.coerceIn(0, text.length)
     val lineStart = text.lastIndexOf('\n', end - 1) + 1
@@ -231,7 +259,7 @@ internal fun readContext(paper: Paper, instruction: String, symbol: String, hasF
     val authored = paper.origins.none { it.start < end && it.end > start }
     val line = text.substring(start, end).trim()
     val requested = instruction.trim().take(2048)
-    val hand = manual || symbol.isNotBlank()
+    val hand = manual || binding != null
     val nextLine = text.indexOf('\n', end).let { if (it < 0) text.length else it }
     val middle = end < nextLine && (end until nextLine).any { !text[it].isWhitespace() }
     val blocked = !authored || middle || start != lineStart || followsSpeech(text, lineStart) ||
@@ -250,17 +278,15 @@ internal fun readContext(paper: Paper, instruction: String, symbol: String, hasF
         !complete && line.length >= 6 -> Scene.OPEN
         else -> Scene.NOTE
     }
-    val control = gestures[normalize(symbol)]?.takeUnless { it == MindIntent.DISCUSS }
-    val target = requested.ifBlank { line }
+    val control = binding?.takeUnless { it == MindIntent.DISCUSS }
+    val target = if (hand) requested else line
     val listening = control == MindIntent.COMPANION || control == null &&
-        (hand && requested.isNotEmpty() || !blocked && paper.book.isBlank()) && asksForListening(target)
-    // A prediction never grants authority. Only an unquoted, anchored imperative
-    // or a deliberate control token may select a write-capable route.
-    val direct = when {
-        requested.isNotEmpty() && hand && (requested != line || !blocked) -> commandOf(requested, manual = true)
-        !blocked -> commandOf(line, hand)
-        else -> null
-    }
+        (hand && requested.isNotEmpty() || !hand && !blocked && paper.book.isBlank()) && asksForListening(target)
+    // Even a perfect classification of the manuscript confers no authority. Never
+    // fall back from an empty submitted instruction to the current line.
+    val direct = if (hand && submitted && requested.isNotEmpty()) commandOf(requested, manual = true)
+        ?.takeIf { allowCommands || it !in guardedIntents } else null
+    val commandLike = !hand && !listening && !blocked && commandOf(line, manual = true) != null
     val intent = if (listening) MindIntent.COMPANION else control ?: direct ?: when {
         hand && !hasFiles && (requested != line || !blocked && paper.book.isBlank()) &&
             (invite.matches(requested) || personalFeeling.find(requested)?.range?.first == 0) -> MindIntent.COMPANION
@@ -272,6 +298,6 @@ internal fun readContext(paper: Paper, instruction: String, symbol: String, hasF
         scene == Scene.OPEN || scene == Scene.PROSE -> MindIntent.CONTINUE
         else -> MindIntent.NOTE
     }
-    val onlyCursor = target.isEmpty() || question && (paper.book.isNotEmpty() || !questionLead.containsMatchIn(line.dropLast(1)) && line.length > 100)
-    return Reading(line, requested, scene, intent, hand || direct != null, question, onlyCursor, middle, authored, listening)
+    val onlyCursor = target.isEmpty() || question && (paper.book.isNotEmpty() || !questionLead.containsMatchIn(line.dropLast(1)))
+    return Reading(line, requested, scene, intent, hand && submitted, question, onlyCursor, middle, authored, listening, commandLike)
 }

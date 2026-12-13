@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -30,6 +29,78 @@ import io.github.mangi.eta.mean.files.AttachmentStore
 internal class EditorController {
     internal var target: PaperInput? = null
     internal var selectionOwner by mutableStateOf<String?>(null)
+    internal var writingOwner by mutableStateOf<String?>(null)
+    internal var keyboardOwner by mutableStateOf<String?>(null)
+    private val positions = linkedMapOf<String, EditorPosition>()
+    val busy get() = target?.busy == true
+    val promptActive get() = target?.promptActive == true
+    fun sync(paper: Paper, discardPrompt: Boolean = false): Boolean {
+        if (discardPrompt && positions[paper.id]?.promptBase != null) positions.remove(paper.id)
+        val input = target?.takeIf { it.idOfPaper == paper.id } ?: return false
+        if (discardPrompt && input.promptActive) return input.discardPrompt(paper)
+        if (input.busy) return false
+        input.bind(paper, input.style, authoritative = true)
+        if (discardPrompt) input.setPrompt(false)
+        return true
+    }
+    fun setPrompt(active: Boolean) {
+        target?.setPrompt(active)
+        if (!active) positions.entries.removeAll { it.value.promptBase != null }
+    }
+    fun forgetPosition(id: String) { positions.remove(id) }
+    /** Stop callbacks immediately on a document switch, before Compose releases the old View. */
+    fun leaving(id: String) {
+        val view = target?.takeIf { it.idOfPaper == id } ?: return
+        if (tools.owner == id) dismissTools()
+        view.editListener = {}
+        view.askListener = { _, _, _ -> }
+        view.replyListener = { _, _ -> }
+        view.selectionListener = { _, _ -> }
+        view.toolListener = null
+        view.pickImage = {}
+        view.insertLink = {}
+        view.openChat = {}
+        view.openWrite = {}
+        view.openTasks = {}
+    }
+    fun savedPosition(id: String): EditorPosition? {
+        val input = target
+        return if (input != null && input.idOfPaper == id) input.position() else positions[id]
+    }
+    fun restorePosition(id: String, position: EditorPosition) {
+        positions.remove(id)
+        positions[id] = position
+        if (positions.size > 3) positions.remove(positions.keys.first())
+    }
+    internal fun attach(view: PaperInput, paper: Paper, promptBase: String? = null) {
+        target = view
+        val id = paper.id
+        view.resumeAt = positions.remove(id)?.takeIf { it.source == paper.text && it.promptBase == promptBase }
+        view.initialPromptBase = promptBase
+        view.activityListener = {
+            if (target === view) {
+                selectionOwner = id.takeIf { view.selectionStart != view.selectionEnd }
+                writingOwner = id.takeIf { view.isFocused && view.length() > 0 }
+                if (!view.isFocused || view.length() == 0) keyboardOwner = null
+                if (view.length() == 0 && tools.owner == id) dismissTools()
+            }
+        }
+        view.hardwareTools = ::openToolsForKeyboard
+    }
+    internal fun detach(view: PaperInput) {
+        val id = view.idOfPaper ?: return
+        if (target !== view && target?.idOfPaper == id) return
+        view.position()?.let { restorePosition(id, it) }
+        if (target === view) target = null
+        if (selectionOwner == id) selectionOwner = null
+        if (writingOwner == id) writingOwner = null
+        if (keyboardOwner == id) keyboardOwner = null
+        if (tools.owner == id) dismissTools()
+    }
+    fun openToolsForKeyboard() {
+        val input = target ?: return
+        if (input.length() > 0 && (input.isFocused || input.requestFocus())) keyboardOwner = input.idOfPaper
+    }
     internal val tools = ShortcutDock()
     val toolsVisible get() = tools.owner != null
     fun dismissTools() = tools.dismiss()
@@ -44,6 +115,7 @@ internal class EditorController {
         }
     }
     fun hideKeyboard() {
+        keyboardOwner = null
         dismissTools()
         hideImeOnly()
     }
@@ -89,6 +161,7 @@ internal fun PaperEditor(
     onWrite: () -> Unit = {},
     onTasks: () -> Unit = {},
     quotedRange: IntRange? = null,
+    promptBase: String? = null,
 ) {
     // Distinct documents never share the Editable, IME state, undo history or delayed callbacks.
     key(paper.id, controller) {
@@ -96,50 +169,40 @@ internal fun PaperEditor(
             val settings = ShortcutStore.state.collectAsState()
             remember(settings) { derivedStateOf { settings.value?.recommend == true } }.value
         } else false
-        DisposableEffect(controller) {
-            val attachedId = paper.id
-            onDispose {
-                if (controller.target?.idOfPaper == attachedId) controller.target = null
-                if (controller.selectionOwner == attachedId) controller.selectionOwner = null
-                if (controller.tools.owner == attachedId) controller.dismissTools()
-            }
-        }
         Column(modifier.background(Color(style.background))) {
             AndroidView(
                 modifier = Modifier.fillMaxWidth().weight(1f).testTag("mean_editor"),
                 factory = { context ->
                     PaperSurface(context).also { surface ->
                         val view = surface.input
-                        controller.target = view
+                        controller.attach(view, paper, promptBase)
                         if (autoFocus) view.post { if (controller.target === view) controller.focus() }
                     }
                 },
                 update = { surface ->
                     val view = surface.input
-                    view.editListener = onEdit
-                    view.replyListener = onReply
-                    view.askListener = onAsk
+                    view.editListener = { if (controller.target === view) onEdit(it) }
+                    view.replyListener = { reply, gesture -> if (controller.target === view) onReply(reply, gesture) }
+                    view.askListener = { action, start, end -> if (controller.target === view) onAsk(action, start, end) }
                     view.pickImage = onPickImage
                     view.insertLink = onInsertLink
                     view.openChat = onChat
                     view.openWrite = onWrite
                     view.openTasks = onTasks
                     view.toolListener = if (tracking) { tool, context ->
-                        ShortcutStore.change { it.record(tool, context, view.style.privateTyping) }
+                        if (controller.target === view) ShortcutStore.change { it.record(tool, context, view.style.privateTyping) }
                     } else null
                     view.selectionListener = { a, b ->
-                        controller.selectionOwner = paper.id.takeIf { a != b }
-                        onSelection(a, b)
+                        if (controller.target === view) onSelection(a, b)
                     }
                     view.bind(paper, style)
                     view.quotedRange = quotedRange
-                    controller.selectionOwner = paper.id.takeIf { view.selectionStart != view.selectionEnd }
                     view.connect(attachments)
                 },
                 onReset = null,
                 onRelease = { surface ->
                     val view = surface.input
-                    if (controller.target === view) controller.target = null
+                    controller.detach(view)
                     view.release()
                 },
             )

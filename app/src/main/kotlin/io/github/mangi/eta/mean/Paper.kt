@@ -34,9 +34,22 @@ internal data class PaperBlock(
     val kind: String = "paragraph",
 )
 
-/** A half-open range in the authored stream that originated outside it. */
+/** Half-open UTF-16 range. An empty adoptionId is a legacy or external mark, never proof of AI authorship. */
 @Serializable
-internal data class Origin(val start: Int, val end: Int, val source: String)
+internal data class Origin(
+    val start: Int,
+    val end: Int,
+    val source: String,
+    val adoptionId: String = "",
+    val fingerprint: String = "",
+    val originalText: String = "",
+    val mixed: Boolean = false,
+    val originalMarks: List<OriginalMark> = emptyList(),
+)
+
+/** Relative to originalText. A nested replacement restores attribution without recursively copying history. */
+@Serializable
+internal data class OriginalMark(val start: Int, val end: Int, val source: String)
 
 @Serializable
 internal data class Reply(
@@ -68,4 +81,5 @@ internal data class Reply(
     val reason: String = "",
     val folded: Boolean = false,
     val replyingTo: String = "",
+    val quickAnswer: String = "",
 )

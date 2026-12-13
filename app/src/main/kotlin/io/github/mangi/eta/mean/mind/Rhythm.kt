@@ -4,8 +4,8 @@ import kotlinx.serialization.Serializable
 
 @Serializable
 internal enum class Rhythm(val title: String, val question: Long, val cursor: Long, val suggestion: Long) {
-    NATURAL("自然", 1000L, 8000L, 15000L),
-    SLOW("多等一会", 2500L, 14000L, 24000L),
+    NATURAL("自然", 3000L, 8000L, 15000L),
+    SLOW("多等一会", 4000L, 14000L, 24000L),
     FOCUS("沉浸写作", 4500L, 25000L, 45000L);
 
     // Learned timing can be longer than the default 15 s. Schedule the last two

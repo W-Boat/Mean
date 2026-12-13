@@ -5,6 +5,7 @@ import android.os.SystemClock
 import io.github.mangi.eta.mean.Paper
 import io.github.mangi.eta.mean.engine.MeanEngine
 import io.github.mangi.eta.mean.engine.MeanRequest
+import io.github.mangi.eta.mean.shell.presentAnswer
 import java.io.OutputStream
 import java.net.Socket
 import java.util.UUID
@@ -105,16 +106,20 @@ internal class DesktopServer(
         val route = "${r.method} $path"
         if (route == "POST /api/pair") {
             val token = session.pair(JSONObject(r.body).optString("code")) ?: return out.fail(401, "配对码有误或已失效")
-            return out.json(JSONObject().put("token", token).put("chat", chat))
+            return out.json(JSONObject().put("token", token).put("chat", chat)
+                .put("includeReplies", includeReplies).put("serviceRemainingMs", session.serviceRemainingMs()))
         }
         if (!session.authorize(r.headers["authorization"])) return out.fail(401, "请重新配对")
         when (route) {
-            "GET /api/papers" -> out.json(JSONObject().put("papers", JSONArray(papers.values.map { it.publicInfo() })).put("chat", chat))
+            "GET /api/papers" -> out.json(JSONObject().put("papers", JSONArray(papers.values.map { it.publicInfo() }))
+                .put("chat", chat).put("includeReplies", includeReplies).put("serviceRemainingMs", session.serviceRemainingMs()))
             "GET /api/paper" -> {
                 val paper = papers[r.uri.query?.removePrefix("id=")] ?: return out.fail(403, "这篇稿件未共享")
                 val answers = JSONArray()
-                if (includeReplies) paper.replies.filter { !it.streaming && !it.stale && it.text.isNotBlank() }.forEach {
-                    answers.put(JSONObject().put("question", it.question).put("text", it.text))
+                if (includeReplies) paper.replies.filter {
+                    !it.chat && !it.waiting && !it.streaming && !it.stale && it.error.isBlank() && it.text.isNotBlank()
+                }.forEach {
+                    answers.put(JSONObject().put("question", it.question).put("text", presentAnswer(it.text).readable))
                 }
                 out.json(JSONObject().put("paper", paper.publicInfo().put("text", paper.text).put("replies", answers)))
             }

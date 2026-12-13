@@ -1,15 +1,29 @@
 # Mean · 远程验证与个人签名
 
-应用 ID 为 `io.github.wboat.mean`，源码命名空间保留 `io.github.mangi.eta`。全部开发完成后，默认手动启动 [日常精简构建](workflows/android.yml)。也可以使用 `gh workflow run android.yml -R W-Boat/Mean --ref main`。推送、标签和 PR 不触发验证。禁止本地构建、测试、Lint、检查脚本及模拟器。
+应用 ID 为 `io.github.wboat.mean`，源码命名空间保留 `io.github.mangi.eta`。两条工作流均仅允许手动触发。推送、标签和 PR 不会触发验证。禁止本地构建、测试、Lint、检查脚本及模拟器。
+
+先核对授权、`W-Boat/Mean` 默认分支 `main` 和已审核候选的完整 40 位小写 SHA。两条入口都必填 `candidate_sha`，首个 Lint 作业在检出前对照运行事件的仓库、默认分支、`refs/heads/main` 和 `github.sha`。候选仍在其他分支、主线已移动、未获推送或运行授权时，保留差异和待验项，禁止自动合入或改填另一个提交。不要从运行时的分支尖端自动代填审核值。
+
+只选一条获准的入口。日常授权使用 [日常精简构建](workflows/android.yml)。完整验证另需设备额度许可，正式签发另需明确授权。下列命令仅供获准后手动执行，`APPROVED_SHA` 代表已独立核对的固定候选提交。若仅获验证许可且未允许使用 Debug 证书，须先核对授权范围，两条入口均含固定 Debug 签名步骤。
+
+```sh
+# 日常验证
+gh workflow run android.yml -R W-Boat/Mean --ref main -f candidate_sha="$APPROVED_SHA"
+
+# 完整验证和设备，不签发 Release
+gh workflow run android-release.yml -R W-Boat/Mean --ref main -f candidate_sha="$APPROVED_SHA" -f ready=true -f sign_release=false
+```
 
 日常流程先运行 Debug Lint，通过后并行运行三项作业。第一项验证网页并生成浏览器预览，第二项执行全部应用单测、Robolectric 与自定义规则用例，第三项构建并校验 ARM64 Debug APK。三项都成功后，由独立作业使用固定证书签发。下载 `Mean-debug` 中的 APK 和 `Mean-Web` 中的离线压缩包。`reports-lint`、`reports-junit`、`reports-web` 分别保存检查报告、测试报告和网页预览图。日常流程不使用真机额度或正式密钥。需要双变体、真机及正式交付时，使用下方的 [完整远程验证](workflows/android-release.yml)。
 
 ## 授权与运行
 
 1. 在个人仓库配置下方的 `mean-devices` 环境。如需正式安装包，同时配置 `mean-release` 受保护环境。使用合成资料，不上传个人文稿、模型密钥、聊天记录和真实附件。
-2. 检查默认分支上的完整提交与目标 SHA。进入 **Actions → Mean · 完整远程验证 → Run workflow**，选默认分支。确认开发完成并同意使用真机额度后勾选 `ready`。若需要正式签名和混淆包真机启动验证，再勾选 `sign_release`。工作流拒绝上游仓库和非默认分支。一次运行中的作业全部使用同一个提交。
+2. 进入 **Actions → Mean · 完整远程验证 → Run workflow**，选择 `main` 并填入已审核的 `candidate_sha`。确认开发完成并同意使用真机额度后勾选 `ready`。仅在正式签名和混淆包真机启动验证均获授权后勾选 `sign_release`。两个开关均默认关闭。一次运行中的作业全部使用同一个提交。
 3. 阅读运行摘要和制品。缺少远程设备配置时，真机作业会停止并标为失败，已经构建的 Debug APK 和报告仍可下载。未请求签名只代表本次验证 Debug，没有正式交付。签名或启动验证失败时，不得把临时候选包视为已交付包。
-4. 发现问题后只改源码或配置。完成修复后重新手动验证完整候选提交。不要跳过用例或放宽规则来获得成功状态。此流程没有发布 GitHub Release 的权限。
+4. 发现问题后只改源码或配置。完成修复后用新 SHA 从同一入口重新手动验证整个候选。不要跳过用例或放宽规则。此流程没有发布 GitHub Release 的权限。
+
+两条工作流的默认令牌权限均为 `contents: read`。签名作业均使用 `permissions: {}` 且不检出仓库。仅 `mean-devices` 的设备作业有额外 `id-token: write`。环境名与工作流配置无法证明 GitHub 端已开启审核。运行前查阅环境保护规则、可用凭据、审批人和设备预算，在运行记录中核对实际批准情况，勿向报告复制密钥。
 
 ## 固定证书与包体
 
@@ -53,6 +67,37 @@
 正式签名作业只下载同一运行的未签名候选包，核对提交与摘要，直接用 Android SDK `apksigner` 签名和核对证书指纹。不检出源码，不运行 Gradle，不共享测试服务身份。密钥文件临时创建，退出立即清理。签名包交给单独的 Test Lab 作业进行 Robo 启动探测，通过后才生成 `Mean-release-*` 制品。Debug 与 Release 使用同一个应用 ID、签名不同，不能互相覆盖安装。切换渠道前须保留可恢复备份。
 
 ## 证据与放行条件
+
+### 静态渲染和浏览器
+
+日常流程在 `reports-junit-<SHA>` 和 `reports-web-<SHA>` 分别交付原生与浏览器清单。完整流程将两组都保存在 `junit-<SHA>`。每组目录含 `manifest.json`。先核对每张图的 `sha`、`run_id`、`run_attempt` 与 Actions 运行链接，再按 `path` 和 `sha256` 校验下载内容。`generated_utc` 取本次写图完成时运行器记录的 UTC 文件修改时间。`source` 区分 Robolectric、Chrome 模拟消息端口、离线文件、手册、书桌和 Canvas 导出。任何身份不匹配的图片只作历史对照。仅重跑某个作业时，上次尝试的图片不能填补本次缺图。
+
+[清单检查](ci/visual-evidence.py) 要求生成前目录为空，验证检出提交，拒绝超出生成时段、缺少必选图、空文件、PNG 头或校验码错误、尺寸无效和不完整的图。审阅时对齐稿件、主题、字号、视口及滚动位置。清单通过只说明素材齐全，仍需人眼比对和设备观测。
+
+| 目录 | 必选画面 | 核对重点 |
+|---|---|---|
+| `app/build/reports/mean-paper/` | 原 26 张常规图、5 张 `narrow-` 和 `31` 至 `42` 共 43 张 | 空纸、键盘、选区、各卡、设置，新增第四卡、文稿命中、记忆保存、模型可用、清理及撤销、返回、OLED、横屏、平板、320 dp 字号 1.3 和 390 dp 字号 2.0 |
+| `web-preview/` | `phone-320-` 和 `phone-390-` 各 6 个路由及 1 张 `last-line`，共 14 张手机图 | 末字实际可滚到、遮挡与操作命中、切页草稿、停止、暗色低高度和减弱动效 |
+| `web-preview/` | `desktop`、`compact`、`offline` 各 6 张，加 `desktop-chat` 和 `poster`，共 20 张 | 手册、目录示例、检索、空书桌、阅读、导出、合成配对对话、PNG 长图 |
+
+### 合成时机与费用记录
+
+日常的 `reports-junit-<SHA>` 和完整的 `junit-<SHA>` 都归档 `app/build/test-results/**/*.xml`。在 `testDebugUnitTest/` 下查看以下两个 JUnit 文件中的 `system-out`。Gradle 控制台可能不回显标准输出，应保留原始 XML。缺文件、空输出或失败记录均不能作为通过证据。
+
+- `TEST-io.github.mangi.eta.mean.mind.TimingHoldoutTest.xml` 中按 `MEAN_TIMING_HOLDOUT` 查找各个合成人物，按 `MEAN_TIMING_HOLDOUT actor=all` 查找汇总。核对每百次合格停顿误打扰、无符号命中率和问号基线、主动漏答、偏好撤回、独处与禁用时是否发生干预。结果只适用于该时间留出集。
+- `TEST-io.github.mangi.eta.mean.engine.CostEvidenceTest.xml` 中 `MEAN_COST_V1` 后的单行 JSON 描述 `river-v1` 合成稿和 `fixture-v1` 模型。对照整稿、检索和长短答时，先核对第 17 和 89 页的关键证据。漏答、错引、取消或未知价不得计为节省。`estimatedCny` 和 `eligibleDeltaCnyVsFull` 使用合成单价。`plannedAdditionalCalls` 只表示模拟计划，实际网络调用数为零。首字时延和服务商账单留空。
+
+### 真机录像与压力记录
+
+完整入口为每种模式生成 `test-lab-<mode>-<SHA>-<run_id>-<run_attempt>`。私有桶按 `mean/<SHA>/<run_id>-<run_attempt>/<mode>` 隔离。解压制品后使用 `replay.html` 在 1×、0.5×、0.25× 切换同一原始 MP4。不得剪辑、补帧或跨设备拼接。`device-manifest.json` 记录选择、录像、仪器测量文件摘要与缺项。`selection.jsonl` 保留设备目录信息，`run.log` 和 JUnit 用于核对实际作业结果。
+
+- `story.json` 记录同一场景从空纸到独写、后台归来与 Activity 重建的事件顺序，时间相对于测试开始。定位原片时对齐第一步，录像可能还含其他用例。`MoonStoryDeviceTest` 用真实输入连接提交组词和 `@`，离线提交指令，以合成短候选检查右滑接纳、引号、继续输入打断、切换与反向拖动、清理和撤销。回答卡内的“反过来呢？”在离线时作为新问题，断言它没有关联父回答。单独的 `syntheticParentIsBoundToTheSelectedExchangeBeforeOfflineFallback` 通过合成记录和显式父标识检查关联与失效拒绝。两项都不能证明中文输入法候选窗、服务商质量、线上追问、自动预测时机或进程死亡恢复。
+- `pressure-100000.json` 与 `pressure-300000.json` 分别记录中文合成稿 UTF-16 长度、60 次逐字输入、并发段落重建与合成流投递。`input_only_p95_ms` 量到输入调用返回。`input_to_frame_commit_p95_ms` 量到新字基线位于编辑器可见区后的首个硬件帧提交回调。屏幕实际扫描输出时间 `physical_display_p95_ms` 留空。使用原始纳秒样本计算最近秩 P95，帧提交代理目标 ≤50 ms。
+- `story.json` 的 `card_motion` 单独测量四次切卡和一次反向拖动的窗口帧。该窗口和两个长稿压力窗口分别按 `FrameMetrics.TOTAL_DURATION > DEADLINE` 计算错帧，目标 <3%。记录丢失的回调，缺样不能放行。窗口还可能包含光标、键盘等同时绘制的内容。
+- `refresh_hz` 记录采样设备的刷新率，`observed_fps` 为采样有效帧数除以窗口时长。PSS 为抽样峰值。电量计仅记录整机充电状态与起止微安时，硬件不支持时填空。结合 Test Lab 性能数据核对，充电或短时读数不能换算为应用长期耗电。60 Hz、120 Hz、HyperOS、TalkBack、系统关闭动画、真实中文输入法、冷启动和进程终止恢复逐项记录可获得的证据。
+- [真机清单检查](ci/device-evidence.py) 按 `modelId-versionId-…` 设备结果目录匹配选择清单，要求每台均有非空录像。若服务返回的命名或拉取层级不同，先保留原始材料并核实对应关系，当前检查会阻断。仪器模式要求连续场景与压力测试，以及混编保护、最后一份附件移除、提醒句只讨论、取消指令不落稿和父回答关联这五项回归用例。另查上述三份报告、运行身份与设备信息，从原始数据复算 P95 和错帧率，失败时仍尝试上传现有材料。Robo 仅作独立的 Release 启动探测。日常入口的设备、正式签名和启动探测均记为未验证。
+
+### 作业核对表
 
 | 作业 | 证据与判定 |
 |---|---|

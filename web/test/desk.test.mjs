@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import {
   bridgeAvailable, createBridge, fileLimit, move, paperTitle, phoneRecord, publication, readChat,
-  readDocument, requestBody, shelf, toggleVisible, wordCount,
+  readDocument, requestBody, shelf, toggleVisible, wordCount, sessionDeadline,
 } from '../desk/model.js'
 
 const location = new URL('https://192.168.1.2:3456/desk/')
@@ -86,12 +86,44 @@ test('未配对不请求文稿或对话，错误配对码不提交，401 不保�
   assert.equal(called, 1)
 })
 
+test('桌面授权按手机剩余时间、空闲时间和一小时上限中最早的时间结束', () => {
+  assert.deepEqual(sessionDeadline(200, 200, 120_000), { limit: 120_200, expires: 120_200 })
+  assert.deepEqual(sessionDeadline(200, 200), { limit: 3_600_200, expires: 900_200 })
+  assert.equal(sessionDeadline(200, 3_599_200, 999_000_000).expires, 3_600_200)
+  assert.equal(sessionDeadline(200, 220, -1).expires, 220)
+})
+
+test('共享的已有回答和新对话分别授权，刷新和断开会收回授权', async () => {
+  let refreshed = false
+  const api = createBridge({ marker: '1', location, transport(path) {
+    if (path === '/api/pair') return json({ token: 't', chat: 'true', includeReplies: true })
+    if (path === '/api/papers') {
+      refreshed = true
+      return json({ papers: [phone], chat: true, includeReplies: false })
+    }
+    if (path.startsWith('/api/paper?')) return json({ paper: first })
+    throw Error('unexpected request')
+  } })
+  await api.pair('00000001')
+  assert.equal(api.canChat, false)
+  assert.equal(api.includesReplies, true)
+  assert.deepEqual((await api.open(phone.id)).replies, first.replies)
+  await api.list()
+  assert.equal(refreshed, true)
+  assert.equal(api.canChat, true)
+  assert.equal(api.includesReplies, false)
+  assert.deepEqual((await api.open(phone.id)).replies, [])
+  api.disconnect(false)
+  assert.equal(api.canChat, false)
+  assert.equal(api.includesReplies, false)
+})
+
 test('同源请求保护前导零、请求头、会话、按需读取和断开后禁用请求', async () => {
   const requests = [], activity = []
   const api = createBridge({ marker: '1', location, onActivity: started => activity.push(started), transport(url, options) {
     requests.push({ url, ...options })
     switch (url) {
-      case '/api/pair': return json({ token: 'secret', chat: true })
+      case '/api/pair': return json({ token: 'secret', chat: true, includeReplies: true })
       case '/api/papers': return json({ papers: [first] })
       case '/api/chat': return new Response(row('山上有雪', true))
       case '/api/disconnect': return Promise.resolve(json({}))

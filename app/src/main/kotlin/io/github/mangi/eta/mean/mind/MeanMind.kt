@@ -21,8 +21,7 @@ internal val mindJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
 /** Single writer per process, including after Activity recreation. Queue deletion
  * requests received during vault startup. Never write a default state over unreadable data. */
-private class MindStore(context: Context) {
-    private val vault = MeanVault(context.applicationContext)
+private class MindStore(private val readRecord: () -> String?, private val writeRecord: (String) -> Unit) {
     private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val dirty = Channel<Unit>(Channel.CONFLATED)
     private val snapshot = MutableStateFlow(MindState())
@@ -31,44 +30,59 @@ private class MindStore(context: Context) {
 
     init {
         io.launch {
-            load()
             for (ignored in dirty) {
                 val value = snapshot.value
-                if (!value.ready) continue
+                if (!value.ready) {
+                    load()
+                    continue
+                }
                 try {
-                    vault.write(KEY, mindJson.encodeToString(value))
+                    writeRecord(mindJson.encodeToString(value))
                     synchronized(this@MindStore) {
-                        if (snapshot.value === value && value.error == SAVE_ERROR) snapshot.value = value.copy(error = "")
+                        if (snapshot.value === value) snapshot.value = value.copy(saving = false,
+                            error = if (value.error == SAVE_ERROR) "" else value.error)
                     }
                 } catch (_: Exception) {
-                    synchronized(this@MindStore) { snapshot.value = snapshot.value.copy(error = SAVE_ERROR) }
+                    synchronized(this@MindStore) { snapshot.value = snapshot.value.copy(error = SAVE_ERROR, saving = false) }
                 }
             }
         }
+        dirty.trySend(Unit)
     }
 
     private fun load() {
         try {
-            val read = vault.read(KEY)?.let { mindJson.decodeFromString<MindState>(it) } ?: MindState()
-            require(read.schema == 1)
-            read.warm()
+            val read = readRecord()?.let { mindJson.decodeFromString<MindState>(it).validated() } ?: MindState()
             synchronized(this) {
                 if (snapshot.value.ready) return
                 val restored = pendingRemoval.fold(read) { s, id -> s.forgetPage(id) }
                     .today(localDay(System.currentTimeMillis()))
                 pendingRemoval.clear()
-                snapshot.value = restored.copy(ready = true)
+                snapshot.value = restored.copy(ready = true, quiet = snapshot.value.quiet, moodStart = snapshot.value.moodStart,
+                    mood = if (restored.fixed) restored.mood else "平静", saving = restored != read)
                 if (restored != read) dirty.trySend(Unit)
             }
         } catch (_: Exception) {
             synchronized(this) {
-                if (!snapshot.value.ready) snapshot.value = MindState(error = "加密记忆暂时无法读取。已停用学习并保留原文件。")
+                if (!snapshot.value.ready) snapshot.value = snapshot.value.copy(saving = false,
+                    error = "无法读取加密记忆。原文件已保留，学习已暂停。请在设备解锁后重试。")
             }
         }
     }
 
+    @Synchronized
     fun retry() {
-        if (!state.value.ready) io.launch { load() } else dirty.trySend(Unit)
+        val value = snapshot.value
+        if (value.error.isEmpty() || value.saving) return
+        snapshot.value = value.copy(saving = true)
+        dirty.trySend(Unit)
+    }
+
+    @Synchronized
+    fun session(quiet: Boolean, now: Long) {
+        val value = snapshot.value
+        snapshot.value = value.copy(quiet = quiet, moodStart = now, mood = if (value.fixed) value.mood else "平静")
+        if (value.ready && value.saving) dirty.trySend(Unit)
     }
 
     @Synchronized
@@ -77,7 +91,7 @@ private class MindStore(context: Context) {
         if (!old.ready) return
         val next = transform(old)
         if (old != next) {
-            snapshot.value = next
+            snapshot.value = next.copy(quiet = old.quiet, moodStart = old.moodStart, saving = true)
             dirty.trySend(Unit)
         }
     }
@@ -88,30 +102,67 @@ private class MindStore(context: Context) {
     }
 
     companion object {
-        private const val SAVE_ERROR = "记忆尚未写入，请检查可用空间并重试。"
+        private const val SAVE_ERROR = "记忆尚未写入。请腾出设备空间后重试，退出应用可能丢失这些修改。"
         private var instance: MindStore? = null
-        @Synchronized fun obtain(context: Context) = instance ?: MindStore(context).also { instance = it }
+        @Synchronized fun obtain(context: Context): MindStore {
+            instance?.let { return it }
+            val vault = MeanVault(context.applicationContext)
+            return MindStore({ vault.read(KEY) }, { vault.write(KEY, it) }).also { instance = it }
+        }
     }
 }
 
-internal class MeanMind(context: Context) {
-    private val store = MindStore.obtain(context)
+internal class MeanMind private constructor(private val store: MindStore) {
+    constructor(context: Context) : this(MindStore.obtain(context))
+    internal constructor(read: () -> String?, write: (String) -> Unit) : this(MindStore(read, write))
     val state: StateFlow<MindState> = store.state
-    private val shown = LinkedHashMap<String, Pair<String, String>>()
+    private val shown = linkedSetOf<String>()
     private var previousKeyAt = 0L
-    private var lastGap = 0L
     private var typingPaper = ""
     private var averageGap = 0.0
+    private var activePaper = ""
+    private var wake: Pair<Long, Int>? = null
+    private var removalGeneration = 0L
 
-    fun update(transform: (MindState) -> MindState) = store.update(transform)
+    @Synchronized
+    fun update(transform: (MindState) -> MindState) = store.update { old ->
+        val next = transform(old)
+        if (old.learn && !next.learn || old.memory && !next.memory || old.blockedPapers != next.blockedPapers ||
+            next.memories.size < old.memories.size || next.encounters.size < old.encounters.size) removalGeneration++
+        next
+    }
     fun retry() = store.retry()
 
     @Synchronized
+    fun switchPaper(paperId: String, quiet: Boolean) {
+        if (activePaper == paperId && state.value.quiet == quiet) return
+        activePaper = paperId
+        typingPaper = ""
+        previousKeyAt = 0L
+        averageGap = 0.0
+        wake = null
+        store.session(quiet, System.currentTimeMillis())
+    }
+
+    private fun pace(paperId: String) = when {
+        typingPaper != paperId || averageGap == 0.0 -> 0
+        averageGap < 140 -> 1
+        averageGap < 380 -> 2
+        else -> 3
+    }
+
+    @Synchronized
+    fun captureWake(paperId: String) {
+        wake = if (typingPaper == paperId && !state.value.quiet && state.value.learn)
+            (android.os.SystemClock.elapsedRealtime() - previousKeyAt).coerceIn(0L, 60_000L) to pace(paperId) else null
+    }
+
+    @Synchronized
     fun observeTyping(paperId: String) {
-        if (!state.value.ready || !state.value.learn || paperId in state.value.blockedPapers) return
+        if (state.value.quiet || !state.value.ready || !state.value.learn || paperId in state.value.blockedPapers) return
         val now = android.os.SystemClock.elapsedRealtime()
         val gap = now - previousKeyAt
-        lastGap = if (typingPaper != paperId) 0 else gap.coerceIn(0L, 60_000L)
+        wake = null
         if (typingPaper != paperId) averageGap = 0.0
         else if (gap in 12..1800) averageGap = if (averageGap == 0.0) gap.toDouble() else averageGap * .8 + gap * .2
         typingPaper = paperId
@@ -119,8 +170,10 @@ internal class MeanMind(context: Context) {
     }
 
     fun refreshDay() {
-        val day = localDay(System.currentTimeMillis())
-        if (state.value.day != day) update { it.today(day) }
+        val now = System.currentTimeMillis()
+        val day = localDay(now)
+        if (state.value.day != day || state.value.mood != "平静" && !state.value.fixed)
+            update { it.today(day).withMood(activePaper, now) }
     }
 
     @Synchronized
@@ -132,31 +185,31 @@ internal class MeanMind(context: Context) {
         hasFiles: Boolean = false,
         manual: Boolean = false,
         learnTiming: Boolean = true,
+        allowCommands: Boolean = false,
+        submitted: Boolean = false,
     ): MindDecision {
         refreshDay()
-        val pace = when {
-            typingPaper != paper.id || averageGap == 0.0 -> 0
-            averageGap < 140 -> 1
-            averageGap < 380 -> 2
-            else -> 3
-        }
-        val observed = if (symbol.isNotBlank() && typingPaper == paper.id && pauseMs == 0L) lastGap else pauseMs
-        return inferMind(state.value, paper, observed, symbol, instruction, hasFiles, manual,
-            System.currentTimeMillis(), pace, shown[paper.id]?.first, learnTiming)
+        val recorded = wake?.takeIf { submitted && typingPaper == paper.id }
+        if (submitted) wake = null
+        val stamp = paper.attemptStamp()
+        return inferMind(state.value, paper, recorded?.first ?: pauseMs, symbol, instruction, hasFiles, manual,
+            System.currentTimeMillis(), recorded?.second ?: pace(paper.id), stamp.takeIf { it in shown }, learnTiming,
+            allowCommands, submitted)
     }
 
     @Synchronized
     fun started(decision: MindDecision) {
         if (decision.action != MindAction.ANSWER && decision.action != MindAction.SUGGEST) return
-        shown[decision.paperId] = decision.stamp to decision.id
-        if (shown.size > 64) shown.remove(shown.keys.first())
+        if (state.value.quiet || activePaper.isNotEmpty() && activePaper != decision.paperId) return
+        shown.add(decision.stamp)
+        if (shown.size > 256) shown.remove(shown.first())
         val sample = decision.sample ?: return
-        update { it.append(sample).echoFor(sample.paper) }
+        update { it.append(sample).echoFor(sample.paper, sample.features).withMood(sample.paper, sample.at) }
     }
 
     fun feedback(decisionId: String, feedback: MindFeedback, text: String = "") {
         val event = FeedbackEvent(decisionId, feedback, System.currentTimeMillis())
-        update { it.vote(event, text) }
+        update { it.vote(event, text).withMood(activePaper, event.at) }
     }
 
     /** Keep only the direction of a substantial edit. Never persist either text. */
@@ -171,22 +224,71 @@ internal class MeanMind(context: Context) {
     }
 
     fun undoFeedback(decisionId: String) = update { s ->
-        s.feedback.findLast { it.decisionId == decisionId }?.let { s.retract(it.id) } ?: s
+        s.feedback.findLast { it.decisionId == decisionId }?.let { s.retract(it.id).withMood(activePaper, System.currentTimeMillis()) } ?: s
     }
 
     @Synchronized
     fun cancel(decisionId: String) {
-        shown.entries.removeAll { it.value.second == decisionId }
-        update { it.cancelRun(decisionId) }
+        // A failed or cancelled attempt is still an attempt on this version.
+        update { it.cancelRun(decisionId).withMood(activePaper, System.currentTimeMillis()) }
     }
 
     @Synchronized
     fun forgetPaper(id: String) {
-        shown.remove(id)
+        removalGeneration++
+        shown.removeAll { it.startsWith("$id:") }
         store.forgetPaper(id)
+        if (id == activePaper) store.session(state.value.quiet, System.currentTimeMillis())
+    }
+
+    @Synchronized
+    fun clearContributions(paperId: String, replyIds: Set<String>): () -> Unit {
+        val before = state.value
+        if (!before.ready || replyIds.isEmpty()) return {}
+        val after = before.withoutContributions(paperId, replyIds).withMood(activePaper, System.currentTimeMillis())
+        if (after == before) return {}
+        update { after }
+        val generation = removalGeneration
+        val restore = before.removedSince(after)
+        var used = false
+        return {
+            update { current ->
+                if (used || generation != removalGeneration || current.quiet || !current.learn || paperId in current.blockedPapers) current
+                else {
+                    used = true
+                    current.undoRemoval(restore).withMood(activePaper, System.currentTimeMillis())
+                }
+            }
+        }
     }
 
     fun pauseMemory(id: String) = update { s -> s.copy(memories = s.memories.map { if (it.id == id) it.copy(paused = true) else it }) }
+
+    /** A restore must never replace an unreadable vault. Keep the rollback only in
+     * the current screen, and invalidate it after any subsequent content change. */
+    @Synchronized
+    fun restoreBackup(restored: MindState): (() -> Boolean)? {
+        val previous = state.value
+        if (!previous.ready || previous.saving || previous.error.isNotEmpty() || !restored.ready) return null
+        val replacement = restored.today(previous.day).copy(learn = false, memory = false, echo = false,
+            expressive = false, blockedPapers = previous.blockedPapers + restored.blockedPapers,
+            presence = Presence.MANUAL, quiet = previous.quiet, moodStart = previous.moodStart)
+        removalGeneration++
+        update { replacement }
+        val generation = removalGeneration
+        return {
+            var restoredPrevious = false
+            update { current ->
+                if (generation != removalGeneration || current.copy(saving = false, error = "") != replacement) current
+                else {
+                    removalGeneration++
+                    restoredPrevious = true
+                    previous
+                }
+            }
+            restoredPrevious
+        }
+    }
 
     fun permits(decision: MindDecision, paper: Paper): Boolean =
         state.value.permitsDecision(decision, paper, System.currentTimeMillis())
@@ -194,7 +296,7 @@ internal class MeanMind(context: Context) {
     /** Return a local result instead of routing memory commands to a provider. */
     fun localReply(decision: MindDecision): String? {
         if (!decision.explicit || decision.intent !in setOf(MindIntent.REMEMBER, MindIntent.RECALL, MindIntent.FORGET)) return null
-        if (!state.value.ready) return "记忆库还未就绪，请稍后重试。"
+        if (!state.value.ready || state.value.error.isNotEmpty()) return state.value.error.ifBlank { "记忆库还未就绪，请稍后重试。" }
         var result = ""
         update { current ->
             val reply = applyLocalCommand(current, decision)
@@ -208,16 +310,24 @@ internal class MeanMind(context: Context) {
 /** Recheck at dispatch and while streaming. A cursor alone never grants permission. */
 internal fun MindState.permitsDecision(decision: MindDecision, paper: Paper, now: Long): Boolean {
     if (decision.action != MindAction.ANSWER && decision.action != MindAction.SUGGEST) return false
-    if (paper.id != decision.paperId) return false
+    if (paper.id != decision.paperId || paper.branch != decision.branch || paper.book != decision.book || paper.chapter != decision.chapter) return false
+    if (decision.intent in guardedIntents && (!decision.explicit || !decision.approvedInstruction)) return false
     if (!decision.explicit) {
-        if (!ready || waitingForSummons(now) || paper.privateEdits || decision.scene in muted) return false
+        if (!enabled(paper) || waitingForSummons(now) || decision.scene in muted) return false
         if (decision.sample != null && !learn) return false
     }
     if (decision.learning && !enabled(paper)) return false
     if (decision.usesLearnedStyle && !learn) return false
+    if (decision.descriptionIds.isNotEmpty() && !descriptions(paper).map { it.id }.containsAll(decision.descriptionIds)) return false
     if (decision.memoryIds.isEmpty()) return true
     val allowed = inScope(paper, localDay(now)).map { it.id }.toSet()
     return allowed.containsAll(decision.memoryIds)
+}
+
+private fun Paper.attemptStamp(): String {
+    val anchor = selection.coerceIn(0, text.length)
+    val start = text.lastIndexOf('\n', anchor - 1) + 1
+    return "$id:$revision:$start"
 }
 
 /** Pure entry point for chronological replay. The current instruction does not enter
@@ -234,12 +344,17 @@ internal fun inferMind(
     pace: Int = 0,
     shownStamp: String? = null,
     learnTiming: Boolean = true,
+    allowCommands: Boolean = false,
+    submitted: Boolean = manual || symbol.isNotEmpty() && instruction.isNotBlank(),
 ): MindDecision {
-    val hand = manual || symbol.isNotBlank()
-    if (!hand && policy.waitingForSummons(now)) return MindDecision(MindAction.SILENT, MindIntent.NOTE, false,
+    val binding = policy.wakeIntent(symbol)
+    val hand = manual || binding != null
+    if (symbol.isNotEmpty() && binding == null) return MindDecision(MindAction.SILENT, MindIntent.NOTE, false, "保留原文", "", paperId = paper.id)
+    if (hand && (!submitted || instruction.isBlank())) return MindDecision(MindAction.CURSOR, binding ?: MindIntent.DISCUSS,
+        false, "等待你的指令", "", paperId = paper.id)
+    if (!hand && (policy.waitingForSummons(now) || !policy.enabled(paper))) return MindDecision(MindAction.SILENT, MindIntent.NOTE, false,
         "等待主动召唤", "", paperId = paper.id)
-    if (!hand && paper.privateEdits) return MindDecision(MindAction.SILENT, MindIntent.NOTE, false, "本稿包含独写内容", "", paperId = paper.id)
-    val context = readContext(paper, instruction, symbol, hasFiles, manual)
+    val context = readContext(paper, instruction, symbol, hasFiles, manual, allowCommands, submitted, binding)
     if (context.listening) {
         // Listening has no provider request, learning sample or memory lookup.
         val result = chooseAction(context, policy, Prediction(), pauseMs, alreadyHandled = false)
@@ -252,22 +367,21 @@ internal fun inferMind(
         while (end > 0 && paper.text[end - 1].isWhitespace()) end--
         if (end > 0) readContext(paper.copy(selection = end), "", "", hasFiles, false) else context
     } else context
-    val stamp = "${paper.selection}:${context.line.hashCode()}:$hasFiles"
+    val stamp = paper.attemptStamp()
     val same = shownStamp == stamp && !hand
     val allowed = policy.enabled(paper) && policy.learn && before.authored && before.scene != Scene.PROTECTED
     val feature = Features(before.scene, paper.book, paper.branch, before.line.length < 36, before.question,
         before.line.lastOrNull()?.let { it in "。！？!?.…" } == true, hasFiles,
-        (pauseMs / 1000L).coerceIn(0, 60).toInt(), pace)
+        (pauseMs / 1000L).coerceIn(0, 60).toInt(), pace, paper.chapter)
     val prediction = if (allowed) policy.predict(feature, now) else Prediction()
     val result = when {
         same -> Intervention(MindAction.SILENT, "同一段落已经回应过")
-        !hand && context.explicit && (pauseMs < 900 || !policy.ready) ->
-            Intervention(MindAction.SILENT, "等待明确指令提交")
         !hand && policy.rhythm != Rhythm.NATURAL && pauseMs < (if (context.question) policy.rhythm.question else policy.rhythm.cursor) ->
             Intervention(MindAction.SILENT, "给你留些思考时间")
         else -> chooseAction(context, policy, prediction, pauseMs, same)
     }
     val intent = when {
+        context.explicit && context.intent in guardedIntents && !allowCommands -> MindIntent.DISCUSS
         context.explicit -> context.intent
         result.action == MindAction.SUGGEST -> MindIntent.CONTINUE
         context.scene == Scene.FEELING -> MindIntent.COMPANION
@@ -281,30 +395,40 @@ internal fun inferMind(
     val deliver = result.action == MindAction.ANSWER || result.action == MindAction.SUGGEST
     val subject = context.instruction.ifBlank { context.line }
     val memoryIntent = intent in setOf(MindIntent.REMEMBER, MindIntent.FORGET, MindIntent.RECALL)
-    val memories = if (deliver && !memoryIntent) policy.relevant(paper, subject, intent) else emptyList()
-    val hints = if (deliver && !memoryIntent && allowed) policy.preferences(paper, before.scene) else emptyList()
+    // Only the actual, submitted instruction may narrow the current request.
+    // Never persist an exception or treat a character's dialogue as a preference.
+    val once = if (context.explicit && allowCommands) context.instruction else ""
+    val excludeMemory = noMemoryThisTurn.containsMatchIn(once)
+    val excludeLearning = noLearningThisTurn.containsMatchIn(once)
+    val memories = if (deliver && !memoryIntent && !excludeMemory) policy.relevant(paper, subject, intent, localDay(now)) else emptyList()
+    val hints = if (deliver && !memoryIntent && allowed && !excludeLearning) policy.preferences(paper, before.scene, now) else emptyList()
     val prompt = if (deliver && !memoryIntent) policy.promptFor(paper, context, intent, memories, hints) else ""
     val id = UUID.randomUUID().toString()
     // Direct commands carry the label in the prose itself, so never learn timing
     // from them. They must remain deliberate even after months of examples.
-    val sample = if (deliver && allowed && !memoryIntent) {
+    val sample = if (deliver && allowed && !memoryIntent && !excludeLearning) {
         // Another turn in the same conversation is feedback on the answer, not
         // a new example of *when* to approach the author at this cursor position.
-        val eligible = learnTiming && commandOf(before.line) == null && before.line.isNotBlank()
+        val eligible = learnTiming && commandOf(before.line, manual = true) == null && before.line.isNotBlank()
         val style = if (eligible && before.scene !in setOf(Scene.FILE, Scene.QUESTION)) voiceOf(paper) else null
         Encounter(id, paper.id, now, localDay(now), feature, context.explicit, intent, result.action, prediction.probability, style,
             timingEligible = eligible && (!context.explicit || hand))
     } else null
     return MindDecision(result.action, intent, context.explicit, result.why, prompt, id, sample,
         if (memoryIntent) subject else "", paper.id, paper.book, paper.branch, paper.chapter,
-        policy.enabled(paper), memories.map { it.id }, stamp, hints.isNotEmpty(), context.scene)
+        policy.enabled(paper), memories.map { it.id }, stamp, hints.isNotEmpty(), context.scene,
+        approvedInstruction = hand && submitted && allowCommands,
+        descriptionIds = if (prompt.isBlank()) emptySet() else policy.descriptions(paper).map { it.id }.toSet())
 }
 
+private val noMemoryThisTurn = Regex("^(?:请)?(?:这次|本次|这一轮|这回)(?:请)?(?:别|不要|不用|不)(?:使用|用|引用|参考|读取|调取)(?:我的|个人|旧的)?记忆")
+private val noLearningThisTurn = Regex("^(?:请)?(?:这次|本次|这一轮|这回)(?:请)?(?:别|不要|不用|不)(?:学习|采样|记录偏好)")
 private val rememberCommand = Regex("^.*?(?:记住|记下我的偏好)[：:，,\\s]*")
 private val forgetCommand = Regex("^.*?(?:忘记|忘掉)[：:，,\\s]*")
 
 internal fun applyLocalCommand(state: MindState, d: MindDecision): Pair<MindState, String> {
-    if (!d.explicit || d.action != MindAction.ANSWER) return state to "请明确说明要处理的记忆。"
+    if (!state.ready || state.quiet || !d.explicit || !d.approvedInstruction || d.action != MindAction.ANSWER)
+        return state to "请在允许记忆的文稿里明确提交记忆指令。"
     if (d.intent == MindIntent.FORGET && ("不要记" in d.subject)) {
         return state.copy(blockedPapers = state.blockedPapers + d.paperId) to
             "已暂停本稿的学习和记忆引用。需要删除旧记录时，请在记忆设置中选择「忘记本稿」。"
@@ -315,8 +439,9 @@ internal fun applyLocalCommand(state: MindState, d: MindDecision): Pair<MindStat
         MindIntent.REMEMBER -> {
             val text = d.subject.replaceFirst(rememberCommand, "").trim()
             if (text.isBlank() || text in listOf("这件事", "它", "这个", "这段话")) return state to "请写下要记住的具体内容，或在回答旁标记「记住」。"
+            if (sensitiveMemory(text)) return state to "可能涉及隐私，尚未保存。请在「管理记忆」中确认内容和引用范围。"
             val kind = if (text.startsWith("我喜欢") || text.startsWith("我不喜欢") || "偏好" in text) Kind.PREFERENCE else Kind.FACT
-            val scope = if (paper.book.isBlank()) Reach.PERSONAL else Reach.BOOK
+            val scope = if (paper.book.isBlank()) Reach.PAGE else Reach.BOOK
             val item = memoryFrom(paper, text, kind, scope, state.day).copy(from = "明确的记忆指令", originEvent = d.id)
             val next = state.add(item)
             when {

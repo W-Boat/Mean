@@ -1,6 +1,7 @@
 package io.github.mangi.eta.mean.library
 
 import io.github.mangi.eta.mean.Paper
+import io.github.mangi.eta.mean.Origin
 import io.github.mangi.eta.mean.Reply
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -111,5 +112,58 @@ class LibraryPersistenceTest {
         assertEquals(listOf(old), library.all())
         assertTrue(storage.keys("files/").isEmpty())
         assertNull(storage.read(IMPORT_LOG))
+    }
+
+    @Test fun archiveIsReversibleAndSurvivesSavingTrashRecoveryAndAnOlderJournal() {
+        val storage = Records()
+        val library = PaperLibrary(storage)
+        val paper = Paper(id = "older", text = "旧稿", selection = 1, revision = 8, book = "雪", chapter = 3)
+        storage.write(PAPER_PREFIX + paper.id, """{"head":${libraryJson.encodeToString(paper)},"trashedAt":0}""")
+        assertEquals(listOf(paper), library.index(false).visible(false))
+        library.archive(paper.id, true)
+        library.archive(paper.id, true)
+        assertTrue(library.index(false).visible(false).isEmpty())
+        assertEquals(listOf(paper), library.index(false).visible(true))
+        assertEquals(paper, library.load(paper.id))
+        val edited = library.saveIfCurrent(paper, paper.copy(text = "改稿"))
+        assertThrows(IllegalArgumentException::class.java) { library.saveIfCurrent(paper, paper.copy(text = "过期覆盖")) }
+        assertEquals(paper, library.history(paper.id).atRevision(8))
+        assertNull(library.history(paper.id).atRevision(5))
+        library.trash(paper.id, true)
+        assertNull(library.history(paper.id).atRevision(8))
+        assertEquals(listOf(edited), library.index(true).visible(false))
+        library.trash(paper.id, false)
+        val reopened = PaperLibrary(storage)
+        assertEquals(listOf(edited), reopened.index(false).visible(true))
+        reopened.archive(paper.id, false)
+        assertEquals(listOf(edited), reopened.index(false).visible(false))
+        assertEquals(1, reopened.history(paper.id).undo.size)
+    }
+
+    @Test fun preloadedShelfShowsRealSortedResultsWithoutWaitingForAnEffect() {
+        val older = Paper(id = "old", text = "昨天的雪", updatedAt = 1)
+        val newer = Paper(id = "new", title = "长".repeat(71) + "📗", text = "雪落在末班车。", updatedAt = 2)
+        val state = ShelfState(listOf(older, newer))
+        assertFalse(state.needsLookup(0))
+        assertEquals(listOf(newer, older), state.matches.orEmpty().map { it.paper })
+        assertFalse(newer.label().last().isHighSurrogate())
+        state.filter = LibraryFilter(query = "末班车")
+        assertTrue(state.needsLookup(0))
+        assertEquals(newer, findPapers(requireNotNull(state.index).visible(false), state.filter).single().paper)
+        assertTrue(findPapers(listOf(newer), LibraryFilter(query = "沙漠")).isEmpty())
+        assertFalse(ShelfState(emptyList()).needsLookup(0))
+        assertTrue(ShelfState(null).needsLookup(0))
+    }
+
+    @Test fun authorViewKeepsInterleavedAuthorWordsAndBudgetsRestorableContent() {
+        val mark = Origin(0, 2, "ai", originalText = "原句".repeat(1000), mixed = true, adoptionId = "a")
+        val paper = Paper(text = "雪落在雪落", origins = listOf(mark, mark.copy(start = 3, end = 5, originalText = "")))
+        assertEquals("在", paper.authorText())
+        val next = paper.copy(text = "在", origins = emptyList())
+        assertEquals(listOf("在"), historyExcerpt(paper, next, authorOnly = true, compare = false))
+        assertEquals(listOf("两版正文相同。"), historyExcerpt(paper, next, authorOnly = true, compare = true))
+        val change = PreviousPaper.between(paper, next)
+        assertTrue(change.cost() > mark.originalText.length)
+        assertEquals(paper, change.applyTo(next))
     }
 }

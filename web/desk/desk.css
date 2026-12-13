@@ -190,12 +190,16 @@ article { padding-bottom: max(24vh, 100px); }
 #clear-chat { color: var(--quiet); font-size: .76rem; }
 #thread { flex: 1; overflow-y: auto; min-height: 0; padding: 8px 3px 28px; font-size: .92rem; }
 .user, .answer { margin: 1.4rem 0; overflow-wrap: anywhere; white-space: pre-wrap; }
-.user { background: var(--soft); border-radius: 14px 14px 2px 14px; width: fit-content; max-width: 90%; padding: .68em .92em; margin-left: auto; }
+.user { font-size: .92em; color: var(--quiet); margin-bottom: .65em; }
+.answer { margin-top: .65em; }
+.answer + .user { padding-top: 1.25rem; border-top: 1px solid var(--hair); }
+#thread:focus-visible, #reader:focus-visible { outline: 2px solid var(--quiet); outline-offset: -2px; }
 .answer { line-height: 1.86; font-family: var(--serif); }
 .user small, .answer small { display: block; color: var(--accent); font-family: var(--sans); }
 .answer small { margin-top: .5em; color: var(--red); }
 .composer, .composer small { font: 400 .75rem/1.6 var(--sans); color: var(--quiet); }
-.prompt { margin-block: 9px; padding: 13px; border: 1px solid var(--hair); border-radius: 16px; background: var(--paper); }
+.prompt { margin-block: 9px; padding: 13px 2px; border-top: 1px solid var(--hair); background: var(--paper); }
+.prompt:focus-within { border-color: var(--ink); }
 #question { color: var(--ink); width: 100%; line-height: 1.65; font-size: .92rem; outline: none; }
 #send { border-radius: 50%; }
 #context-label, #reply-option { display: flex; gap: 8px; align-items: center; cursor: pointer; min-height: 28px; }
@@ -216,7 +220,10 @@ dialog input:not([type='checkbox']), dialog select { display: block; margin-top:
 #order { list-style: none; margin: 0; padding: 0; max-height: 24vh; overflow-y: auto; border-block: 1px solid var(--hair); }
 #order li { display: flex; align-items: center; gap: 8px; padding: 4px; }
 .order-no { color: var(--quiet); font: italic 1rem Georgia, serif; width: 26px; }
-.order-label { flex: 1; }
+.order-label { flex: 1; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.export-actions small { display: block; margin-top: .65rem; }
+dialog { overflow-wrap: anywhere; overscroll-behavior: contain; }
+dialog h2, .prose :is(h1,h2,h3) { text-wrap: balance; }
 #order button { font-size: 1rem; }
 #progress { display: block; height: 5px; width: 100%; margin: -6px 0 16px; }
 #notice { position: absolute; align-self: center; bottom: calc(100% + .75rem); z-index: 1; padding: .6rem 1rem; max-width: min(90%, 32rem); background: var(--ink); color: var(--paper); border-radius: .85rem; font-size: .84rem; overflow-wrap: anywhere; pointer-events: none; animation: slide-in .2s ease-out; }
@@ -226,7 +233,9 @@ dialog input:not([type='checkbox']), dialog select { display: block; margin-top:
 @keyframes slide-in { from { opacity: 0; transform: translateY(5px); } }
 @media (max-height: 560px) {
   .shelf-top { padding-block-start: 7px; }
-  .shelf-foot p, #chat-note { display: none; }
+  .shelf-foot p { display: none; }
+  #conversation { overflow: auto; }
+  #thread { min-height: 76px; }
   .create { margin: 3px 0; }
   #library { overflow-y: auto; }
   #shelf { min-height: 90px; }
@@ -252,7 +261,7 @@ dialog input:not([type='checkbox']), dialog select { display: block; margin-top:
   .large-only, .search kbd, #exit kbd { display: none; }
   button, .button, .icon, .create button, .filters select, .search, .search input,
   #archive summary, #reply-option, #context-label, .shelf-foot a, #static-copy a,
-  dialog input:not([type='checkbox']), dialog select { min-width: 44px; min-height: 44px; }
+  dialog input:not([type='checkbox']), dialog select { min-width: 48px; min-height: 48px; }
   .icon { width: auto; height: auto; }
   [data-close], [data-close-panel] { color: var(--quiet); gap: 3px; padding-inline: 7px; }
   .shelf-foot a, #static-copy a { display: inline-flex; align-items: center; }
@@ -264,10 +273,10 @@ dialog input:not([type='checkbox']), dialog select { display: block; margin-top:
     border-radius: 24px 24px 0 0; background: var(--sheet); box-shadow: 0 -1px var(--hair), 0 -8px 28px rgb(0 0 0 / .05);
     padding-inline: max(10px, env(safe-area-inset-left), env(safe-area-inset-right));
   }
-  .tools-open #handle { min-height: 44px; }
-  #tools { width: min(100%, 32rem); gap: 2px; padding: 0 0 10px; animation: none; }
+  .tools-open #handle { min-height: 48px; }
+  #tools { width: min(100%, 32rem); gap: 2px; padding: 0 0 10px; animation: none; flex-wrap: wrap; }
   #tools button {
-    min-width: 44px; min-height: 58px; flex: 1 0 44px; flex-direction: column; gap: 5px;
+    min-width: 48px; min-height: 58px; flex: 1 0 48px; flex-direction: column; gap: 5px;
     font-size: .78rem; line-height: 1.4; border-radius: 14px; padding: 5px 0; margin: 0;
   }
   #tools svg { width: 21px; height: 21px; }
@@ -324,9 +333,9 @@ dialog input:not([type='checkbox']), dialog select { display: block; margin-top:
   #thread { min-height: 72px; padding: 8px 0; font-size: 1rem; }
   .composer { flex: none; }
   #context-label { font-size: .875rem; }
-  .prompt { display: flex; align-items: flex-end; gap: 8px; padding: 6px; margin: 4px 0; border-radius: 19px; background: var(--sheet); }
+  .prompt { display: flex; align-items: flex-end; gap: 8px; padding: 6px 0; margin: 4px 0; }
   .prompt small { display: none; }
-  #question { height: 64px; min-height: 44px; padding: 9px 0 4px 8px; line-height: 1.5; }
+  #question { height: 64px; min-height: 48px; padding: 9px 0 4px; line-height: 1.5; }
   #send { border-radius: 14px; gap: 3px; padding-inline: 10px; white-space: nowrap; }
   #send svg { width: 16px; height: 16px; }
   #chat-note { margin: 8px 4px 0; }
@@ -351,7 +360,7 @@ dialog input:not([type='checkbox']), dialog select { display: block; margin-top:
   #order button { font-size: .85rem; padding: 4px; }
   .order-no { font: inherit; font-variant-numeric: tabular-nums; }
   #export-info { font-size: .85rem; margin: 10px 0; }
-  .export-actions { position: sticky; bottom: 0; padding: 6px 0 0; background: var(--sheet); }
+  .export-actions { padding: 6px 0 0; background: var(--sheet); }
   dialog .wide { min-height: 48px; border-radius: 14px; font-size: 1rem; font-weight: 500; }
   #download { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: center; padding-block: 12px; }
 
@@ -361,7 +370,7 @@ dialog input:not([type='checkbox']), dialog select { display: block; margin-top:
   .short-view #tools button { gap: 2px; min-height: 48px; padding-block: 2px; }
   .short-view #tools svg { height: 18px; width: 18px; }
   .short-view #question { height: 44px; }
-  .short-view #chat-note { display: none; }
+  .short-view #thread { min-height: 72px; }
   .short-view .create { margin-block: 4px; }
   .short-view .shelf-top { padding-bottom: 0; }
   .short-view #shelf { flex: none; overflow: visible; }

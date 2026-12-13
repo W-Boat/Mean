@@ -35,8 +35,16 @@ internal data class MeanRequest(
     val fromDesktop: Boolean = false,
     val images: List<AgentModelClient.ModelImage> = emptyList(),
     val imageConsent: () -> Boolean = { false },
+    val referenceSources: List<String> = emptyList(),
+    val referenceConsent: (() -> Boolean)? = null,
 ) {
-    val mayUseTools get() = toolsConfirmed && !automatic && !scheduled && !fromDesktop && images.isEmpty()
+    val mayUseTools get() = toolsConfirmed && !automatic && !scheduled && !fromDesktop && images.isEmpty() && referenceSources.isEmpty()
+    fun requireReferenceConsent() {
+        val hasEvidence = referenceSources.isNotEmpty()
+        if (hasEvidence && (automatic || scheduled || fromDesktop || referenceConsent == null) || referenceConsent?.invoke() == false) {
+            throw MeanFailure("资料授权已变更，请检查本次引用范围后重试")
+        }
+    }
     val fixedSearch get() = scheduledSearch?.trim()?.takeIf { scheduled && it.isNotEmpty() }
     override fun toString() = "MeanRequest(automatic=$automatic, scheduled=$scheduled, imageCount=${images.size})"
 }
@@ -57,6 +65,7 @@ internal data class MeanReply(
     val contextWindow: Int? = null,
     val estimated: Boolean = false,
     val sources: List<String> = emptyList(),
+    val referenceSources: List<String>? = null,
 )
 
 internal class MeanFailure(val hint: String) : IllegalStateException(hint)

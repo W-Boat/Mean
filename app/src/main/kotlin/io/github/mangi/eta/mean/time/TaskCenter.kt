@@ -48,7 +48,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -85,6 +87,7 @@ import io.github.mangi.eta.mean.library.LibraryAction
 import io.github.mangi.eta.mean.library.LibraryRow
 import io.github.mangi.eta.mean.library.PaperLibrary
 import io.github.mangi.eta.mean.library.label
+import io.github.mangi.eta.mean.library.rememberCollectionDraft
 import io.github.mangi.eta.mean.shell.Ink
 import io.github.mangi.eta.mean.shell.PaperChoice
 import io.github.mangi.eta.ui.components.PreferenceGroupItem
@@ -94,6 +97,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -127,6 +131,7 @@ private fun Action(text: String, click: () -> Unit) {
 }
 
 private fun TimeEntry.status(): String = when {
+    cancelled -> "已取消，保留之前的记录"
     aborted -> "已改期，保留之前的记录"
     agent && !approved -> "尚未授权，不会自动运行"
     paused -> if (failures >= 3) "连续失败，已暂停" else "已暂停"
@@ -147,14 +152,31 @@ private fun LocalDate.relative(today: LocalDate) = when (this) {
 }
 
 private fun TimeEntry.at() = due ?: next ?: history.firstOrNull()?.due ?: created
+private fun TimeEntry.priority() = when {
+    aborted -> 6
+    running -> 0
+    agent && !approved -> 2
+    failures > 0 || done && history.firstOrNull()?.failed == true -> 3
+    paused -> 4
+    done -> 5
+    else -> 1
+}
+
 private fun TimeEntry.section(today: LocalDate, zone: ZoneId): String = when {
+    cancelled -> "已取消"
     aborted -> "已改期"
-    paused -> "已暂停"
     running -> "进行中"
-    done && history.firstOrNull()?.dismissed == true -> "已完成"
-    done -> "已结束"
+    agent && !approved -> "待授权"
+    priority() == 3 -> "执行失败"
+    paused -> "已暂停"
+    done -> "历史"
     else -> Instant.ofEpochMilli(at()).atZone(zone).toLocalDate().relative(today)
 }
+
+internal fun taskGroups(entries: List<TimeEntry>, today: LocalDate, zone: ZoneId) = entries.sortedWith(
+    compareBy<TimeEntry> { it.priority() }.thenBy { if (it.aborted || it.done) -it.at() else it.at() }
+        .thenBy { it.id },
+).groupBy { it.section(today, zone) }
 
 @Composable
 private fun TaskRow(task: TimeEntry, title: String, today: LocalDate, zone: ZoneId, open: () -> Unit) {
@@ -162,6 +184,7 @@ private fun TaskRow(task: TimeEntry, title: String, today: LocalDate, zone: Zone
     val stamp = Instant.ofEpochMilli(task.at()).atZone(zone)
     val completed = task.done && task.history.firstOrNull()?.dismissed == true && !task.aborted
     val secondary = when {
+        task.priority() == 3 -> if (task.paused) "连续失败，已暂停" else if (task.done) "查看失败原因" else "下次执行"
         task.aborted || task.paused || task.running || task.agent && !task.approved -> task.status()
         task.done && !completed -> task.history.firstOrNull()?.let { if (it.saved) "查看本次结果" else it.message } ?: task.status()
         task.snoozeAt != null && task.due == task.snoozeAt -> "稍后再提醒"
@@ -179,7 +202,7 @@ private fun TaskRow(task: TimeEntry, title: String, today: LocalDate, zone: Zone
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Text(task.words.ifBlank { task.original }, color = if (task.done || task.aborted) colors.muted else colors.accent,
                 fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            val day = if (task.done || task.aborted || task.paused) stamp.toLocalDate().relative(today) else null
+            val day = if (task.priority() != 1) stamp.toLocalDate().relative(today) else null
             Text(listOfNotNull(day, secondary, if (task.timing.repeated && !task.aborted) "重复" else null).joinToString(" · "),
                 color = colors.muted, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
@@ -191,7 +214,7 @@ private fun TaskRow(task: TimeEntry, title: String, today: LocalDate, zone: Zone
 // The dedicated reminder sheet is explicit intent. Complete only a leading, unambiguous
 // wall-clock expression. Text typed in the actual paper still follows the original grammar.
 private val plainTime = Regex("^((?:今天|明天|后天|明日|今日)(?:早上|上午|下午|晚上|中午|凌晨)?(?:[0-9]{1,2}[:：][0-9]{2}|[零一二两三四五六七八九十0-9]+点(?:半|一刻|三刻|[零一二三四五六七八九十0-9]+分)?))[，, ]*(.+)$")
-private fun reminderText(input: String): String {
+internal fun reminderText(input: String): String {
     val value = input.trim()
     if (TimeLanguage.parse(value) != TimeIntent.None) return value
     val match = plainTime.matchEntire(value) ?: return value
@@ -268,7 +291,7 @@ private fun ReminderPicker(initial: ZonedDateTime, cancel: () -> Unit, change: (
 @Composable
 private fun TaskSheet(show: Boolean, saving: Boolean, issue: String, input: TextFieldValue, editId: String?,
                       linked: Paper, paper: Paper, library: PaperLibrary, onChange: (TextFieldValue) -> Unit,
-                      onLink: (Paper) -> Unit, onClose: () -> Unit, onSave: (String) -> Unit) {
+                      onLink: (Paper) -> Unit, onClose: () -> Unit, onSave: (String, TimeIntent.Plan) -> Unit) {
     var choosing by remember(show, editId) { mutableStateOf(false) }
     var picking by remember(show, editId) { mutableStateOf<ZonedDateTime?>(null) }
     var focused by remember(show, editId) { mutableStateOf(false) }
@@ -296,9 +319,9 @@ private fun TaskSheet(show: Boolean, saving: Boolean, issue: String, input: Text
                 return@Column
             }
             val text = remember(draft) { reminderText(draft) }
-            val parsed = remember(text) { TimeLanguage.parse(text) }
-            val plan = parsed as? TimeIntent.Plan
             val now = remember(text) { ZonedDateTime.now() }
+            val parsed = remember(text, input.composition) { if (input.composition == null) TimeLanguage.parse(text, now) else null }
+            val plan = parsed as? TimeIntent.Plan
             val moment = plan?.timing?.let { timing ->
                 timing.next(now.toInstant().toEpochMilli())?.let { Instant.ofEpochMilli(it).atZone(timing.zone(now.zone)) }
             }
@@ -366,12 +389,14 @@ private fun TaskSheet(show: Boolean, saving: Boolean, issue: String, input: Text
             if (issue.isNotBlank()) Line(issue, true)
             else if (text.endsWith("提醒我")) Line("接着写下要提醒的事。", true)
             else if (parsed is TimeIntent.Clarify) Line(parsed.message, true)
-            else if (plan?.agent == true) Line("保存后还需授权模型和资料范围，确认前不会执行。", true)
+            else if (parsed == TimeIntent.None && draft.isNotBlank()) Line("请写明日期、时间和要做的事，或点按上方选择时间。", true)
+            else if (plan?.agent == true) Line("仅保存研究计划。还需单独确认模型、费用和资料范围。", true)
             else if (plan?.timing?.repeated == true) Line("在上方文字里修改重复规则和时间。", true)
-            val canSave = !saving && draft.isNotBlank() && !text.endsWith("提醒我")
+            if (plan != null && editId == null) Line("会在本机加密保留关联文稿第 ${linked.revision} 版的快照。", true)
+            val canSave = !saving && plan != null && moment != null
             Box(Modifier.fillMaxWidth().padding(top = 18.dp).heightIn(min = 48.dp).clip(CircleShape)
                 .background(if (canSave) colors.accent else colors.field)
-                .clickable(enabled = canSave, role = Role.Button) { focus.clearFocus(); onSave(text) }
+                .clickable(enabled = canSave, role = Role.Button) { focus.clearFocus(); onSave(text, requireNotNull(plan)) }
                 .padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
                 Text(when { saving -> "正在保存…"; editId != null -> "保存改动"; plan?.agent == true -> "保存任务"; else -> "保存提醒" },
                     color = if (canSave) MiuixTheme.colorScheme.onPrimary else colors.muted, fontWeight = FontWeight.Medium, fontSize = 15.sp)
@@ -425,7 +450,7 @@ private fun ReminderSettings(enabled: Boolean, registration: MeanNotice.Registra
         if (expanded) {
             if (!enabled) {
                 CollectionLink(if (denied) "前往系统通知设置" else "允许通知", "到时在通知栏显示提醒") {
-                    if (activity?.shouldShowRequestPermissionRationale(permissionName) == true) explain = true else request()
+                    if (denied) request() else explain = true
                 }
                 if (!denied) LibraryRow {
                     Action("系统设置") { open(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
@@ -441,6 +466,18 @@ private fun ReminderSettings(enabled: Boolean, registration: MeanNotice.Registra
     }
 }
 
+internal val LocalTaskEntries = staticCompositionLocalOf<List<TimeEntry>?> { null }
+
+private class TaskDraft(paper: Paper, target: String?) {
+    var requestId = UUID.randomUUID()
+    var detail by mutableStateOf(target?.substringBefore(':'))
+    var runId by mutableStateOf(target?.substringAfter(':', ""))
+    var editId by mutableStateOf<String?>(null)
+    var editing by mutableStateOf(false)
+    var text by mutableStateOf(TextFieldValue())
+    var linked by mutableStateOf(paper)
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun TaskCenter(
@@ -449,20 +486,25 @@ internal fun TaskCenter(
     focusId: String? = null,
     modifier: Modifier = Modifier,
     onBack: () -> Unit = {},
+    initialDraft: String = "",
+    onDraftConsumed: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val entries by MeanTime.entries.collectAsState()
+    val initial = LocalTaskEntries.current
+    val stored by MeanTime.entries.collectAsState()
+    val entries = initial ?: stored
     val registration by MeanTime.registration.collectAsState()
-    var detail by remember(focusId) { mutableStateOf(focusId?.substringBefore(':')) }
-    var runId by remember(focusId) { mutableStateOf(focusId?.substringAfter(':', "")) }
-    var editId by remember(paper.id, focusId) { mutableStateOf<String?>(null) }
-    var editing by remember(paper.id, focusId) { mutableStateOf(false) }
-    var draft by remember(paper.id, focusId) { mutableStateOf(TextFieldValue()) }
-    var linked by remember(paper.id, focusId) { mutableStateOf(paper) }
+    val editor = rememberCollectionDraft("task:${paper.id}:$focusId") { TaskDraft(paper, focusId) }
+    var detail by editor::detail
+    var runId by editor::runId
+    var editId by editor::editId
+    var editing by editor::editing
+    var draft by editor::text
+    var linked by editor::linked
     var saving by remember { mutableStateOf(false) }
     var changing by remember { mutableStateOf(false) }
-    var loading by remember(focusId) { mutableStateOf(true) }
+    var loading by remember(focusId, initial) { mutableStateOf(initial == null) }
     var failed by remember(focusId) { mutableStateOf(false) }
     var issue by remember { mutableStateOf("") }
     var message by remember(focusId) { mutableStateOf("") }
@@ -476,7 +518,8 @@ internal fun TaskCenter(
     val library = remember(context) { PaperLibrary(MeanVault(context)) }
     var titles by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     val paperIds = remember(entries) { entries.map { it.paperId }.distinct() }
-    LaunchedEffect(library, paperIds, paper.id, paper.revision) {
+    LaunchedEffect(library, paperIds, paper.id, paper.revision, initial) {
+        if (initial != null) { titles = mapOf(paper.id to paper.label()); return@LaunchedEffect }
         titles = withContext(Dispatchers.IO) {
             paperIds.associateWith { id ->
                 val doc = if (paper.id == id) paper else runCatching { library.load(id) }.getOrNull()
@@ -487,7 +530,12 @@ internal fun TaskCenter(
     fun back() {
         when {
             saving || changing -> Unit
-            editing -> editing = false
+            editing -> {
+                editing = false
+                editId = null
+                draft = TextFieldValue()
+                linked = paper
+            }
             detail != null -> { detail = null; runId = null; message = "" }
             else -> onBack()
         }
@@ -495,38 +543,46 @@ internal fun TaskCenter(
     BackHandler(enabled = !editing, onBack = ::back)
     fun edit(task: TimeEntry?) {
         if (changing || saving) return
+        editor.requestId = UUID.randomUUID()
         if (editId != task?.id) {
             val original = task?.original.orEmpty()
             draft = TextFieldValue(original, TextRange(original.length))
         }
         if (task == null && editId != null) linked = paper
         editId = task?.id
+        message = ""
         issue = ""
         editing = true
     }
-    fun save(text: String) {
+    LaunchedEffect(paper.id, focusId, initialDraft) {
+        if (initialDraft.isNotBlank() && focusId == null) {
+            editor.requestId = UUID.randomUUID()
+            editId = null
+            linked = paper
+            draft = TextFieldValue(initialDraft, TextRange(initialDraft.length))
+            editing = true
+            onDraftConsumed()
+        }
+    }
+    fun save(text: String, plan: TimeIntent.Plan) {
         if (saving || !editing) return
         saving = true
         val previous = editId
         val doc = linked
+        val requestId = editor.requestId
         scope.launch {
             try {
-                val originalIds = MeanTime.entries.value.mapTo(mutableSetOf()) { it.id }
-                val targetPaper = entries.firstOrNull { it.id == previous }?.paperId ?: doc.id
                 val source = if (previous == null && doc.id != paper.id) {
-                    withContext(Dispatchers.IO) { library.load(doc.id) } ?: run {
-                        issue = "关联的文稿已不可用，请重新选择。"
+                    withContext(Dispatchers.IO) { library.load(doc.id) }?.takeIf { it == doc } ?: run {
+                        issue = "关联的文稿已更改或移除，请重新选择。"
                         return@launch
                     }
                 } else doc
-                val result = MeanTime.create(context, text, source, previous)
-                    ?: "请写下明确的提醒或定时研究指令。"
-                val created = MeanTime.entries.value.firstOrNull {
-                    it.id !in originalIds && it.paperId == targetPaper && it.original == text.trim() && !it.aborted
-                }
-                if (created == null) issue = result else {
-                    message = if (created.agent) "任务已保存，授权后才会执行。" else "提醒已保存。"
-                    detail = created.id
+                val result = MeanTime.savePlan(context, text, source, previous, plan, requestId)
+                if (requestId != editor.requestId) return@launch
+                if (result.id == null) issue = result.message else {
+                    message = result.message
+                    detail = result.id
                     runId = null
                     draft = TextFieldValue()
                     linked = paper
@@ -564,7 +620,8 @@ internal fun TaskCenter(
         zone = ZoneId.systemDefault()
         onPauseOrDispose { }
     }
-    LaunchedEffect(focusId) {
+    LaunchedEffect(focusId, initial) {
+        if (initial != null) return@LaunchedEffect
         try { MeanTime.restore(context) }
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { failed = true }
@@ -572,26 +629,22 @@ internal fun TaskCenter(
     }
     LaunchedEffect(detail, runId) { if (detail != null) focusList.scrollToItem(0) }
     val selected = entries.firstOrNull { it.id == detail }
-    val groups = remember(entries, today, zone) {
-        entries.sortedWith(compareBy<TimeEntry> {
-            when { it.aborted -> 4; it.done -> 3; it.paused -> 2; it.running -> 0; else -> 1 }
-        }.thenBy { if (it.aborted || it.done) -it.at() else it.at() }).groupBy { it.section(today, zone) }
-    }
+    val groups = remember(entries, today, zone) { taskGroups(entries, today, zone) }
     TaskSheet(editing, saving, issue, draft, editId, linked, paper, library,
         onChange = { if (draft.text != it.text) issue = ""; draft = it }, onLink = { linked = it }, onClose = ::back, onSave = ::save)
     CollectionPage(if (detail == null) "任务" else "任务详情", ::back, modifier = modifier,
         listState = list, compactTitle = detail != null,
-        actions = { CollectionIcon(MiuixIcons.Symbol.Add, "新建任务") { edit(null) } }) {
+        actions = { if (!failed && detail == null && entries.isNotEmpty()) CollectionIcon(MiuixIcons.Symbol.Add, "新建任务") { edit(null) } }) {
         item(key = "time-top", contentType = "status") {
             if (message.isNotEmpty()) CollectionStatus(message)
             when {
                 failed -> CollectionEmpty("暂时无法读取任务", "请重新检查已保存的任务。", "重试", ::refresh)
                 loading && (detail != null && selected == null || entries.isEmpty()) -> CollectionStatus("正在读取任务…")
                 detail != null && selected == null -> CollectionEmpty("未找到这项任务", "这项任务可能已被删除。", "返回任务", ::back)
-                detail == null && entries.isEmpty() -> CollectionEmpty("还没有任务", "写下时间和要做的事，例如“明天早上八点半去取书”。", "新建任务") { edit(null) }
+                detail == null && entries.isEmpty() -> CollectionEmpty("还没有任务", "", "新建任务") { edit(null) }
             }
         }
-        if (detail == null) groups.forEach { (group, rows) ->
+        if (detail == null && !failed) groups.forEach { (group, rows) ->
             item(key = "group-$group", contentType = "heading") {
                 CollectionHeading(if (group == "今天") "今天  ${today.format(dayFormat)}" else group)
             }
@@ -601,9 +654,10 @@ internal fun TaskCenter(
                 }
             }
         }
-        if (selected != null) item(key = "detail-${selected.id}", contentType = "detail") {
+        if (selected != null && !failed) item(key = "detail-${selected.id}", contentType = "detail") {
             val task = selected
             var deleting by remember(task.id) { mutableStateOf(false) }
+            var cancelling by remember(task.id) { mutableStateOf(false) }
             TaskGroup {
                     Text(task.original, fontSize = 19.sp, fontWeight = FontWeight.Medium, color = colors.ink)
                     Line(listOf(if (task.agent) "研究" else "本地", task.status(),
@@ -616,7 +670,7 @@ internal fun TaskCenter(
                             }
                             Action("改期") { edit(task) }
                         }
-                        Action("打开原稿") { onOpenPaper(task.paperId) }
+                        Action("打开最新稿") { onOpenPaper(task.paperId) }
                     }
             }
             if (task.due != null || task.running) ReminderSettings(enabled, registration, ::refresh)
@@ -642,7 +696,10 @@ internal fun TaskCenter(
                         }
                 }
             }
-            val record = task.history.find { it.id == runId } ?: task.history.firstOrNull()
+            val record = task.receipt(runId)
+            if (record == null && !runId.isNullOrBlank()) {
+                CollectionEmpty("这条记录已不在历史中", "每项任务保留最近 50 条记录。", "查看当前任务") { runId = null }
+            }
             if (record != null) {
                 CollectionHeading("执行记录")
                 TaskGroup {
@@ -660,15 +717,16 @@ internal fun TaskCenter(
                             if (record.saved) answer = runCatching { MeanTime.readResult(context, record) }.getOrNull() ?: record.message
                         }
                         PagedText(answer)
-                        if (!task.paused && !task.aborted && !record.dismissed && record.saved) {
+                        record.references.filterNot { it.frozen }.forEach { reference ->
+                            RevisionLink(library, reference, onOpenPaper)
+                        }
+                        if (!task.paused && !task.aborted && (!task.agent || task.approved) && !record.dismissed && record.saved) {
                             FlowRow {
-                                Action("十分钟后再提醒") { action {
-                                    MeanTime.respond(context, task.id, record.id, true)
-                                    "稍后将再次提醒，不会重复发起研究。"
+                                if (task.snoozeAt == null) Action("十分钟后再提醒") { action {
+                                    MeanTime.respondToReceipt(context, task.id, record.id, true)
                                 } }
                                 Action("完成") { action {
-                                    MeanTime.respond(context, task.id, record.id, false)
-                                    "已处理本次结果。"
+                                    MeanTime.respondToReceipt(context, task.id, record.id, false)
                                 } }
                             }
                         }
@@ -682,7 +740,8 @@ internal fun TaskCenter(
                 }
             }
             TaskGroup {
-                    var showSnapshot by remember(task.id) { mutableStateOf(false) }
+                    var showSnapshot by rememberSaveable(task.id, runId) { mutableStateOf(!runId.isNullOrBlank() && record != null &&
+                        (!task.agent || record.references.any { it.frozen })) }
                     Action(if (showSnapshot) "收起快照" else "订约时的原文 · 版本 ${task.revision}") { showSnapshot = !showSnapshot }
                     if (showSnapshot) {
                         var source by remember(task.id) { mutableStateOf("正在读取…") }
@@ -692,7 +751,15 @@ internal fun TaskCenter(
                         PagedText(source)
                     }
             }
-            LibraryRow { Action("删除任务") { deleting = true } }
+            LibraryRow {
+                if (!task.done && !task.aborted) Action("取消任务") { cancelling = true }
+                Action("删除任务") { deleting = true }
+            }
+            if (cancelling) CollectionConfirm("取消这项任务？", "停止后续提醒和研究，撤销授权。已保存的记录和快照仍可查看。",
+                "确认取消任务", { cancelling = false }) {
+                cancelling = false
+                action { MeanTime.cancel(context, task.id) }
+            }
             if (deleting) CollectionConfirm("删除任务？", "将删除这项任务、执行记录和快照，原文稿会保留。",
                 "确认删除", { deleting = false }) {
                 deleting = false
@@ -704,9 +771,36 @@ internal fun TaskCenter(
                 }
             }
         }
-        if (detail == null && entries.isNotEmpty()) item(key = "time-sync", contentType = "settings") {
+        if (detail == null && entries.isNotEmpty() && !failed) item(key = "time-sync", contentType = "settings") {
             if (entries.any { it.due != null || it.running }) ReminderSettings(enabled, registration, ::refresh)
             else LibraryRow { Action("重新检查任务安排", ::refresh) }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RevisionLink(library: PaperLibrary, reference: TimeReference, open: (String) -> Unit) {
+    var expanded by rememberSaveable(reference.paperId, reference.revision) { mutableStateOf(false) }
+    var source by remember(reference, expanded) { mutableStateOf<Paper?>(null) }
+    var failed by remember(reference, expanded) { mutableStateOf(false) }
+    Action(if (expanded) "收起原文" else "查看研究所用的第 ${reference.revision} 版") { expanded = !expanded }
+    if (!expanded) return
+    LaunchedEffect(reference) {
+        try {
+            source = withContext(Dispatchers.IO) { library.history(reference.paperId).atRevision(reference.revision) }
+            failed = source == null
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { failed = true }
+    }
+    val revision = source
+    when {
+        failed -> Line("原稿已移除，或此版本已不在历史中。", true)
+        revision == null -> Line("正在读取原文…", true)
+        else -> {
+            Line(revision.label())
+            PagedText(revision.text)
+            Action("打开这篇的最新稿") { open(reference.paperId) }
         }
     }
 }
@@ -740,10 +834,27 @@ private fun PagedText(text: String) {
 private fun Approve(task: TimeEntry, onApprove: (String, String, TimeSource) -> Unit) {
     val context = LocalContext.current
     var model by remember(task.id) { mutableStateOf<Pair<String, String>?>(null) }
+    var attempt by remember(task.id) { mutableStateOf(0) }
+    var loading by remember(task.id, attempt) { mutableStateOf(true) }
+    var failed by remember(task.id, attempt) { mutableStateOf(false) }
     var query by remember(task.id) { mutableStateOf("") }
     var source by remember(task.id) { mutableStateOf(TimeSource.NONE) }
-    LaunchedEffect(task.id) { model = runCatching { MeanTime.modelIdentity(context) }.getOrNull() }
-    Line("${task.next?.let { task.timing.display(it) }.orEmpty()} · ${model?.first ?: "请先在模型页选择定时模型"}", true)
+    LaunchedEffect(task.id, attempt) {
+        model = null
+        try { model = MeanTime.modelIdentity(context) }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { failed = true }
+        finally { loading = false }
+    }
+    Line(task.next?.let { task.timing.display(it) } ?: "请先改期", true)
+    if (loading) { Line("正在核对模型与预算…", true); return }
+    if (model == null) {
+        Line(if (failed) "无法读取模型设置，请检查存储后重试。" else "请在模型与服务中选择定时模型。", true)
+        Action("重新检查模型") { attempt++ }
+        return
+    }
+    Line(requireNotNull(model).first, true)
+    Action("重新检查模型与预算") { attempt++ }
     Line("授权后，任务到期会发送上面的指令给模型，可能产生费用。离线时跳过。不会自动执行设备操作。", true)
     SettingsTextField(label = "可选 · 每次公开搜索这些关键词", value = query, inputTransformation = null,
         onChange = { query = it.take(256) })
@@ -757,9 +868,10 @@ private fun Approve(task: TimeEntry, onApprove: (String, String, TimeSource) -> 
     }
     if (source != TimeSource.NONE) {
         Line("发送最多 12 篇最近修改的文稿节选，共约 12,000 字。排除独写、禁用学习和已删除文稿。", true)
-        if (source == TimeSource.WEEK) Line("限定作品《${task.book}》", true)
+        if (source == TimeSource.WEEK) Line("限定作品《${task.book}》 · ${task.branch.ifBlank { "主线" }}" +
+            if (task.chapter > 0) " · 截至第 ${task.chapter} 章" else "", true)
     }
-    if (task.onlyChanges) Line("仅重要变化时提醒，发送上次结果的摘要用于比较。", true)
+    if (task.onlyChanges) Line("仅在有变化时提醒。授权与引用版本未变时，会发送上次结果摘要作比较。", true)
     val key = model?.second
     if (key != null) Action(if (task.timing.repeated) "授权按此规则定期执行" else "授权这一次") {
         onApprove(key, query, source)

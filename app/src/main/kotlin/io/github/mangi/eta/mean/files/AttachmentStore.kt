@@ -192,7 +192,10 @@ internal class AttachmentStore(context: Context, private val scope: CoroutineSco
             try {
                 // Secure the temporary URI while Android still grants access. Slow OCR never blocks later copies.
                 var duplicate: String? = null
-                val stored = expanded || receiveLock.withLock { receive(file, uri, sharedText) { duplicate = it } }
+                val stored = expanded || receiveLock.withLock {
+                    update(file.id) { it.copy(queued = false) }
+                    receive(file, uri, sharedText) { duplicate = it }
+                }
                 if (imageReady != null) {
                     val id = if (stored) file.id else duplicate
                     val preview = id?.let { imagePreview(it, null) }
@@ -203,6 +206,7 @@ internal class AttachmentStore(context: Context, private val scope: CoroutineSco
                 if (!stored) return@launch
                 parseLock.withLock {
                     currentCoroutineContext().ensureActive()
+                    update(file.id) { it.copy(queued = false) }
                     val original = current(file.id) ?: return@withLock
                     val coroutine = currentCoroutineContext()
                     var parsed = vault.openStream(original.root + "raw").use { stream ->
@@ -253,7 +257,10 @@ internal class AttachmentStore(context: Context, private val scope: CoroutineSco
         }
         if (jobs.putIfAbsent(file.id, job) != null) { job.cancel(); return }
         job.invokeOnCompletion { jobs.remove(file.id, job) }
-        files.update { all -> all.filterNot { it.id == file.id } + file }
+        files.update { all ->
+            val queued = file.copy(queued = true)
+            if (expanded) all.map { if (it.id == file.id) queued else it } else all + queued
+        }
         job.start()
     }
 
@@ -293,7 +300,7 @@ internal class AttachmentStore(context: Context, private val scope: CoroutineSco
                 notice(file.paperId, "这份资料已在文稿中")
                 return@withLock false
             }
-            save(latest.copy(state = AttachmentState.INDEXING, size = input.count, fingerprint = fingerprint))
+            save(latest.copy(state = AttachmentState.INDEXING, size = input.count, fingerprint = fingerprint, queued = true))
             true
         }
     }
@@ -304,11 +311,31 @@ internal class AttachmentStore(context: Context, private val scope: CoroutineSco
         schedule(item.copy(state = AttachmentState.INDEXING, note = "", selected = false), null, null, expanded = true)
     }
 
+    fun cancelParsing(id: String) {
+        val file = current(id)?.takeIf { it.state == AttachmentState.INDEXING } ?: return
+        val job = jobs[id] ?: return
+        update(id) { it.copy(selected = false, note = "正在停止解析…") }
+        job.cancel()
+        scope.launch(Dispatchers.IO) {
+            job.join()
+            lock.withLock {
+                val latest = current(id) ?: return@withLock
+                if (!latest.busy || jobs[id]?.let { it !== job } == true) return@withLock
+                val stopped = latest.afterCancellation()
+                runCatching { save(stopped) }.onFailure {
+                    update(id) { stopped }
+                    notice(file.paperId, "已停止解析，未能保存状态。请检查剩余存储空间。")
+                }
+            }
+        }
+    }
+
     fun transcribe(id: String) {
         val original = current(id)?.takeIf { it.media && !it.busy && it.fingerprint.isNotEmpty() } ?: return
         val job = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
             try {
                 parseLock.withLock {
+                    update(id) { it.copy(queued = false) }
                     val coroutine = currentCoroutineContext()
                     val pcm = vault.openStream(original.root + "raw").use { stream ->
                         LocalMediaExtractor.descriptor(app, stream) { fd ->
@@ -335,7 +362,7 @@ internal class AttachmentStore(context: Context, private val scope: CoroutineSco
         }
         if (jobs.putIfAbsent(id, job) != null) { job.cancel(); return }
         job.invokeOnCompletion { jobs.remove(id, job) }
-        update(id) { it.copy(selected = false, state = AttachmentState.INDEXING, note = "准备音轨") }
+        update(id) { it.copy(selected = false, state = AttachmentState.INDEXING, note = "准备音轨", queued = true) }
         job.start()
     }
 
@@ -378,14 +405,16 @@ internal class AttachmentStore(context: Context, private val scope: CoroutineSco
     fun remove(id: String) {
         val item = current(id) ?: return
         files.update { all -> all.filterNot { it.id == id } }
+        open.update { if (it?.first == id) null else it }
         val job = jobs[id]
         job?.cancel()
         scope.launch(Dispatchers.IO) {
             job?.join()
             lock.withLock {
-                runCatching {
-                    for (key in listOf("meta", "index", "raw")) vault.remove(item.root + key)
-                }.onFailure { notice(item.paperId, "部分本机副本未能清除，请重新打开检查") }
+                val failures = listOf("meta", "index", "raw").filter { key ->
+                    runCatching { vault.remove(item.root + key) }.isFailure
+                }
+                if (failures.isNotEmpty()) notice(item.paperId, "部分本机副本未能清除，请重新打开检查")
             }
         }
     }

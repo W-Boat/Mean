@@ -15,6 +15,7 @@ import android.os.PowerManager
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.scheduler.ScheduledTaskAlarmReceiver
 import io.github.mangi.eta.mean.shell.MeanActivity
+import io.github.mangi.eta.ui.MainActivity
 import java.text.BreakIterator
 import java.util.Locale
 import kotlinx.coroutines.delay
@@ -122,6 +123,12 @@ internal object MeanNotice {
                 .setVisibility(Notification.VISIBILITY_SECRET)
                 .setCategory(Notification.CATEGORY_REMINDER)
                 .setWhen(stamp).setOnlyAlertOnce(true).setAutoCancel(true)
+                .apply {
+                    if (MainActivity.isInForeground) {
+                        setGroup("mean.foreground")
+                        setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
+                    }
+                }
                 .setContentTitle("Mean").setContentText(shown)
                 .setStyle(Notification.BigTextStyle().bigText(shown))
                 .setContentIntent(open).addAction(snooze).addAction(done).build()

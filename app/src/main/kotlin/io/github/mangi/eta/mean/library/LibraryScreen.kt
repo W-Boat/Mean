@@ -45,6 +45,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -167,7 +169,7 @@ internal fun CollectionEmpty(title: String, detail: String, button: String, onCl
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(title, modifier = Modifier.semantics { heading() }, color = Ink.current.accent,
                 fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
-            Text(detail, color = Ink.current.muted, fontSize = 15.sp, style = TextStyle(lineHeight = 23.sp))
+            if (detail.isNotBlank()) Text(detail, color = Ink.current.muted, fontSize = 15.sp, style = TextStyle(lineHeight = 23.sp))
             LibraryAction(button, true, onClick)
         }
     }
@@ -277,7 +279,8 @@ private fun PaperListItem(match: LibraryMatch, groupedByDay: Boolean, selection:
     }
     val meta = remember(match, groupedByDay) {
         listOfNotNull(if (groupedByDay) Instant.ofEpochMilli(paper.updatedAt).atZone(ZoneId.systemDefault()).format(clock)
-            else paper.updatedAt.timestamp(), paper.book.takeIf { it.isNotBlank() }, paper.branch.takeIf { it.isNotBlank() },
+            else paper.updatedAt.timestamp(), paper.book.takeIf { it.isNotBlank() },
+            if (paper.chapter > 0) "第 ${paper.chapter} 章" else null, paper.branch.takeIf { it.isNotBlank() },
             if (paper.text.isBlank() && paper.replies.isNotEmpty()) "仅有讨论" else null).joinToString("    ")
     }
     Row(Modifier.fillMaxWidth().semantics { if (checked != null) toggleableState = ToggleableState(checked) }
@@ -294,7 +297,7 @@ private fun PaperListItem(match: LibraryMatch, groupedByDay: Boolean, selection:
             }
             if (preview.isNotBlank() && preview != title) Text(preview, fontSize = 15.sp, color = colors.muted,
                 style = TextStyle(lineHeight = 24.sp), maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (meta.isNotBlank()) Text(meta, color = colors.muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (meta.isNotBlank()) Text(meta, color = colors.muted, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
           }
           if (checked != null) {
               Text(if (checked) "已选" else "选择", color = if (checked) colors.accent else colors.muted,
@@ -378,8 +381,8 @@ private enum class FilterList(val title: String) { BOOK("所属作品"), TAG("�
 @Composable
 private fun FilterPage(initial: LibraryFilter, books: List<String>, tags: List<String>, modifier: Modifier,
                        cancel: () -> Unit, apply: (LibraryFilter) -> Unit) {
-    var draft by remember(initial) { mutableStateOf(initial) }
-    var choosing by remember { mutableStateOf<FilterList?>(null) }
+    var draft by rememberCollectionDraft("library-filter") { mutableStateOf(initial) }
+    var choosing by rememberCollectionDraft("library-criteria") { mutableStateOf<FilterList?>(null) }
     var picking by remember { mutableStateOf<LocalDate?>(null) }
     val main = rememberLazyListState()
     val kind = choosing
@@ -465,6 +468,35 @@ private fun FilterPage(initial: LibraryFilter, books: List<String>, tags: List<S
     }
 }
 
+/** A preloaded snapshot uses the very same search, grouping and item UI as the encrypted library. */
+internal val LocalLibraryPapers = staticCompositionLocalOf<List<Paper>?> { null }
+
+private enum class Shelf { RECENT, ARCHIVE, TRASH }
+
+internal class ShelfState(initial: List<Paper>?) {
+    var filter by mutableStateOf(LibraryFilter())
+    var index by mutableStateOf(initial?.let { LibraryIndex(it) })
+    var matches by mutableStateOf(initial?.let { findPapers(it, filter) })
+    var loaded by mutableStateOf(if (initial == null) -1 else 0)
+    var searched by mutableStateOf(filter)
+    var issue by mutableStateOf("")
+    var anchor: Pair<Int, Int>? = null
+
+    fun needsLookup(generation: Int) = loaded != generation || searched != filter || matches == null
+}
+
+private class LibraryBrowse(initial: List<Paper>?) {
+    var shelf by mutableStateOf(Shelf.RECENT)
+    val shelves = Shelf.entries.associateWith { ShelfState(if (it == Shelf.RECENT) initial else null) }
+    var selected by mutableStateOf<Paper?>(null)
+    var transfer by mutableStateOf(false)
+    var export by mutableStateOf<Publication?>(null)
+    var batch by mutableStateOf<Set<String>?>(null)
+    var expanded by mutableStateOf(false)
+    var lastCurrent by mutableStateOf<Paper?>(null)
+    var generation by mutableStateOf(0)
+}
+
 @Composable
 internal fun LibraryScreen(
     library: PaperLibrary,
@@ -474,40 +506,54 @@ internal fun LibraryScreen(
     modifier: Modifier = Modifier,
     onPurge: (String) -> Unit = {},
     onImported: () -> Unit = {},
+    initialPapers: List<Paper>? = LocalLibraryPapers.current,
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    var selected by remember { mutableStateOf<Paper?>(null) }
-    var transfer by remember { mutableStateOf(false) }
-    var export by remember { mutableStateOf<Publication?>(null) }
-    var trash by remember { mutableStateOf(false) }
-    var libraryFilter by remember { mutableStateOf(LibraryFilter()) }
-    var trashFilter by remember { mutableStateOf(LibraryFilter()) }
-    val filter = if (trash) trashFilter else libraryFilter
+    val browse = rememberCollectionDraft("library:${current.id}") { LibraryBrowse(initialPapers) }
+    val subpages = rememberSaveableStateHolder()
+    var selected by browse::selected
+    var transfer by browse::transfer
+    var export by browse::export
+    var shelf by browse::shelf
+    val archive = shelf == Shelf.ARCHIVE
+    val trash = shelf == Shelf.TRASH
+    val state = browse.shelves.getValue(shelf)
+    val filter = state.filter
     val mainList = rememberLazyListState()
     val trashList = rememberLazyListState()
-    val list = if (trash) trashList else mainList
+    val archiveList = rememberLazyListState()
+    val list = when (shelf) { Shelf.RECENT -> mainList; Shelf.TRASH -> trashList; Shelf.ARCHIVE -> archiveList }
     fun setCriteria(next: LibraryFilter) {
         if (filter == next) return
-        if (trash) trashFilter = next else libraryFilter = next
+        state.filter = next
+        state.anchor = null
         list.requestScrollToItem(0)
     }
-    var expanded by remember { mutableStateOf(false) }
+    var expanded by browse::expanded
     var menu by remember { mutableStateOf(false) }
     var chooseDetails by remember { mutableStateOf(false) }
-    var all by remember(trash) { mutableStateOf<List<Paper>>(emptyList()) }
+    val all = state.index?.papers.orEmpty()
     var covers by remember(library) { mutableStateOf<Map<String, String>>(emptyMap()) }
-    var generation by remember { mutableStateOf(0) }
-    var results by remember(trash, filter, generation) { mutableStateOf<List<LibraryMatch>>(emptyList()) }
-    var querying by remember(trash, filter, generation) { mutableStateOf(true) }
+    var generation by browse::generation
+    val loading = state.loaded != generation
+    val querying = state.searched != filter || state.matches == null
+    val results = if (querying) emptyList() else state.matches.orEmpty()
     var busy by remember { mutableStateOf(false) }
-    var loading by remember(trash, generation) { mutableStateOf(true) }
-    var message by remember(trash, generation) { mutableStateOf("") }
-    var searchError by remember(trash, filter, generation) { mutableStateOf(false) }
-    var batch by remember { mutableStateOf<Set<String>?>(null) }
+    val message = state.issue
+    var batch by browse::batch
     var destination by remember(batch != null) { mutableStateOf("") }
     var organize by remember(batch != null) { mutableStateOf(false) }
-    var lastCurrent by remember { mutableStateOf<Paper?>(null) }
+    var lastCurrent by browse::lastCurrent
+    fun rememberPosition() {
+        if (!loading && !querying && list.firstVisibleItemIndex > 0) {
+            state.anchor = list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset
+        }
+    }
+    fun changeShelf(target: Shelf) {
+        rememberPosition()
+        shelf = target
+    }
     fun publish(papers: List<Paper>, name: String = "") {
         if (papers.isEmpty()) {
             Toast.makeText(context, "还没有可以导出的章节", Toast.LENGTH_SHORT).show()
@@ -523,6 +569,7 @@ internal fun LibraryScreen(
     }
     fun update(action: () -> Paper?) {
         if (busy) return
+        rememberPosition()
         busy = true
         scope.launch {
             try {
@@ -548,7 +595,7 @@ internal fun LibraryScreen(
             expanded -> expanded = false
             batch != null -> batch = null
             chooseDetails -> chooseDetails = false
-            trash -> trash = false
+            shelf != Shelf.RECENT -> changeShelf(Shelf.RECENT)
             lastCurrent != null -> onOpen(requireNotNull(lastCurrent))
             else -> onBack()
         }
@@ -556,32 +603,32 @@ internal fun LibraryScreen(
     BackHandler(enabled = !menu && !expanded && selected == null && export == null && !transfer) { back() }
 
     LaunchedEffect(Unit) {
+        if (initialPapers != null) return@LaunchedEffect
         withContext(Dispatchers.IO) { runCatching { cleanPublicationCache(context) } }
     }
-    LaunchedEffect(library, trash, generation) {
+    val requested = generation
+    LaunchedEffect(library, shelf, filter, requested) {
+        state.issue = ""
+        if (!state.needsLookup(requested)) return@LaunchedEffect
         try {
-            all = withContext(Dispatchers.IO) { library.list(trash) }
+            val source = if (!loading) requireNotNull(state.index) else withContext(Dispatchers.IO) { library.index(trash) }
+            if (filter.query.isNotEmpty()) delay(180)
+            val found = withContext(Dispatchers.IO) {
+                if (initialPapers != null && requested == 0 && shelf == Shelf.RECENT) findPapers(source.papers, filter)
+                else library.lookup(source.visible(archive), filter)
+            }
+            state.index = source
+            state.matches = found
+            state.searched = filter
+            state.loaded = requested
+            state.anchor?.let { (index, offset) -> list.requestScrollToItem(index, offset) }
+            state.anchor = null
         } catch (cancel: CancellationException) { throw cancel }
-        catch (_: Exception) {
-            all = emptyList()
-            message = "无法读取文稿，已保留原始数据。"
-        } finally { loading = false }
+        catch (_: Exception) { state.issue = "暂时无法读取文稿。请检查存储后重试，原稿已保留。" }
     }
     LaunchedEffect(library, generation) {
+        if (initialPapers != null) return@LaunchedEffect
         covers = withContext(Dispatchers.IO) { runCatching { library.vault.covers() }.getOrDefault(emptyMap()) }
-    }
-    LaunchedEffect(all, filter, loading, trash, generation) {
-        if (loading || message.isNotBlank()) return@LaunchedEffect
-        val criteria = filter
-        val local = all
-        querying = true
-        searchError = false
-        try {
-            if (criteria.query.isNotEmpty()) delay(200)
-            results = withContext(Dispatchers.IO) { library.lookup(local, criteria) }
-        } catch (cancel: CancellationException) { throw cancel }
-        catch (_: Exception) { searchError = true }
-        finally { querying = false }
     }
 
     val subject = selected
@@ -591,27 +638,34 @@ internal fun LibraryScreen(
         return
     }
     if (transfer) {
+        subpages.SaveableStateProvider("transfer") {
         LibraryTransfer(library, modifier, { back() }, onExport = { publish(listOf(lastCurrent ?: current)) }) {
             generation++
             transfer = false
             selected = null
-            trash = false
-            libraryFilter = LibraryFilter()
+            shelf = Shelf.RECENT
+            browse.shelves.getValue(Shelf.RECENT).filter = LibraryFilter()
+            browse.shelves.getValue(Shelf.RECENT).anchor = null
             mainList.requestScrollToItem(0)
             onImported()
+        }
         }
         return
     }
     if (subject != null) {
+        subpages.SaveableStateProvider("details-${subject.id}") {
         PaperDetails(
             library = library, source = subject, rows = all, trash = trash, busy = busy,
             onBack = { back() }, onOpen = onOpen, onUpdate = ::update, modifier = modifier,
+            archived = state.index?.archived?.contains(subject.id) == true,
+            onArchive = { archived -> update { library.archive(subject.id, archived); null } },
             onExport = { wholeBook ->
                 if (wholeBook) publish(sameContinuity(subject, all).filter { it.lore == null }.sortedBy { it.chapter }, subject.book)
                 else publish(listOf(subject))
             },
             onTrash = { purge ->
                 if (!busy) {
+                    rememberPosition()
                     busy = true
                     scope.launch {
                         try {
@@ -630,11 +684,13 @@ internal fun LibraryScreen(
                 }
             },
         )
+        }
         return
     }
     if (expanded) {
-        val books = remember(all) { all.map { it.book }.filter { it.isNotBlank() }.distinct() }
-        val tags = remember(all) { all.flatMap { it.tags }.distinct() }
+        val visible = remember(state.index, archive) { state.index?.visible(archive).orEmpty() }
+        val books = remember(visible) { visible.map { it.book }.filter { it.isNotBlank() }.distinct() }
+        val tags = remember(visible) { visible.flatMap { it.tags }.distinct() }
         FilterPage(filter, books, tags, modifier, { expanded = false }) {
             setCriteria(it)
             expanded = false
@@ -673,12 +729,9 @@ internal fun LibraryScreen(
             }
             PreferenceGroupItem(true, true) {
                 CollectionLink("导入与备份") { menu = false; transfer = true }
-                CollectionLink(if (trash) "返回文稿" else "回收站") {
-                    menu = false
-                    trash = !trash
-                    trashFilter = LibraryFilter()
-                    trashList.requestScrollToItem(0)
-                }
+                if (shelf != Shelf.RECENT) CollectionLink("返回文稿") { menu = false; changeShelf(Shelf.RECENT) }
+                if (!archive) CollectionLink("已归档") { menu = false; changeShelf(Shelf.ARCHIVE) }
+                if (!trash) CollectionLink("回收站") { menu = false; changeShelf(Shelf.TRASH) }
             }
         }
     }
@@ -686,11 +739,12 @@ internal fun LibraryScreen(
         batch != null -> "已选 ${batch.orEmpty().size} 篇"
         chooseDetails -> "查看详情"
         trash -> "回收站"
+        archive -> "已归档"
         else -> "文稿"
     }
     CollectionPage(title, ::back, modifier = modifier, listState = list, compactTitle = batch != null || chooseDetails,
         actions = {
-            if (busy) Unit
+            if (busy || loading && !batch.isNullOrEmpty()) Unit
             else if (!batch.isNullOrEmpty()) LibraryAction("导出", true) { publishBatch() }
             else if (batch != null || chooseDetails) LibraryAction("取消") { batch = null; chooseDetails = false }
             else CollectionIcon(MiuixIcons.Symbol.More, "文稿管理") { focus.clearFocus(); menu = true }
@@ -706,7 +760,7 @@ internal fun LibraryScreen(
                     LibraryAction("清除筛选") { setCriteria(LibraryFilter(query = filter.query)) }
                 }
             }
-            if (batch != null && !busy && (results.isNotEmpty() || !batch.isNullOrEmpty())) PreferenceGroupItem(true, true) {
+            if (batch != null && !busy && !loading && (results.isNotEmpty() || !batch.isNullOrEmpty())) PreferenceGroupItem(true, true) {
                 val ids = batch.orEmpty()
                 LibraryRow {
                     if (results.isNotEmpty() && !querying) LibraryAction("全选结果") {
@@ -717,14 +771,14 @@ internal fun LibraryScreen(
                         LibraryAction(if (organize) "收起整理" else "批量整理") { organize = !organize }
                     }
                 }
+                val hidden = ids.size - results.count { it.paper.id in ids }
+                if (hidden > 0 && !querying) LibraryNote("所选文稿中有 $hidden 篇不在当前结果中，也会一起整理或导出。")
                 if (organize && ids.isNotEmpty()) {
-                    val hidden = ids.size - results.count { it.paper.id in ids }
-                    if (hidden > 0 && !querying) LibraryNote("所选文稿中有 $hidden 篇不在当前结果中，也会一起整理或导出。")
                     LibraryField("书名或新标签", destination) { destination = it }
                     fun group(transform: (Paper) -> Paper) = update {
                         var changed: Paper? = null
                         ids.forEach { id -> library.load(id)?.let { original ->
-                            val saved = library.save(transform(original))
+                            val saved = library.saveIfCurrent(original, transform(original))
                             if (saved.id == current.id) changed = saved
                         } }
                         changed
@@ -740,12 +794,13 @@ internal fun LibraryScreen(
                 }
             }
             when {
-                message.isNotBlank() || searchError -> CollectionEmpty("暂时无法读取", message.ifEmpty { "请重新查找文稿。" }, "重试") { generation++ }
+                message.isNotBlank() -> CollectionEmpty("暂时无法读取", message, "重试") { generation++ }
                 busy || loading -> CollectionStatus("正在整理文稿…")
                 querying -> CollectionStatus("正在查找…")
                 results.isEmpty() && filter != LibraryFilter() -> CollectionEmpty("没有匹配的文稿",
                     "试试其他关键词，或放宽筛选条件。", "清除全部条件") { setCriteria(LibraryFilter()) }
                 results.isEmpty() && trash -> CollectionEmpty("回收站为空", "移入这里的文稿可以恢复，也可以永久删除。", "返回文稿", ::back)
+                results.isEmpty() && archive -> CollectionEmpty("还没有归档的文稿", "长按文稿，在详情中选择归档。", "返回文稿", ::back)
                 results.isEmpty() -> CollectionEmpty("还没有文稿", "写下第一句话后，文稿就会出现在这里。", "返回写作") {
                     batch = null
                     chooseDetails = false
@@ -753,7 +808,7 @@ internal fun LibraryScreen(
                 }
             }
         }
-        if (!loading && !querying && !searchError) groups.forEach { (day, papers) ->
+        if (!loading && !querying && message.isBlank()) groups.forEach { (day, papers) ->
             item(key = "day-$day", contentType = "date") { CollectionHeading(day) }
             itemsIndexed(papers, key = { _, row -> "paper-${row.paper.id}" }, contentType = { _, _ -> "paper" }) { index, match ->
                 val paper = match.paper

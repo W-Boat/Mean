@@ -176,4 +176,24 @@ class PublicationTest {
         assertFalse(preview.last().text.last().isHighSurrogate())
         assertEquals(8, Publication(listOf(Paper(text = "一行\n".repeat(20))), "试写").previewBlocks().size)
     }
+
+    @Test fun separateFilesRespectOrderingAndKeepArgumentsAndUnacceptedSuggestionsOutOfEveryPreview() {
+        val source = Paper(title = "同名", text = "第一页", replies = listOf(
+            Reply(suggestion = true, text = "临时候选"), Reply(text = "已过时", stale = true),
+            Reply(text = "请求失败", error = "中断"), Reply(text = "完整回答", question = "未公开的问题")))
+        val other = Paper(title = source.title, text = "第二页")
+        val edition = Publication(listOf(other, source), "合订本", answers = true)
+        val separate = edition.separate()
+        assertEquals(listOf("0001-同名.md", "0002-同名.md"), separate.mapIndexed { i, part -> part.documentName(i, PublicationFormat.MARKDOWN) })
+        assertEquals(other.text, separate.first().markdownSample())
+        val secondPart = separate.last()
+        val markdown = secondPart.bytes(PublicationFormat.MARKDOWN).decodeToString()
+        assertEquals(markdown, secondPart.markdownSample())
+        assertTrue("完整回答" in markdown)
+        val preview = secondPart.previewBlocks().joinToString { it.text }
+        for (value in listOf("临时候选", "已过时", "请求失败", "未公开的问题", "第二页")) {
+            assertFalse(value in markdown || value in preview)
+        }
+        assertEquals(source.text, secondPart.copy(answers = false).markdownSample())
+    }
 }

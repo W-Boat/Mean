@@ -3,6 +3,7 @@ package io.github.mangi.eta.mean.files
 import java.util.Locale
 import kotlin.math.ln
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
@@ -24,6 +25,7 @@ internal data class Attachment(
     val indexVersion: Int = 0,
     val createdAt: Long = System.currentTimeMillis(),
     val ocrOnly: Boolean = false,
+    @Transient val queued: Boolean = false,
 ) {
     val picture get() = mime.startsWith("image/") || name.substringAfterLast('.').lowercase(Locale.ROOT) in
         setOf("jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "bmp", "avif")
@@ -36,7 +38,7 @@ internal data class Attachment(
     val usable get() = state == AttachmentState.READY || state == AttachmentState.PARTIAL
     val media get() = mime.startsWith("audio/") || mime.startsWith("video/") ||
         name.substringAfterLast('.').lowercase(Locale.ROOT) in setOf("mp3", "mp4", "webm", "ogg", "aac", "flac", "m4a", "mkv", "mov", "wav")
-    val label get() = when (state) {
+    val label get() = if (busy && queued) "等待处理" else when (state) {
         AttachmentState.COPYING -> "正在存入本机"
         AttachmentState.INDEXING -> "正在解析"
         AttachmentState.READY -> "已解析 · $count 段"
@@ -44,6 +46,14 @@ internal data class Attachment(
         AttachmentState.STORED -> "仅保存原件"
         AttachmentState.FAILED -> "未完成"
     }
+}
+
+/** A cancelled re-index leaves the previous version readable. A completed copy can be retried. */
+internal fun Attachment.afterCancellation(): Attachment = when {
+    !busy -> this
+    fingerprint.isEmpty() -> copy(state = AttachmentState.FAILED, selected = false, queued = false, note = "接收已取消，请重新选择资料")
+    else -> copy(state = if (count > 0) AttachmentState.PARTIAL else AttachmentState.STORED,
+        selected = false, queued = false, note = if (count > 0) "已停止解析，保留原有片段" else "已停止解析，可重新解析本机副本")
 }
 
 @Serializable
@@ -99,7 +109,7 @@ internal fun List<Attachment>.alreadyPresent(paperId: String, incomingId: String
     fingerprint.isNotEmpty() && any { it.paperId == paperId && it.fingerprint == fingerprint && it.id != incomingId }
 
 internal fun List<Attachment>.resolveSource(paperId: String, source: String, forSending: Boolean): Pair<String, Int>? {
-    val match = AttachmentIndex.marker.find(source) ?: return null
+    val match = AttachmentIndex.marker.find(source)?.takeIf { it.range.first == 0 } ?: return null
     val file = singleOrNull { it.paperId == paperId && it.referenceId == match.groupValues[1] && it.usable } ?: return null
     if (forSending && !file.selected) return null
     val index = (match.groupValues[2].toIntOrNull() ?: return null) - 1

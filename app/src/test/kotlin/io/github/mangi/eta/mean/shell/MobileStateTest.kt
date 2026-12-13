@@ -81,11 +81,11 @@ class MobileStateTest {
             for (value in listOf("on", "off")) assertEquals(MobileCommand(action, value), command(action, value))
             assertNull(command(action, "true"))
         }
-        for ((action, values) in mapOf("font" to listOf("14", "28"), "theme" to listOf("0", "6"),
+        for ((action, values) in mapOf("font" to listOf("14", "28"), "theme" to listOf("0", "6", "7"),
             "spacing" to listOf("1.3", "1.75", "2", "2.2"))) {
             for (value in values) assertEquals(MobileCommand(action, value), command(action, value))
         }
-        for ((action, values) in mapOf("font" to listOf("13", "29", "18.5", "１８"), "theme" to listOf("-1", "7"),
+        for ((action, values) in mapOf("font" to listOf("13", "29", "18.5", "１８"), "theme" to listOf("-1", "8"),
             "spacing" to listOf("1.29", "2.21", "NaN", "Infinity", "1.4f", "2e0"))) {
             for (value in values) assertNull(command(action, value))
         }
@@ -129,8 +129,57 @@ class MobileStateTest {
         assertTrue(reply.copy(streaming = true).allowsMobile(stop))
         assertFalse(reply.copy(streaming = true).allowsMobile(stop.copy(value = "other")))
         for (unsafe in listOf(reply.copy(stale = true), reply.copy(accepted = true), reply.copy(streaming = true),
+            reply.copy(start = 0, end = 1, question = "字"),
             reply.copy(error = "已停止"), reply.copy(waiting = true), reply.copy(chat = true), reply.copy(text = " "))) {
             assertFalse(unsafe.allowsMobile(accept))
         }
+    }
+
+    @Test fun pagesOwnOnlyTheirActionsAndBackExitsThroughTheAnswerCard() {
+        val pages = listOf("home", "chat", "library", "tasks", "settings", "context")
+        val owned = mapOf(
+            MobileCommand("ask", "问题") to setOf("chat", "home"),
+            MobileCommand("image", "") to setOf("home"),
+            MobileCommand("load", "p") to setOf("library"),
+            MobileCommand("task", "t") to setOf("tasks"),
+            MobileCommand("contextLocal", "off") to setOf("context"),
+            MobileCommand("offline", "on") to setOf("settings"),
+            MobileCommand("permission", "on") to emptySet(),
+        )
+        for ((cmd, allowed) in owned) assertEquals(allowed, pages.filter { cmd.availableOn(it) }.toSet())
+        assertNull(mobileBack("chat"))
+        for (route in pages - "chat") {
+            var current = route
+            repeat(2) {
+                mobileBack(current)?.let { parent ->
+                    assertTrue(MobileCommand("route", parent).availableOn(current))
+                    current = parent
+                }
+            }
+            assertEquals("chat", current)
+        }
+        assertFalse(MobileCommand("route", "library").availableOn("chat"))
+        assertFalse(MobileCommand("close", "").availableOn("permission"))
+    }
+
+    @Test fun viewStateIsBoundedAndCannotRestoreAnotherAnswerPosition() {
+        val page = MobileViewState()
+        page.rememberPosition("chat", "a", 365)
+        page.rememberPosition("home", "b", 22)
+        assertEquals(0, page.position("home", "a"))
+        assertEquals(22, page.position("home", "b"))
+        page.rememberPosition("library", null, 86)
+        page.rememberPosition("chat", "a", -1)
+        assertEquals(365, page.position("chat", "a"))
+        assertEquals(0, page.position("chat", "b"))
+        assertEquals(86, page.position("library", null))
+        assertEquals(0, MobileViewState().position("chat", "a"))
+        assertNull(command("position", "-1"))
+        assertNull(command("position", "33554433"))
+        assertNull(command("position", "999999999999999"))
+        assertNull(command("search", "字".repeat(101)))
+        assertNull(command("target", "../a"))
+        assertEquals("", command("target")?.value)
+        assertEquals("上次", command("search", "上次")?.value)
     }
 }

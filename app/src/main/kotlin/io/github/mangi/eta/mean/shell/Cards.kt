@@ -53,7 +53,8 @@ private fun decodeCard(json: String): ResponseCard? {
         return null
     }
     if (card.v != 1 || card.title.length > 160 || card.rows.size !in 1..48 ||
-        card.rows.any { row -> row.size !in 1..8 || row.any { it.length > 2048 } }) return null
+        reservedCardText.containsMatchIn(card.title) ||
+        card.rows.any { row -> row.size !in 1..8 || row.any { it.length > 2048 || reservedCardText.containsMatchIn(it) } }) return null
     if (card.kind == "dialogue" && !card.validDialogue()) return null
     return card
 }
@@ -122,14 +123,14 @@ internal fun AnswerBody(id: String, text: String, streaming: Boolean, motion: Bo
     if (card != null) key(id, card) {
         if (card.kind == "dialogue") {
             StorySurface(id, card, streaming, motion && ValueAnimator.areAnimatorsEnabled(), insert)
-        } else StandardCard(id, card, insert)
+        } else StandardCard(id, card, streaming, insert)
     }
     if (answer.fallback.isNotBlank()) Label(answer.fallback, size = 16)
     if (answer.rest.isNotBlank()) StaticMarkdown(answer.rest, MarkdownTone.Answer)
 }
 
 @Composable
-private fun StandardCard(id: String, card: ResponseCard, insert: (String) -> Unit) {
+private fun StandardCard(id: String, card: ResponseCard, streaming: Boolean, insert: (String) -> Unit) {
     val colors = Ink.current
     // A form may contain private text. Only explicit insertion persists those answers.
     val entries = remember(id, card) { mutableStateMapOf<Int, String>() }
@@ -171,7 +172,8 @@ private fun StandardCard(id: String, card: ResponseCard, insert: (String) -> Uni
             }
             "choices" -> card.rows.forEach { cells ->
                 Column(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
-                    .background(colors.field).clickable(role = Role.Button, onClickLabel = "将这一项写进正文") { insert(cells.last()) }
+                    .clickable(enabled = !streaming && cells.last().isNotBlank(), role = Role.Button,
+                        onClickLabel = "将这一项写进正文") { insert(cells.last()) }
                     .padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (cells.size > 1) Label(cells.dropLast(1).joinToString("\n"), size = 13, color = colors.muted)
                     Label(cells.last(), color = colors.accent)
@@ -190,7 +192,7 @@ private fun StandardCard(id: String, card: ResponseCard, insert: (String) -> Uni
                 if (cells.size > 1) Label(cells.drop(1).joinToString(if (card.kind == "relations") " → " else " · "))
             }
         }
-        Action(if (card.kind == "choices") "全部写进正文" else "写进正文", chosen = true) {
+        Action(if (card.kind == "choices") "全部写进正文" else "写进正文", chosen = true, enabled = !streaming) {
             val content = card.rows.mapIndexed { i, cells ->
                 when (card.kind) {
                     "form" -> cells.first() + "  " + entries[i].orEmpty()

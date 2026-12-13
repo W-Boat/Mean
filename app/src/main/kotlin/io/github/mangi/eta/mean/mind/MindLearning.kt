@@ -9,7 +9,7 @@ import kotlinx.serialization.Serializable
 
 @Serializable
 internal enum class Presence(val label: String) {
-    MANUAL("仅召唤"), QUIET("克制"), PARTNER("陪写"), ACTIVE("主动"),
+    MANUAL("仅召唤"), QUIET("自动陪伴 · 克制"), PARTNER("自动陪伴"), ACTIVE("全时段陪伴"),
 }
 
 @Serializable
@@ -36,7 +36,8 @@ internal fun voiceOf(paper: Paper): Voice? {
     val mine = buildString {
         lines.forEachIndexed { i, line ->
             val stop = start + line.length
-            if ((i > 0 || begin == 0) && line.isNotBlank() && line.none { it in "“”「」\"`" } &&
+            if ((i > 0 || begin == 0) && line.isNotBlank() && line.none { it in "“”‘’「」『』\"`" } &&
+                commandOf(line, manual = true) == null && !asksForListening(line) && !followsSpeech(paper.text, start) &&
                 !line.trimStart().startsWith('>') && !line.contains("://") &&
                 paper.origins.none { it.start < stop && it.end > start } && !line.startsWith("    ") && !line.startsWith('\t')
             ) appendLine(line.trim())
@@ -66,6 +67,7 @@ internal data class Features(
     val files: Boolean,
     val pause: Int,
     val pace: Int,
+    val chapter: Int = 0,
 )
 
 /** One opportunity per run, even when the reader opens it multiple times. */
@@ -92,7 +94,14 @@ internal data class FeedbackEvent(
     val at: Long,
     val id: String = UUID.randomUUID().toString(),
     val change: String = "",
-)
+) {
+    // Keep the v1 enum on disk so rolling back can still open the vault.
+    val meaning: MindFeedback get() = when (change) {
+        "wrong-intent" -> MindFeedback.WRONG_INTENT
+        "wrong-fact" -> MindFeedback.WRONG_FACT
+        else -> kind
+    }
+}
 
 internal data class MindDecision(
     val action: MindAction,
@@ -112,6 +121,8 @@ internal data class MindDecision(
     val stamp: String = "",
     val usesLearnedStyle: Boolean = false,
     val scene: Scene = Scene.NOTE,
+    val approvedInstruction: Boolean = false,
+    val descriptionIds: Set<String> = emptySet(),
 )
 
 internal data class Prediction(
@@ -139,38 +150,44 @@ private fun label(event: Encounter, votes: List<FeedbackEvent>): Label? {
     val rejection = votes.lastOrNull { it.kind == MindFeedback.DISMISS }
     if (rejection != null) return Label(event, -2.5, rejection.at)
     if (event.explicit) return Label(event, 1.0, event.at)
-    val weight = votes.maxOfOrNull {
-        when (it.kind) {
+    val evidence = votes.mapNotNull {
+        val weight = when (it.kind) {
             MindFeedback.ACCEPT, MindFeedback.MORE -> .75
             MindFeedback.OPEN -> .35
             else -> 0.0
         }
-    } ?: 0.0
-    return if (weight > 0.0) Label(event, weight, event.at) else null
+        if (weight == 0.0) null else Label(event, weight, maxOf(event.at, it.at))
+    }
+    return evidence.maxByOrNull { it.weight }
 }
+
+internal fun Features.inScope(book: String, branch: String, chapter: Int): Boolean =
+    this.book == book && this.branch == branch && (this.chapter == 0 || this.chapter <= chapter)
 
 /** Chronological holdout. Inference sees neither the control key nor the requested
  * command. A prior from other *genres* can move the estimate by at most one vote. */
 internal fun MindState.predict(features: Features, now: Long): Prediction {
-    if (!learn) return Prediction()
+    if (quiet || !learn) return Prediction()
     val votes = feedback.filter { it.at <= now }.groupBy { it.decisionId }
     val scoped = encounters.filter {
-        it.features.book == features.book && it.features.branch == features.branch && it.paper !in blockedPapers && it.at <= now
+        it.features.inScope(features.book, features.branch, features.chapter) && it.paper !in blockedPapers && it.at <= now
     }.mapNotNull { label(it, votes[it.id].orEmpty()) }.sortedBy { it.time }
     val group = scoped.filter { it.event.features.scene == features.scene }
-    val latest = group.lastOrNull() ?: return Prediction()
+    if (group.isEmpty()) return Prediction()
+    val lastSummons = group.lastOrNull { it.event.explicit && it.weight > 0 }?.time ?: Long.MIN_VALUE
+    val sinceSummons = group.filter { it.time > lastSummons }
+    val lastRejection = sinceSummons.lastOrNull { it.weight < 0 }
     val restrained = when {
-        latest.weight >= 0 -> ""
-        group.dropLast(1).lastOrNull()?.weight?.let { it < 0.0 } == true -> "你连续两次选择了安静，等下一次主动召唤"
-        now - latest.time < 90_000 -> "刚才你希望安静，暂不打扰"
+        sinceSummons.windowed(2).any { (a, b) -> a.weight < 0 && b.weight < 0 } -> "你连续两次选择了安静，等下一次主动召唤"
+        lastRejection != null && now - lastRejection.time < 90_000 -> "刚才你希望安静，暂不打扰"
         else -> ""
     }
     val days = group.map { it.event.day }.distinct().size
     val count = group.size
     val calibration = count >= 20 && days >= 3 && group.any { it.weight < 0 } && group.any { it.weight > 0 }
+    if (!calibration) return Prediction(examples = count, days = days, restrained = restrained)
     val pauses = group.filter { it.weight > 0 }.map { it.event.features.pause }.filter { it > 0 }.sorted()
     val cursorMs = if (pauses.size < 6) 8000L else (pauses[pauses.size / 2] * 1000L).coerceIn(5000L, 30000L)
-    if (!calibration) return Prediction(examples = count, days = days, restrained = restrained, cursorAfterMs = cursorMs)
     val prior = scoped.filter { it.event.features.scene != features.scene }.takeLast(20)
     val priorRate = (prior.count { it.weight > 0 } + 1.0) / (prior.size + 2.0)
     val cut = count - (count / 5).coerceAtMost(24)
@@ -198,11 +215,13 @@ internal fun MindState.predict(features: Features, now: Long): Prediction {
     var threshold = .76
     heldOut.forEachIndexed { i, label ->
         if (label.weight < 0) {
-            threshold = maxOf(threshold, estimate(label.event.features, group.take(cut + i), label.time, .5) + .03)
+            val history = group.take(cut + i).filter { it.time < label.event.at }
+            threshold = maxOf(threshold, estimate(label.event.features, history, label.event.at, .5) + .03)
         }
     }
     val safeIntent = setOf(MindIntent.CONTINUE, MindIntent.CHALLENGE, MindIntent.MIRROR, MindIntent.COMPANION, MindIntent.DISCUSS)
-    val positive = group.filter { it.weight > 0 && it.event.explicit }.takeLast(12)
+    val positive = group.filter { it.weight > 0 && it.event.explicit &&
+        votes[it.event.id].orEmpty().none { vote -> vote.meaning == MindFeedback.WRONG_INTENT } }.takeLast(12)
     val preference = positive.filter { it.event.intent in safeIntent }.groupingBy { it.event.intent }.eachCount()
         .maxByOrNull { it.value }?.takeIf { it.value >= 4 && it.value * 3 >= positive.size * 2 }?.key
     return Prediction(estimate(features, group, now, priorRate), threshold, count, days, true, restrained, preference, cursorMs)
@@ -225,15 +244,16 @@ internal fun chooseAction(
         else show(MindAction.ANSWER, "你明确发出了请求")
     }
     if (!policy.ready || policy.presence == Presence.MANUAL) return silent("等待主动召唤")
-    if (context.line.isBlank() || context.scene == Scene.PROTECTED || context.midSentence) return silent("保留原文")
+    if (context.line.isBlank() || context.scene == Scene.PROTECTED || context.midSentence || context.commandLike) return silent("保留原文")
     if (alreadyHandled) return silent("同一段落已经回应过")
     if (context.scene in policy.muted) return silent("已关闭此类回应")
     if (prediction.restrained.isNotEmpty()) return silent(prediction.restrained)
     if (context.listening) return if (pause < policy.rhythm.question) silent("等你说完")
         else show(MindAction.CURSOR, "你想先说完，只留光标")
+    if (prediction.calibrated && !prediction.medium) return silent("这次停顿把握不足")
     if (context.question) {
         if (pause < policy.rhythm.question) return silent("等待句子结束")
-        return if (context.onlyCursor) show(MindAction.CURSOR, "不确定这是否是给我的问题")
+        return if (context.onlyCursor || prediction.calibrated && !prediction.high) show(MindAction.CURSOR, "不确定这是否是给我的问题")
         else show(MindAction.ANSWER, "独立的问句")
     }
     val cursorAt = maxOf(policy.rhythm.cursor, prediction.cursorAfterMs)
@@ -248,7 +268,15 @@ internal fun chooseAction(
         return if (policy.presence == Presence.QUIET && !prediction.medium && '我' !in context.line) silent("克制模式下保留安静")
             else show(MindAction.CURSOR, "你在这一段停了片刻，现在只留光标。")
     }
-    if (prediction.high) return show(MindAction.ANSWER, cause)
+    if (prediction.high) {
+        val intent = prediction.preferredIntent ?: context.intent
+        if (intent == MindIntent.NOTE || intent in guardedIntents) return show(MindAction.CURSOR, "还不确定你需要什么")
+        if (intent == MindIntent.CONTINUE) {
+            if (pause < maxOf(policy.rhythm.suggestion, cursorAt + 3500L)) return show(MindAction.CURSOR, cause)
+            return show(MindAction.SUGGEST, cause)
+        }
+        return show(MindAction.ANSWER, cause)
+    }
     if (prediction.medium) return show(MindAction.CURSOR, cause)
     if (policy.presence == Presence.QUIET) return silent("克制模式下保留安静")
     return when (context.scene) {
@@ -259,7 +287,7 @@ internal fun chooseAction(
                 !unfinished -> silent("已写完的段落不主动续写")
                 pause >= maxOf(policy.rhythm.suggestion, prediction.cursorAfterMs + 3500L) && context.line.length >= 8 &&
                     (tail != null && tail in "，、,：:" || context.line.endsWith("因为") ||
-                        context.line.endsWith("所以") || policy.presence == Presence.ACTIVE) ->
+                        context.line.endsWith("所以")) ->
                     show(MindAction.SUGGEST, "句子还没写完，提供一条可忽略的补全")
                 else -> show(MindAction.CURSOR, "你停在了半句话上")
             }

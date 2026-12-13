@@ -63,12 +63,23 @@ internal object MindBackup {
         val decoded = cipher(passphrase, salt, iv, Cipher.DECRYPT_MODE).doFinal(data.toByteArray())
         try {
             val state = mindJson.decodeFromString<MindState>(decoded.decodeToString(throwOnInvalidSequence = true))
-            require(state.schema == 1 && state.memories.size <= 2000 && state.encounters.size <= 640 && state.feedback.size <= 1200)
-            require(state.mood in hearts && state.name.length <= 32 && state.character.length <= 360 && state.alias in wakeAliases)
-            require(state.memories.map { it.id }.toSet().size == state.memories.size)
-            require(state.memories.all { it.id.isNotBlank() && it.day in 0..3_000_000 && it.text.length <= 2000 })
-            require(state.encounters.all { it.day in 0..3_000_000 && it.id.isNotBlank() && it.probability in 0.0..1.0 })
-            return state.copy(ready = true).warm()
+            return state.validated().copy(ready = true)
         } finally { decoded.fill(0) }
     }
+}
+
+/** The same validation protects both the primary vault and portable backups. */
+internal fun MindState.validated(): MindState {
+    require(schema == 1 && memories.size <= 2000 && encounters.size <= 640 && feedback.size <= 1200)
+    require(mood in hearts && name.length <= 32 && character.length <= 360 && validWakeAlias(alias))
+    require(bindings.all { (key, intent) -> key != "@" && key in gestures && intent in gestures.values })
+    require(guidance.size <= 2000 && guidance.all { it.text.length <= 360 && it.source.isNotBlank() && it.id.isNotBlank() })
+    require(guidance.distinctBy { it.id }.size == guidance.size)
+    require(memories.distinctBy { it.id }.size == memories.size)
+    require(memories.all { it.id.isNotBlank() && it.day in 0..3_000_000 && it.text.length <= 2000 &&
+        (it.expires == null || it.expires in 0..3_000_000) && it.id != it.replaces && it.id != it.derivedFrom })
+    require(encounters.distinctBy { it.id }.size == encounters.size)
+    require(encounters.all { it.day in 0..3_000_000 && it.id.isNotBlank() && it.probability in 0.0..1.0 })
+    require(feedback.distinctBy { it.id }.size == feedback.size)
+    return warm()
 }

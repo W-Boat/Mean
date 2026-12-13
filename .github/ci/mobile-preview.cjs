@@ -53,6 +53,7 @@ module.exports = async function mobilePreview(browser, dir, errors) {
         }
       }
       window.postMessage('mean:bind',location.origin,[link.port2])
+      window.showAnswer = text => { state.reply.text = text; send(state) }
       window.simulateStream = () => {
         state.reply.streaming = true
         send(state)
@@ -79,6 +80,7 @@ module.exports = async function mobilePreview(browser, dir, errors) {
     await page.waitForFunction(() => document.querySelector('#answer').textContent.includes('把远处的声音写进来'))
     assert.equal(await page.inputValue('#draft'),'')
     await shot('chat')
+    await require('../../web/test/mobile-browser.cjs')(page, dir, width)
     await page.evaluate(() => window.simulateStream())
     await page.click('[data-action="stop"]')
     await page.locator('[data-action="stop"]').waitFor({state:'hidden'})

@@ -39,7 +39,10 @@ internal object ShortcutStore {
                     val ids = WritingContext.entries.flatMap { context ->
                         Tool.entries.filter { it.learnable }.map { "${context.name}.${it.name}" }
                     }.toSet()
-                    current.value = loaded.currentLayout().copy(counts = loaded.counts.filter { it.key in ids && it.value in 1..1_000_000 })
+                    current.value = loaded.currentLayout().copy(
+                        counts = loaded.counts.filter { it.key in ids && it.value in 1..1_000_000 },
+                        recent = loaded.recent.takeLast(ShortcutConfig.RECENT_LIMIT).filter { it in ids },
+                    )
                     problem.value = false
                     launch { persist(vault) }
                 } catch (cancelled: CancellationException) { throw cancelled }

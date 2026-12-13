@@ -1,6 +1,7 @@
 package io.github.mangi.eta.mean.library
 
 import io.github.mangi.eta.mean.Paper
+import io.github.mangi.eta.mean.Reply
 import io.github.mangi.eta.mean.markdown.InlineKind
 import io.github.mangi.eta.mean.markdown.inlineMarks
 import java.io.OutputStream
@@ -28,6 +29,8 @@ internal data class Publication(val papers: List<Paper>, val title: String, val 
     val name = title.trim().ifBlank { if (papers.size == 1) papers.first().printTitle() else "文集" }.clipped(96)
     val fileStem = name.replace(Regex("[\\p{Cc}\\p{Cf}\\\\/:*?\"<>|]"), "_").trim('.', ' ').clipped(54).ifBlank { "文集" }
 
+    fun separate(): List<Publication> = papers.map { paper -> Publication(listOf(paper), paper.printTitle(), answers) }
+
     fun write(format: PublicationFormat, output: OutputStream) {
         when (format) {
             PublicationFormat.MARKDOWN -> writeMarkdown(output.bufferedWriter())
@@ -43,7 +46,7 @@ internal data class Publication(val papers: List<Paper>, val title: String, val 
         papers.forEachIndexed { index, paper ->
             checkExportActive()
             if (index > 0) out.appendLine().appendLine().appendLine("---").appendLine()
-            if (papers.size > 1 && !paper.startsWithHeading(paper.printTitle())) {
+            if (papers.size > 1 && (paper.title.isNotBlank() || paper.text.isBlank()) && !paper.startsWithHeading(paper.printTitle())) {
                 out.appendLine("## ${paper.printTitle()}").appendLine()
             }
             out.append(paper.text)
@@ -73,10 +76,13 @@ internal data class Publication(val papers: List<Paper>, val title: String, val 
     }
 }
 
+internal val Reply.publishable: Boolean
+    get() = !accepted && !streaming && !waiting && !suggestion && !stale && error.isBlank() && text.isNotBlank()
+
 private fun Paper.appendAnswers(consume: (Int, String) -> Unit) {
     var index = 0
     for (reply in replies) {
-        if (!reply.accepted && !reply.streaming && !reply.waiting && reply.text.isNotBlank()) {
+        if (reply.publishable) {
             consume(index++, reply.text)
         }
     }

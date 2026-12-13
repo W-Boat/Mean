@@ -46,7 +46,18 @@ internal fun inks(theme: Int, dark: Boolean): Inks = when (if (theme == 0) if (d
     5 -> Inks(Color(0xff332923), Color(0xff40342d), Color(0xffedeae3), Color(0xffe7b98a), true)
     6 -> Inks(Color(0xffe4ebe2), Color(0xfff4f8f2), Color(0xff222d29), Color(0xff345f54), false)
     7 -> Inks(Color(0xfffcf8ef), Color(0xfffffcf6), Color(0xff272829), Color(0xff356761), false)
-    else -> Inks(Color.White, Color(0xfffcfcfc), Color(0xff272829), Color(0xff356761), false)
+    else -> Inks(Color.White, Color(0xfffcfcfc), Color(0xff252527), Color(0xff405f5b), false)
+}
+
+internal object PaperRhythm {
+    val target = 48.dp
+    val side = 24.dp
+    val cardRadius = 19.dp
+    const val press = 72
+    const val release = 145
+    const val returnDuration = 180
+    const val edgeDamping = .94f
+    const val edgeStiffness = 395f
 }
 
 internal val Ink = staticCompositionLocalOf { inks(1, false) }

@@ -19,7 +19,11 @@ internal val libraryLock = Any()
 internal var libraryEpoch = 0L
 
 @Serializable
-private data class LibraryHead(val head: Paper, val trashedAt: Long = 0)
+private data class LibraryHead(val head: Paper, val trashedAt: Long = 0, val archived: Boolean = false)
+
+internal data class LibraryIndex(val papers: List<Paper>, val archived: Set<String> = emptySet()) {
+    fun visible(archive: Boolean): List<Paper> = papers.filter { (it.id in archived) == archive }
+}
 
 internal fun JsonObject.string(key: String) = get(key)?.jsonPrimitive?.content.orEmpty()
 
@@ -66,7 +70,7 @@ internal class PaperLibrary(internal val vault: LibraryStorage) {
         vault.write(key(entry.head.id), libraryJson.encodeToString(entry))
         epoch = ++libraryEpoch
         recent = SoftReference(entry)
-        heads[entry.head.id] = SoftReference(LibraryHead(entry.head, entry.trashedAt))
+        heads[entry.head.id] = SoftReference(LibraryHead(entry.head, entry.trashedAt, entry.archived))
     }
 
     fun load(id: String): Paper? = locked {
@@ -86,10 +90,29 @@ internal class PaperLibrary(internal val vault: LibraryStorage) {
 
     fun all(): List<Paper> = list(false)
 
-    fun list(trash: Boolean): List<Paper> = locked {
-        vault.keys(PAPER_PREFIX).mapNotNull { key ->
-            readHead(key.removePrefix(PAPER_PREFIX))?.takeIf { (it.trashedAt != 0L) == trash }?.head?.interrupted()
+    fun list(trash: Boolean): List<Paper> = index(trash).papers
+
+    fun index(trash: Boolean): LibraryIndex = locked {
+        val archived = mutableSetOf<String>()
+        val papers = vault.keys(PAPER_PREFIX).mapNotNull { key ->
+            val record = readHead(key.removePrefix(PAPER_PREFIX)) ?: return@mapNotNull null
+            if ((record.trashedAt != 0L) != trash) return@mapNotNull null
+            if (record.archived && !trash) archived.add(record.head.id)
+            record.head.interrupted()
         }.sortedByDescending { it.updatedAt }
+        LibraryIndex(papers, archived)
+    }
+
+    /** Archiving changes placement only. Chapters, links, versions and selection keep their IDs. */
+    fun archive(id: String, enabled: Boolean) = locked {
+        val record = requireNotNull(journal(id))
+        require(record.trashedAt == 0L)
+        if (record.archived != enabled) put(record.copy(archived = enabled))
+    }
+
+    fun saveIfCurrent(expected: Paper, next: Paper): Paper = locked {
+        require(expected.id == next.id && load(expected.id) == expected)
+        save(next, force = true)
     }
 
     fun history(id: String): PaperJournal = locked { requireNotNull(journal(id)) }

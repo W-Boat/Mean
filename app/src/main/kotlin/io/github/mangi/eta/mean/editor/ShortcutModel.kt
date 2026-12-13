@@ -105,6 +105,8 @@ internal data class ShortcutConfig(
     val recommend: Boolean = true,
     val counts: Map<String, Int> = emptyMap(),
     val layoutVersion: Int = 0,
+    /** A bounded list of tool ids only. Never retain surrounding text, times, or paper ids. */
+    val recent: List<String> = emptyList(),
 ) {
     fun currentLayout(): ShortcutConfig = when {
         layoutVersion > 0 -> this
@@ -115,17 +117,24 @@ internal data class ShortcutConfig(
     fun record(tool: Tool, context: WritingContext, privateTyping: Boolean): ShortcutConfig {
         if (privateTyping || !recommend || !tool.learnable) return this
         val id = "${context.name}.${tool.name}"
-        return copy(counts = counts + (id to ((counts[id] ?: 0).coerceIn(0, 999_999) + 1)))
+        return copy(counts = counts + (id to ((counts[id] ?: 0).coerceIn(0, 999_999) + 1)),
+            recent = (recent.takeLast(RECENT_LIMIT - 1) + id))
     }
 
     fun suggestions(context: WritingContext, privateTyping: Boolean): List<Tool> {
         if (!recommend || privateTyping || counts.isEmpty()) return emptyList()
         val fixed = pinned.mapNotNull { it.tool }.toSet()
+        val recency = mutableMapOf<String, Int>()
+        recent.asReversed().take(RECENT_LIMIT).forEachIndexed { index, key ->
+            val name = key.substringAfter('.')
+            recency[name] = (recency[name] ?: 0) + (if (key.substringBefore('.') == context.name) 2 else 1) + if (index < 4) 1 else 0
+        }
         return Tool.entries.mapNotNull { tool ->
             if (!tool.learnable || tool in fixed) return@mapNotNull null
             val total = WritingContext.entries.sumOf { counts["${it.name}.${tool.name}"] ?: 0 }
             val nearby = counts["${context.name}.${tool.name}"] ?: 0
-            if (total < 3) null else tool to (total + nearby * 3)
+            val freshness = recency[tool.name] ?: 0
+            if (total < 3) null else tool to (total.coerceAtMost(12) + nearby.coerceAtMost(8) * 3 + freshness)
         }.sortedByDescending { it.second }.take(3).map { it.first }
     }
 
@@ -136,6 +145,7 @@ internal data class ShortcutConfig(
 
     companion object {
         const val LIMIT = 24
+        const val RECENT_LIMIT = 16
         val defaults = listOf(Tool.IMAGE, Tool.UNDO, Tool.COMMA, Tool.PERIOD, Tool.QUOTE, Tool.REDO).map { Shortcut(it) }
         private val originalDefaults = listOf(Tool.UNDO, Tool.REDO, Tool.IMAGE, Tool.LINK, Tool.WAKE).map { Shortcut(it) }
     }
@@ -173,6 +183,17 @@ internal fun shortcutStrip(config: ShortcutConfig, suggested: List<Tool>, slots:
 
 internal fun shortcutColumns(widthDp: Float, fontScale: Float): Int =
     (widthDp / (68f * fontScale.coerceAtLeast(1f))).toInt().coerceIn(1, 5)
+
+internal fun showShortcutStrip(writing: Boolean, ime: Boolean, hardware: Boolean, selection: Boolean, panel: Boolean): Boolean =
+    panel || writing && (ime || hardware || selection)
+
+/** One drop is one persisted move. Moving off the grid or cancellation keeps the old order. */
+internal fun shortcutDropIndex(x: Float, y: Float, width: Float, height: Float, columns: Int, size: Int): Int? {
+    if (x < 0f || y < 0f || x >= width || y >= height || columns < 1 || size < 1) return null
+    val rows = (size + columns - 1) / columns
+    val index = (y / height * rows).toInt() * columns + (x / width * columns).toInt()
+    return index.coerceAtMost(size - 1)
+}
 
 /** Safe-drawing padding already consumes the IME. Replace only its uncovered part, including
  * transient insets, and never let the tools cover the handle or the last readable line. */

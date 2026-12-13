@@ -8,12 +8,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -33,13 +35,17 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.mean.Paper
 import io.github.mangi.eta.mean.Reply
+import io.github.mangi.eta.mean.engine.Lane
+import io.github.mangi.eta.mean.engine.LocalModelPanelData
 import kotlinx.coroutines.CancellationException
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -53,6 +59,13 @@ internal fun Reply.matchesOriginal(paper: Paper): Boolean = !stale && start >= 0
     end <= paper.text.length && end - start == question.length && paper.text.startsWith(question, start)
 
 internal const val CONTINUE_DISCUSSION = "请结合此前交流回答这次追问。"
+
+/** null means no draft decision yet, empty means an explicit new question. */
+internal fun Reply.canFollow(): Boolean = !chat && !waiting && !stale && error.isBlank() &&
+    (streaming || text.isNotBlank()) && !suggestion && model != "本机"
+
+internal fun questionTarget(selected: Reply?, reply: Reply?, history: Boolean): String =
+    selected?.id ?: reply?.takeIf { history && it.canFollow() }?.id.orEmpty()
 
 /** A selected passage is never submitted until the author confirms the question next to it. */
 @Composable
@@ -74,11 +87,17 @@ internal fun AnswerComposer(
     var focused by remember(paperId) { mutableStateOf(false) }
     val text = draft.value
     val waiting = reply?.streaming == true && selected == null
-    val canSend = text.isNotBlank() && !waiting && (selected == null || selected.matchesOriginal(desk.paper) && selected.question.isNotBlank())
-    val follow = reply != null && !reply.waiting && options.contextHistory && !desk.paper.privateEdits && !options.quiet
+    val target = questionTarget(selected, reply, options.contextHistory && !desk.paper.privateEdits && !options.quiet && !offline)
+    val parent = desk.questionParent ?: target
+    val mismatch = if (selected != null) parent != selected.id else parent.isNotEmpty() && parent != target
+    val follow = !mismatch && selected == null && parent.isNotEmpty()
+    var editing by remember(paperId, selected?.id) { mutableStateOf(TextFieldValue()) }
+    val value = if (editing.text == text) editing else TextFieldValue(text, TextRange(text.length))
+    val canSend = value.composition == null && !mismatch && text.isNotBlank() && !waiting &&
+        (selected == null || selected.matchesOriginal(desk.paper) && selected.question.isNotBlank())
     val hint = when {
         selected != null -> "想怎么改这句？"
-        options.quiet -> "独写中，发送前确认"
+        options.quiet -> "独处中，发送前确认"
         offline -> "离线，可设提醒"
         waiting -> "先写下追问…"
         follow -> "继续追问…"
@@ -96,7 +115,10 @@ internal fun AnswerComposer(
     fun submit() {
         val current = desk.paper
         val message = draft.value.trim()
-        if (message.isEmpty() || current.id != paperId || desk.page != Page.WRITE || desk.pane != 1 || selected != desk.quote) return
+        if (message.isEmpty() || draft.value != text || current.id != paperId || desk.page != Page.WRITE ||
+            desk.pane != 1 || selected != desk.quote || desk.pending != null ||
+            editing.text == text && editing.composition != null || (desk.questionParent ?: target) != parent) return
+        if (selected == null && follow && desk.active?.id != parent) return
         if (selected != null && !selected.matchesOriginal(current)) {
             desk.notice("原句有变化，请重新选取。")
             return
@@ -105,8 +127,14 @@ internal fun AnswerComposer(
         val requestId = if (selected != null) {
             desk.ask(selected.question, base = current.copy(selection = selected.end), action = message,
                 start = selected.start, end = selected.end)
-        } else desk.ask(message, action = if (follow) CONTINUE_DISCUSSION else "")
-        if (requestId == null) return
+        } else {
+            if (!follow && desk.questionParent == "" && reply != null) {
+                desk.updateQuestionOptions(options.copy(contextHistory = false))
+            }
+            desk.ask(message, action = if (follow) CONTINUE_DISCUSSION else "",
+                parentId = parent.takeIf { follow }, submitted = !follow)
+        }
+        if (requestId == null || desk.page == Page.TASKS) return
         focusManager.clearFocus()
         keyboard?.hide()
         // Keep both the instruction and the original selection until the last approval succeeds.
@@ -116,6 +144,8 @@ internal fun AnswerComposer(
             return
         }
         draft.value = ""
+        desk.questionParent = null
+        editing = TextFieldValue()
         desk.quote = null
         desk.show(1, .56f)
         desk.classicPanel = true
@@ -124,10 +154,17 @@ internal fun AnswerComposer(
     val strength by animateFloatAsState(if (canSend || waiting) 1f else 0f,
         if (motion) tween(170) else snap(), label = "answerSend")
     val field: @Composable (Modifier) -> Unit = { bounds ->
-        BasicTextField(value = text, onValueChange = { draft.value = it },
+        BasicTextField(value = value, onValueChange = { updated ->
+            if (desk.paper.id == paperId && desk.quote == selected && desk.pane == 1 && desk.page == Page.WRITE) {
+                editing = updated
+                if (updated.text.isEmpty()) desk.questionParent = null
+                else if (desk.questionParent == null) desk.questionParent = target
+                draft.value = updated.text
+            }
+        },
             modifier = bounds.heightIn(min = 48.dp).focusRequester(focus)
                 .onFocusChanged { focused = it.isFocused }.testTag("mean_answer_input")
-                .semantics { contentDescription = if (selected != null) "就选中的原句提问" else "写给伙伴" },
+                .semantics { contentDescription = when { selected != null -> "就选中的原句提问"; follow -> "追问这次回答"; else -> "写给伙伴" } },
             textStyle = TextStyle(color = colors.ink, fontSize = 16.sp, lineHeight = 24.sp),
             singleLine = singleLine, maxLines = when { singleLine -> 1; selected != null -> 3; else -> 4 },
             keyboardOptions = KeyboardOptions(imeAction = if (singleLine) ImeAction.Send else ImeAction.Default),
@@ -177,12 +214,22 @@ internal fun AnswerComposer(
         }
     }
     val shape = RoundedCornerShape(21.dp)
-    Column(modifier.fillMaxWidth()) {
+    Column(modifier.fillMaxWidth().then(if (mismatch && selected == null) Modifier.verticalScroll(rememberScrollState()) else Modifier)) {
         if (selected != null) SelectedPassage(desk, selected)
+        if (mismatch) {
+            Label("草稿原先引用的内容已变化。", size = 14, color = colors.muted)
+            Action(if (selected != null) "改问这段原文" else "改为新问题") {
+                desk.questionParent = selected?.id.orEmpty()
+            }
+        }
         Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).background(colors.field, shape)
             .border(1.dp, if (focused) colors.accent.copy(alpha = .62f) else colors.line, shape)
             .padding(vertical = 2.dp), verticalAlignment = Alignment.Bottom) {
-            attach()
+            if (reply != null && selected == null && target.isNotEmpty() && !waiting && !mismatch) {
+                Action(if (follow) "追问" else "新问", Modifier.semantics {
+                    contentDescription = if (follow) "正在追问，点按改为新问题" else "正在新问，点按追问这次回答"
+                }, chosen = follow) { desk.questionParent = if (follow) "" else target }
+            } else attach()
             field(Modifier.weight(1f))
             send()
         }
@@ -215,7 +262,11 @@ private fun SelectedPassage(desk: Desk, selected: Reply) {
                 fontSize = 15.sp, lineHeight = 23.sp, color = colors.ink), maxLines = if (open) Int.MAX_VALUE else 1,
                 overflow = TextOverflow.Ellipsis)
         }
-        CloseAnswerAction("取消引用原句") { desk.quote = null; desk.focusChat = true }
+        CloseAnswerAction("取消引用原句") {
+            if (desk.questionDraft.value.isEmpty()) desk.questionParent = null
+            desk.quote = null
+            desk.focusChat = true
+        }
     }
     if (changed) Label("请重新选取，或取消引用后单独发送问题。", size = 13, color = colors.muted)
 }
@@ -224,10 +275,14 @@ private fun SelectedPassage(desk: Desk, selected: Reply) {
 private fun ModelAndScope(desk: Desk) {
     val colors = Ink.current
     val keyboard = LocalSoftwareKeyboardController.current
-    var model by remember(desk.engine) { mutableStateOf("") }
+    val snapshot = LocalModelPanelData.current
+    var model by remember(desk.engine, snapshot) { mutableStateOf("") }
     val pane = desk.pane
-    LaunchedEffect(desk.engine, pane) {
-        if (pane == 1) model = try {
+    LaunchedEffect(desk.engine, pane, snapshot) {
+        if (snapshot != null) {
+            val id = snapshot.catalog.idFor(snapshot.options, Lane.PRIMARY)
+            model = snapshot.catalog.find(id)?.second?.let { it.displayName.ifBlank { it.modelId } }.orEmpty()
+        } else if (pane == 1) model = try {
             desk.engine.setupStatus().model.substringAfter(" / ")
         } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { "" }
     }

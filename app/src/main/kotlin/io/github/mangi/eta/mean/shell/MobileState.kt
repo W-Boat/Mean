@@ -6,7 +6,9 @@ import io.github.mangi.eta.mean.Reply
 import io.github.mangi.eta.mean.library.PAPER_ID
 import io.github.mangi.eta.mean.time.MeanTime
 import io.github.mangi.eta.mean.time.TimeEntry
+import io.github.mangi.eta.mean.time.taskGroups
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -19,6 +21,34 @@ import org.json.JSONObject
 
 internal data class MobileRow(val id: String, val title: String, val detail: String)
 internal data class MobileCommand(val action: String, val value: String)
+
+// Owned by Desk, cleared on paper switch and never written to the saved state bundle.
+internal class MobileViewState {
+    var search = ""
+    private val offsets = mutableMapOf<String, Int>()
+    private val reading = mutableMapOf<String, String>()
+
+    fun rememberPosition(route: String, replyId: String?, position: Int) {
+        if (route !in routes || position !in 0..33_554_432) return
+        if (route in answerRoutes) reading[route] = replyId.orEmpty()
+        offsets[route] = position
+    }
+
+    fun position(route: String, replyId: String?): Int = when {
+        route !in answerRoutes -> offsets[route] ?: 0
+        reading[route] == replyId.orEmpty() -> offsets[route] ?: 0
+        else -> 0
+    }
+}
+
+internal val answerRoutes = setOf("home", "chat")
+internal fun Desk.mobileTarget() = questionTarget(null, active, !options.hide && questionOptions.contextHistory &&
+    !options.quiet && !paper.privateEdits && !engine.offline.value)
+internal fun mobileBack(route: String): String? = when (route) {
+    "chat" -> null
+    "library", "tasks", "settings" -> "home"
+    else -> "chat"
+}
 
 private const val ROW_LIMIT = 100
 private const val INPUT_LIMIT = 8_000
@@ -38,10 +68,12 @@ internal fun Paper.mobileRow(): MobileRow {
 
 private fun TimeEntry.mobileRow(): MobileRow {
     val detail = when {
+        cancelled -> "已取消"
         aborted -> "已改期"
         agent && !approved -> "待授权"
         paused -> "已暂停"
         running -> "正在处理"
+        failures > 0 -> "执行失败，查看记录"
         done -> "已结束"
         else -> due?.let { timing.display(it) }.orEmpty()
     }
@@ -50,8 +82,9 @@ private fun TimeEntry.mobileRow(): MobileRow {
 
 internal suspend fun Desk.mobileList(route: String): List<MobileRow> = withContext(Dispatchers.IO) {
     when (route) {
-        "library" -> library.all().take(ROW_LIMIT).map { it.mobileRow() }
-        "tasks" -> MeanTime.entries.value.sortedByDescending { it.created }.take(ROW_LIMIT).map { it.mobileRow() }
+        "library" -> library.index(false).visible(false).take(ROW_LIMIT).map { it.mobileRow() }
+        "tasks" -> taskGroups(MeanTime.entries.value, LocalDate.now(), ZoneId.systemDefault()).values
+            .asSequence().flatten().take(ROW_LIMIT).map { it.mobileRow() }.toList()
         else -> emptyList()
     }
 }
@@ -61,11 +94,12 @@ private fun Reply.visibleInMobile() = !chat && !waiting && PAPER_ID.matches(id)
 private fun Paper.mobileHistory() = replies.asReversed().asSequence().filter { it.visibleInMobile() }.take(ROW_LIMIT)
 
 internal fun Paper.mobileContent(route: String, hide: Boolean, active: Reply?, rows: List<MobileRow>): JSONObject {
-    val visible = !hide && (route == "home" || route == "chat")
+    val visible = !hide && route in answerRoutes
     val current = active?.takeIf { visible && it.visibleInMobile() }?.let {
         JSONObject().put("id", it.id).put("question", it.question.clipped(INPUT_LIMIT))
             .put("text", presentAnswer(it.text, it.streaming).readable).put("error", it.error.clipped(512))
             .put("streaming", it.streaming).put("accepted", it.accepted).put("stale", it.stale)
+            .put("selection", it.start >= 0).put("following", it.replyingTo.isNotBlank())
     }
     val history = JSONArray()
     if (visible) for (reply in mobileHistory()) {
@@ -87,20 +121,38 @@ internal fun Paper.mobileContent(route: String, hide: Boolean, active: Reply?, r
 
 internal fun Desk.mobileJson(
     route: String, command: Int, dark: Boolean, motion: Boolean, draft: String,
-    rows: List<MobileRow>, offline: Boolean, fileCount: Int,
+    rows: List<MobileRow>, offline: Boolean, fileCount: Int, listStatus: String = "ready", allowFocus: Boolean = true,
 ): String {
     val prefs = options
-    return paper.mobileContent(route, prefs.hide, active, rows)
-        .put("paperTitle", if (route == "home") paper.title.clipped(72) else "")
-        .put("paperLength", if (route == "home") paper.text.length else 0)
+    val scope = questionOptions
+    val limited = prefs.quiet || paper.privateEdits
+    val result = paper.mobileContent(route, prefs.hide, active, rows)
         .put("route", route).put("command", command).put("dark", dark).put("motion", motion)
         .put("quiet", prefs.quiet).put("offline", offline).put("font", prefs.font).put("spacing", prefs.spacing)
-        .put("theme", prefs.theme).put("focusChat", focusChat).put("draft", draft.clipped(INPUT_LIMIT))
-        .put("alias", mind.state.value.alias).put("files", fileCount)
-        .put("contextBook", prefs.contextBook).put("contextHistory", prefs.contextHistory)
-        .put("contextLocal", prefs.contextLocal).put("breathing", prefs.breathing)
-        .put("autoPairs", prefs.autoPairs).put("markdown", prefs.markdown)
-        .put("shortcuts", prefs.shortcuts).put("hide", prefs.hide).toString()
+        .put("theme", prefs.theme).put("hide", prefs.hide)
+        .put("position", mobileView.position(route, active?.id))
+    if (route == "home") result.put("paperTitle", paper.title.clipped(72)).put("paperLength", paper.text.length)
+    if (route in answerRoutes) {
+        val target = mobileTarget()
+        val parent = questionParent ?: target
+        result.put("focusChat", allowFocus && focusChat).put("draft", draft.clipped(INPUT_LIMIT))
+            .put("alias", mind.state.value.alias).put("files", fileCount)
+            .put("contextHistory", !limited && scope.contextHistory)
+            .put("canFollow", target.isNotEmpty()).put("follow", parent.isNotEmpty() && parent == target)
+            .put("mismatch", parent.isNotEmpty() && parent != target)
+    }
+    if (route == "context") {
+        val reply = active?.takeIf { !prefs.hide && it.visibleInMobile() }
+        result.put("sourceCount", reply?.sources?.size ?: 0).put("hasReply", reply != null)
+            .put("limited", limited).put("linked", paper.book.isNotBlank()).put("customScope", scope != prefs)
+            .put("contextBook", !limited && paper.book.isNotBlank() && scope.contextBook)
+            .put("contextHistory", !limited && scope.contextHistory).put("contextLocal", !limited && scope.contextLocal)
+    }
+    if (route == "settings") result.put("breathing", prefs.breathing)
+        .put("autoPairs", prefs.autoPairs).put("markdown", prefs.markdown).put("shortcuts", prefs.shortcuts)
+    if (route == "library") result.put("search", mobileView.search)
+    if (route == "library" || route == "tasks") result.put("listStatus", listStatus)
+    return result.toString()
 }
 
 // Android's JSONObject also accepts comments, unquoted strings and trailing input. Only
@@ -127,15 +179,41 @@ private fun String.validInput(): Boolean {
 private fun MobileCommand.valid(): Boolean = when (action) {
     "route" -> value in routes
     "ready", "focused", "new", "close", "model", "files", "advancedReply", "advancedLibrary", "advancedTasks",
-    "advancedSettings", "setup", "desktop", "personality", "advancedContext", "link", "image", "classic" -> value.isEmpty()
+    "advancedSettings", "setup", "desktop", "personality", "advancedContext", "link", "image", "classic",
+    "resetScope", "reload" -> value.isEmpty()
+    "search" -> value.length <= 100 && value.validInput()
+    "position" -> value.length in 1..8 && value.all { it in '0'..'9' } && value.toInt() <= 33_554_432
     "ask", "draft" -> value.validInput() && (action == "draft" || value.isNotBlank())
+    "target" -> value.isEmpty() || PAPER_ID.matches(value)
     "load", "task", "reply", "stop", "accept" -> PAPER_ID.matches(value)
     "quiet", "contextBook", "contextLocal", "contextHistory", "breathing", "autoPairs", "markdown", "shortcuts", "hide" ->
         value == "on" || value == "off"
     "offline" -> value == "on"
     "font" -> value.length == 2 && value.all { it in '0'..'9' } && value.toInt() in 14..28
     "spacing" -> spacingValue.matches(value) && value.toDouble() in 1.3..2.2
-    "theme" -> value.length == 1 && value[0] in '0'..'6'
+    "theme" -> value.length == 1 && value[0] in '0'..'7'
+    else -> false
+}
+
+/** Inactive pages cannot act through an otherwise well-formed message. */
+internal fun MobileCommand.availableOn(route: String): Boolean = route in routes && when (action) {
+    "ready", "close", "position" -> true
+    "route" -> when (route) {
+        "chat" -> value == "home" || value == "context"
+        "home" -> value in routes && value != "home"
+        else -> value == mobileBack(route)
+    }
+    "ask", "draft", "focused", "reply", "stop", "accept", "advancedReply", "target" -> route in answerRoutes
+    "model" -> route in answerRoutes || route == "settings"
+    "files" -> route in answerRoutes || route == "context"
+    "image", "link" -> route == "home"
+    "advancedLibrary", "new", "load", "search" -> route == "library"
+    "advancedTasks", "task" -> route == "tasks"
+    "reload" -> route == "library" || route == "tasks"
+    "personality" -> route == "context" || route == "settings"
+    "contextBook", "contextHistory", "contextLocal", "resetScope", "advancedContext" -> route == "context"
+    "advancedSettings", "classic", "desktop", "setup", "theme", "spacing", "font", "breathing", "offline",
+    "markdown", "autoPairs", "shortcuts", "quiet", "hide" -> route == "settings"
     else -> false
 }
 
@@ -152,7 +230,7 @@ internal fun Reply.allowsMobile(cmd: MobileCommand): Boolean {
     if (cmd.value != id || !visibleInMobile()) return false
     return when (cmd.action) {
         "stop" -> streaming
-        "accept" -> !stale && !accepted && !streaming && error.isEmpty() && text.isNotBlank()
+        "accept" -> start < 0 && !stale && !accepted && !streaming && error.isEmpty() && text.isNotBlank()
         else -> false
     }
 }
@@ -175,7 +253,7 @@ private fun Desk.loadMobile(id: String) {
 }
 
 internal fun Desk.applyMobile(cmd: MobileCommand, rows: List<MobileRow>): Boolean {
-    if (!ready || page != Page.WRITE || !cmd.valid()) return false
+    if (!ready || page != Page.WRITE || !cmd.valid() || !cmd.availableOn(mobileRoute)) return false
     val value = cmd.value
     val on = value == "on"
     val prefs = options
@@ -188,7 +266,7 @@ internal fun Desk.applyMobile(cmd: MobileCommand, rows: List<MobileRow>): Boolea
             if (rows.take(ROW_LIMIT).none { it.id == value } || MeanTime.entries.value.none { it.id == value }) return false
             editor.hideKeyboard()
             taskId = value
-            page = Page.TASKS
+            openPage(Page.TASKS)
         }
         "reply" -> {
             if (prefs.hide || paper.mobileHistory().none { it.id == value }) return false
@@ -204,9 +282,15 @@ internal fun Desk.applyMobile(cmd: MobileCommand, rows: List<MobileRow>): Boolea
         "font" -> configure(prefs.copy(font = value.toFloat()))
         "spacing" -> configure(prefs.copy(spacing = value.toFloat()))
         "theme" -> configure(prefs.copy(theme = value.toInt()))
-        "contextBook" -> configure(prefs.copy(contextBook = on))
-        "contextLocal" -> configure(prefs.copy(contextLocal = on))
-        "contextHistory" -> configure(prefs.copy(contextHistory = on))
+        "resetScope" -> resetScope()
+        "contextBook", "contextLocal", "contextHistory" -> {
+            if (prefs.quiet || paper.privateEdits || cmd.action == "contextBook" && paper.book.isBlank()) return false
+            updateQuestionOptions(when (cmd.action) {
+                "contextBook" -> questionOptions.copy(contextBook = on)
+                "contextLocal" -> questionOptions.copy(contextLocal = on)
+                else -> questionOptions.copy(contextHistory = on)
+            })
+        }
         "breathing" -> configure(prefs.copy(breathing = on))
         "autoPairs" -> configure(prefs.copy(autoPairs = on))
         "markdown" -> configure(prefs.copy(markdown = on))
