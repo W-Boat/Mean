@@ -72,14 +72,15 @@ class NativePaperRenderTest {
                     root.measureAndLayoutForTest()
                 }
             }
-            fun node(label: String): SemanticsNode {
+            fun lookup(label: String): SemanticsNode? {
                 fun find(n: SemanticsNode): SemanticsNode? {
                     if (n.config.getOrNull(SemanticsProperties.TestTag) == label ||
                         n.config.getOrNull(SemanticsProperties.Text)?.any { it.text == label } == true) return n
                     return n.children.firstNotNullOfOrNull(::find)
                 }
-                return requireNotNull(find(root.semanticsOwner.rootSemanticsNode)) { "未找到 $label" }
+                return find(root.semanticsOwner.rootSemanticsNode)
             }
+            fun node(label: String) = requireNotNull(lookup(label)) { "未找到 $label" }
             fun capture(name: String) {
                 val prefix = if (narrow) "narrow-" else ""
                 val path = File("build/reports/mean-paper", "$prefix$name.png")
@@ -125,6 +126,7 @@ class NativePaperRenderTest {
             assertEquals(2, desk.pane)
             assertTrue(node("mean_card_2").boundsInRoot.width > 0f)
             desk.updateQuestionOptions(desk.options.copy(contextHistory = false))
+            advance(18)
             assertFalse(desk.questionOptions.contextHistory)
             assertTrue(desk.options.contextHistory)
             capture("12-context")
@@ -135,6 +137,10 @@ class NativePaperRenderTest {
             desk.show(0, .94f)
             advance(70)
             assertEquals(0, desk.pane)
+            for (frame in 1..120) {
+                if (lookup("管理模型与用量") != null) break
+                advance(2)
+            }
             capture("14-model")
             desk.openModelSettings()
             advance(24)

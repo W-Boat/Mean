@@ -475,7 +475,7 @@ internal fun ContextPanel(desk: Desk, modifier: Modifier) {
             selected != null && limited -> "仅发送选中的原句和问题，不附加其他内容。"
             selected != null -> "选中的原句会随问题发送。下方开关只对本次提问生效。"
             limited -> "独写保护中，提问时不附加文稿、讨论或资料。"
-            else -> "下方开关仅用于下一次提问，不改变默认设置。"
+            else -> "仅用于下次提问，默认设置不变。"
         }, Modifier.padding(bottom = 8.dp), size = 14, color = colors.muted)
         SwitchPreference(title = "附近正文", summary = if (selected != null) "原句前后的段落" else "光标前后的段落",
             checked = !limited && p.contextLocal, enabled = !limited,

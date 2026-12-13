@@ -210,6 +210,8 @@ internal class Desk(val app: Application) : AndroidViewModel(app) {
     }
 
     internal fun applyRestored(prefs: PaperOptions, saved: Paper?, resume: Boolean) {
+        persist?.cancel()
+        if (failure) message = null
         failure = false
         options = prefs
         if (resume && saved != null) {
@@ -291,11 +293,13 @@ internal class Desk(val app: Application) : AndroidViewModel(app) {
                 if (snapshot.text.isNotBlank() || snapshot.replies.isNotEmpty() || hasFile) vault.write("desk/last", snapshot.id)
             }
             viewModelScope.launch {
+                // Completion and retry belong to the document that initiated this write.
+                if (snapshot.id != paper.id) return@launch
                 if (saved.isFailure) {
                     failure = true
                     notice("保存未完成 · 点此重试") { flush(force, then) }
                 } else {
-                    if (snapshot.id == paper.id) savedRevision = snapshot.revision
+                    savedRevision = snapshot.revision
                     if (failure) message = null
                     failure = false
                     then?.invoke()
@@ -315,6 +319,7 @@ internal class Desk(val app: Application) : AndroidViewModel(app) {
     }
 
     fun switch(to: Paper) {
+        failure = false
         questionDraft.value = ""
         readingDraft.value = ""
         nextScope = null

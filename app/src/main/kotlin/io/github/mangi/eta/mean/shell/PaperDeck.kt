@@ -130,7 +130,7 @@ internal fun Panel(desk: Desk, modifier: Modifier, panelState: SaveableStateHold
                     cameraDistance = 24f * density
                     scaleX = 1f - .095f * t
                     scaleY = 1f - .12f * t
-                    translationX = -relative * (size.width * .048f + 9.dp.toPx())
+                    translationX = -relative * (size.width * .048f + (if (compact) 15.dp else 11.dp).toPx())
                     translationY = 6.dp.toPx() * t
                     shadowElevation = (6f - 4f * t).dp.toPx()
                     shape = corners
@@ -154,7 +154,7 @@ internal fun Panel(desk: Desk, modifier: Modifier, panelState: SaveableStateHold
                         drawContent()
                         val d = abs(cardDistance(index, pager.currentPage, pager.currentPageOffsetFraction))
                         val cover = ((d - .55f) / .37f).coerceIn(0f, 1f)
-                        drawRect(colors.ink.copy(alpha = .072f).compositeOver(colors.sheet), alpha = cover)
+                        drawRect(colors.ink.copy(alpha = .105f).compositeOver(colors.sheet), alpha = cover)
                         val inset = 6.dp.toPx()
                         drawRoundRect(colors.ink, Offset(inset, inset),
                             Size((size.width - 2 * inset).coerceAtLeast(0f), (size.height - 2 * inset).coerceAtLeast(0f)),

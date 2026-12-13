@@ -4,12 +4,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.basic.CardDefaults
-import top.yukonga.miuix.kmp.squircle.squircleSurface
 import top.yukonga.miuix.kmp.theme.LocalContentColor
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -24,13 +25,13 @@ internal fun PreferenceGroupItem(
     val colors = MiuixTheme.colorScheme
     val radius = CardDefaults.CornerRadius
     val surface = if (isFirst || isLast) {
-        Modifier.squircleSurface(
-            color = colors.surfaceContainer,
+        // Group edges also render into software canvases used by Android snapshots.
+        Modifier.clip(RoundedCornerShape(
             topStart = if (isFirst) radius else 0.dp,
             topEnd = if (isFirst) radius else 0.dp,
             bottomStart = if (isLast) radius else 0.dp,
             bottomEnd = if (isLast) radius else 0.dp,
-        )
+        )).background(colors.surfaceContainer)
     } else {
         Modifier.background(colors.surfaceContainer)
     }

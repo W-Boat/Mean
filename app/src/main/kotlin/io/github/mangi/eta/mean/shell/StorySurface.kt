@@ -32,6 +32,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.LayoutDirection
@@ -117,9 +118,11 @@ internal fun StorySurface(
         val caption = when {
             streaming -> "正在生成对白…"
             available == null -> "请选择一句对白"
-            else -> "将第 ${pick.line + 1} 句写进正文"
+            else -> "已选第 ${pick.line + 1} 句"
         }
-        Action(caption, Modifier.fillMaxWidth().padding(top = 12.dp)
+        Label(caption, Modifier.padding(top = 12.dp), color = ink.muted, size = 13)
+        Action("写进正文", Modifier.fillMaxWidth().padding(top = 6.dp)
+            .semantics { stateDescription = caption }
             .background(if (available != null) ink.tint else ink.field, RoundedCornerShape(14.dp)),
             chosen = true, enabled = available != null) {
             // Read the live selection again on click, including a rapid second tap.

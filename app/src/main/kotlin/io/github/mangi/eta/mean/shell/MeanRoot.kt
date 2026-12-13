@@ -187,8 +187,8 @@ internal class PaperStops(usable: Dp, toolbar: Dp = 0.dp) {
     private val edges = listOf(
         minOf(48.dp + toolbar, usable),
         minOf(96.dp + toolbar, usable),
-        maxOf(usable * .335f, minOf(220.dp, usable * .72f)),
-        maxOf(usable * .54f, minOf(276.dp, usable * .85f)),
+        maxOf(minOf(usable * .335f, 264.dp), minOf(220.dp, usable * .72f)),
+        maxOf(minOf(usable * .54f, 352.dp), minOf(276.dp, usable * .85f)),
         usable * .94f,
     ).runningReduce { previous, next -> maxOf(previous, next) }
 

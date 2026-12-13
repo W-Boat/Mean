@@ -783,6 +783,7 @@ internal class PaperInput(context: Context) : EditText(context) {
         // After focus moves to the question, keep its origin visible without modifying the IME selection.
         val span = quotedRange
         val lines = layout
+        if (started && lines != null) markup.drawTints(canvas, lines)
         if (span != null && lines != null && !span.isEmpty() && span.first >= 0 && span.last < length() &&
             (!isFocused || selectionStart == selectionEnd) && !composingNow()) {
             val save = canvas.save()

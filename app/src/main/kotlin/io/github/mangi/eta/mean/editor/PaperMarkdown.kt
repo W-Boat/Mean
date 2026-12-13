@@ -33,6 +33,11 @@ internal class PaperMarkdown(private val view: PaperInput) {
     private val displayed = mutableMapOf<Mark, Any>()
     private val requested = mutableMapOf<Mark, Any>()
     private val assets = InlineAssets(view)
+    private class Tint(val color: Int) : NoCopySpan
+    private val tints = ArrayList<Tint>()
+    private val tintPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val tintPath = android.graphics.Path()
+    private val tintBounds = android.graphics.RectF()
     private var folded: Fold? = null
     private val style get() = view.style
     private var version = 0L
@@ -65,7 +70,44 @@ internal class PaperMarkdown(private val view: PaperInput) {
         }
         return fenceAtOffset
     }
-    fun dispose() { assets.release(); displayed.clear(); requested.clear() }
+    fun dispose() { assets.release(); displayed.clear(); requested.clear(); tints.clear() }
+
+    // BackgroundColorSpan extends through paragraph spacing. Keep code and highlight
+    // behind the glyphs and let Layout resolve the selection geometry for bidi text.
+    fun drawTints(canvas: Canvas, lines: Layout) {
+        if (tints.isEmpty()) return
+        val text = view.editableText
+        val first = lines.getLineForVertical(view.scrollY - view.totalPaddingTop)
+        val last = lines.getLineForVertical(view.scrollY + view.height - view.totalPaddingTop)
+        val origin = canvas.save()
+        canvas.translate(view.totalPaddingLeft.toFloat(), view.totalPaddingTop.toFloat())
+        val em = view.textSize
+        for (tint in tints) {
+            val start = text.getSpanStart(tint)
+            val end = text.getSpanEnd(tint)
+            if (start < 0 || end <= start || end > lines.text.length) continue
+            tintPaint.color = tint.color
+            for (row in maxOf(first, lines.getLineForOffset(start))..minOf(last, lines.getLineForOffset(end - 1))) {
+                val a = maxOf(start, lines.getLineStart(row))
+                val b = minOf(end, lines.getLineEnd(row))
+                if (a >= b) continue
+                val baseline = lines.getLineBaseline(row)
+                val top = maxOf(lines.getLineTop(row).toFloat(), baseline - .94f * em)
+                val bottom = minOf(lines.getLineBottom(row).toFloat(), baseline + .27f * em)
+                lines.getSelectionPath(a, b, tintPath)
+                if (tintPath.isRect(tintBounds)) {
+                    canvas.drawRoundRect(tintBounds.left - em * .06f, top,
+                        tintBounds.right + em * .06f, bottom, .14f * em, .14f * em, tintPaint)
+                } else {
+                    val clip = canvas.save()
+                    canvas.clipRect(0f, top, lines.width.toFloat(), bottom)
+                    canvas.drawPath(tintPath, tintPaint)
+                    canvas.restoreToCount(clip)
+                }
+            }
+        }
+        canvas.restoreToCount(origin)
+    }
 
     fun decorate(text: Editable, layout: Layout, caret: Caret) {
         val startLine = layout.getLineForVertical((view.scrollY - view.height - view.paddingTop).coerceAtLeast(0))
@@ -138,7 +180,9 @@ internal class PaperMarkdown(private val view: PaperInput) {
         for ((key, span) in displayed) {
             if (requested[key] !== span || text.getSpanStart(span) != key.start || text.getSpanEnd(span) != key.end) text.removeSpan(span)
         }
+        tints.clear()
         for ((key, span) in requested) {
+            if (span is Tint) tints.add(span)
             if (text.getSpanStart(span) < 0 && key.end <= text.length) text.setSpan(span, key.start, key.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
         displayed.clear()
@@ -253,10 +297,10 @@ internal class PaperMarkdown(private val view: PaperInput) {
                 InlineKind.CODE, InlineKind.KEY -> {
                     mark(left, right, "mono") { TypefaceSpan("monospace") }
                     mark(left, right, "inline-size") { RelativeSizeSpan(.85f) }
-                    mark(left, right, "inline${style.ink}") { BackgroundColorSpan(style.ink.opacity(.07f)) }
+                    mark(left, right, "inline${style.ink}") { Tint(style.ink.opacity(.09f)) }
                     if (m.kind == InlineKind.KEY) mark(left, right, "kbd") { StyleSpan(Typeface.BOLD) }
                 }
-                InlineKind.HIGHLIGHT -> mark(left, right, "mark${style.ink}") { BackgroundColorSpan(style.ink.opacity(.14f)) }
+                InlineKind.HIGHLIGHT -> mark(left, right, "mark${style.ink}") { Tint(style.ink.opacity(.14f)) }
                 InlineKind.UNDERLINE -> mark(left, right, "underline") { UnderlineSpan() }
                 InlineKind.STRIKE -> mark(left, right, "strike") { StrikethroughSpan() }
                 InlineKind.STRONG -> mark(left, right, "bold") { StyleSpan(Typeface.BOLD) }

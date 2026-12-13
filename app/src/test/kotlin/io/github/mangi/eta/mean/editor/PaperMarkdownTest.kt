@@ -7,6 +7,7 @@ import android.text.style.ReplacementSpan
 import android.text.style.StyleSpan
 import android.text.style.TypefaceSpan
 import android.view.View.MeasureSpec
+import android.view.ViewGroup
 import io.github.mangi.eta.mean.Paper
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -21,6 +22,8 @@ import org.robolectric.annotation.Config
 class PaperMarkdownTest {
     private fun project(source: String, check: (PaperInput, PaperMarkdown) -> Unit) {
         val view = PaperInput(RuntimeEnvironment.getApplication())
+        // TextView remeasures against its parent constraints as metric spans are applied.
+        view.layoutParams = ViewGroup.LayoutParams(1080, 1800)
         val changes = mutableListOf<EditorEdit>()
         view.editListener = { changes.add(it) }
         view.bind(Paper(text = source, selection = 0), PaperStyle(reduceMotion = true))
