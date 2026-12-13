@@ -1,53 +1,80 @@
 package io.github.mangi.eta.mean.shell
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.mean.editor.Departure
+import io.github.mangi.eta.mean.editor.ShortcutPreferences
+import io.github.mangi.eta.mean.library.LibraryTransfer
+import io.github.mangi.eta.mean.library.Publication
+import io.github.mangi.eta.mean.library.PublicationScreen
+import io.github.mangi.eta.mean.mind.MindSettings
+import kotlinx.coroutines.CancellationException
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.BookCourseSchedule
+import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
+import top.yukonga.miuix.kmp.icon.symbol.Computer
+import top.yukonga.miuix.kmp.icon.symbol.Document
+import top.yukonga.miuix.kmp.icon.symbol.Edit
+import top.yukonga.miuix.kmp.icon.symbol.Keyboard
+import top.yukonga.miuix.kmp.icon.symbol.Maintenance
+import top.yukonga.miuix.kmp.icon.symbol.Notes
+import top.yukonga.miuix.kmp.icon.symbol.Processor
+import top.yukonga.miuix.kmp.icon.symbol.Scan
+import top.yukonga.miuix.kmp.icon.symbol.Search
+import top.yukonga.miuix.kmp.icon.symbol.Security2
+import top.yukonga.miuix.kmp.preference.SwitchPreference
+import top.yukonga.miuix.kmp.symbol.VariableSymbol
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 
 internal data class Inks(val paper: Color, val sheet: Color, val ink: Color, val accent: Color, val dark: Boolean) {
-    val muted = ink.copy(alpha = if (dark) .78f else .74f)
-    val line = ink.copy(alpha = if (dark) .18f else .13f)
+    val muted = if (dark) ink.copy(alpha = .76f) else Color(0xff60676a)
+    val line = ink.copy(alpha = if (dark) .16f else .12f)
     val field = ink.copy(alpha = if (dark) .085f else .05f)
     val tint = accent.copy(alpha = if (dark) .14f else .085f)
 }
 
 internal fun inks(theme: Int, dark: Boolean): Inks = when (if (theme == 0) if (dark) 3 else 1 else theme) {
-    2 -> Inks(Color(0xfff4f6fa), Color(0xfffdfdff), Color(0xff242932), Color(0xff3e5f86), false)
-    3 -> Inks(Color(0xff151516), Color(0xff202022), Color(0xffe8e8ea), Color.White, true)
-    4 -> Inks(Color.Black, Color(0xff111113), Color(0xffe8e8ea), Color.White, true)
-    5 -> Inks(Color(0xff211b18), Color(0xff302722), Color(0xffeee1d1), Color(0xffe7b98a), true)
-    6 -> Inks(Color(0xffedf2ed), Color(0xfff8fbf7), Color(0xff222d29), Color(0xff345f54), false)
-    else -> Inks(Color.White, Color(0xfff8f8f9), Color(0xff252527), Color(0xff171719), false)
+    2 -> Inks(Color(0xffeef2f6), Color(0xfff8fafd), Color(0xff242932), Color(0xff3e5f86), false)
+    3 -> Inks(Color(0xff1c1d1f), Color(0xff242629), Color(0xffedeae3), Color(0xff99d0c4), true)
+    4 -> Inks(Color.Black, Color(0xff111113), Color(0xffedeae3), Color(0xffa2dacf), true)
+    5 -> Inks(Color(0xff332923), Color(0xff40342d), Color(0xffedeae3), Color(0xffe7b98a), true)
+    6 -> Inks(Color(0xffe4ebe2), Color(0xfff4f8f2), Color(0xff222d29), Color(0xff345f54), false)
+    7 -> Inks(Color(0xfffcf8ef), Color(0xfffffcf6), Color(0xff272829), Color(0xff356761), false)
+    else -> Inks(Color.White, Color(0xfffbfcfc), Color(0xff272829), Color(0xff356761), false)
 }
 
 internal val Ink = staticCompositionLocalOf { inks(1, false) }
@@ -96,17 +123,7 @@ internal fun Entry(value: String, hint: String, modifier: Modifier = Modifier, e
 
 @Composable
 internal fun Flag(label: String, enabled: Boolean, flip: (Boolean) -> Unit) {
-    val colors = Ink.current
-    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(10.dp))
-        .toggleable(value = enabled, role = Role.Switch, onValueChange = flip).padding(vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        Label(label, Modifier.weight(1f).padding(end = 16.dp))
-        Box(Modifier.size(40.dp, 24.dp).background(if (enabled) colors.accent else colors.field, CircleShape)
-            .border(1.dp, if (enabled) colors.accent else colors.ink.copy(alpha = .48f), CircleShape).padding(4.dp)) {
-            Box(Modifier.size(16.dp).align(if (enabled) Alignment.CenterEnd else Alignment.CenterStart)
-                .background(if (enabled) colors.sheet else colors.muted, CircleShape))
-        }
-    }
+    SwitchPreference(title = label, checked = enabled, onCheckedChange = flip)
 }
 
 @Composable
@@ -126,18 +143,14 @@ internal fun PaperLink(title: String, detail: String = "", status: String = "", 
             if (detail.isNotBlank()) Label(detail, size = 14, color = Ink.current.muted)
         }
         if (status.isNotBlank()) Label(status, size = 14, color = Ink.current.accent)
-        Label("›", size = 20, color = Ink.current.muted)
+        Chevron()
     }
 }
 
 @Composable
-private fun Step(label: String, value: String, less: Boolean, more: Boolean, shift: (Int) -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
-        Label(label, Modifier.weight(1f))
-        Action("−", Modifier.semantics { contentDescription = "减小$label" }, enabled = less) { shift(-1) }
-        Box(Modifier.widthIn(min = 52.dp), contentAlignment = Alignment.Center) { Label(value, strong = true) }
-        Action("＋", Modifier.semantics { contentDescription = "增大$label" }, enabled = more) { shift(1) }
-    }
+private fun Chevron() {
+    Icon(painter = rememberSymbolPainter(MiuixIcons.Symbol.ChevronForward), contentDescription = null,
+        modifier = Modifier.size(15.dp), tint = Ink.current.ink.copy(alpha = .47f))
 }
 
 @Composable
@@ -152,101 +165,241 @@ internal fun PaperChoice(name: String, chosen: Boolean, choose: () -> Unit) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+private enum class Setting(val title: String, val terms: String = "") {
+    HOME("设置"),
+    TYPE("纸张与排版", "主题 暖纸 纸白 青纸 雾白 茶夜 墨黑 纯黑 系统 字体 楷体 衬线 字号 行高 缩进 段落 页边距"),
+    KEYS("键盘与手势", "输入法 快捷栏 符号 引号 打字机 专注 补齐 Markdown"),
+    MOTION("光标与动效", "呼吸 动态效果 伙伴色 消弭 退格 尘化 粉碎 收墨 隐藏"),
+    MODEL("模型与服务", "输出长度 服务商 配置 快答 深研"),
+    MIND("记忆与偏好", "伙伴 人格 学习 唤醒 时机 反馈 陪伴 @"),
+    TOOLS("工具与权限", "开始 通知 附件 提醒 自动发送"),
+    PRIVACY("隐私与联网", "独写 完全离线 作品 关联 临时指令"),
+    DESKTOP("电脑连接", "局域网 书桌 浏览器 配对"),
+    BACKUP("备份与导出", "导入 恢复 存取 长图 分享"),
+    ADVANCED("高级设置", "网页面板 内置 Web Eta 原生"),
+}
+
 @Composable
-private fun ThemePalette(p: PaperOptions, choose: (Int) -> Unit) {
-    val dark = isSystemInDarkTheme()
+internal fun Options(desk: Desk) {
+    var page by rememberSaveable { mutableStateOf(Setting.HOME) }
+    var searching by rememberSaveable { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    val focus = LocalFocusManager.current
+    val state = rememberSaveableStateHolder()
+    fun back() {
+        focus.clearFocus()
+        when {
+            page != Setting.HOME -> page = Setting.HOME
+            searching -> { searching = false; query = "" }
+            else -> desk.page = Page.WRITE
+        }
+    }
+    BackHandler(page != Setting.HOME || searching, ::back)
     val colors = Ink.current
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val minimum = maxOf(62.dp, 36.dp * LocalDensity.current.fontScale + 14.dp)
-        val count = ((maxWidth + 8.dp) / (minimum + 8.dp)).toInt().coerceIn(1, 7)
-        val columns = if (count in 5..6) 4 else count
-        val width = (maxWidth - 8.dp * (columns - 1)) / columns
-        FlowRow(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("系统", "纸", "雾", "墨", "纯黑", "茶夜", "青灰").forEachIndexed { i, title ->
-                val sample = inks(i, dark)
-                val active = p.theme == i
-                val shape = RoundedCornerShape(12.dp)
-                Column(Modifier.width(width).clip(shape).background(sample.paper)
-                    .border(if (active) 2.dp else 1.dp, if (active) colors.accent else colors.line, shape)
-                    .selectable(active, role = Role.RadioButton) { choose(i) }.padding(vertical = 10.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally) {
-                    Label(title, size = 14, color = sample.ink, strong = active)
-                    Spacer(Modifier.height(6.dp))
-                    Box(Modifier.width(if (active) 26.dp else 14.dp).height(3.dp).background(sample.accent, CircleShape))
+    Box(Modifier.fillMaxSize().background(if (colors.dark) colors.paper else Color.White), Alignment.TopCenter) {
+        Box(Modifier.widthIn(max = 760.dp).fillMaxSize()) {
+            state.SaveableStateProvider(page.name) {
+                when (page) {
+                    Setting.TYPE -> PaperAppearance(desk, ::back)
+                    Setting.BACKUP -> BackupSettings(desk, ::back)
+                    else -> Column(Modifier.fillMaxSize()) {
+                        SettingsTitle(page.title, ::back, if (page == Setting.HOME && !searching) ({ searching = true }) else null)
+                        when (page) {
+                            Setting.HOME -> SettingsIndex(desk, searching, query, { query = it }) { target ->
+                                focus.clearFocus()
+                                when (target) {
+                                    Setting.MODEL -> { desk.page = Page.WRITE; desk.show(0, .94f) }
+                                    Setting.BACKUP -> desk.leave {
+                                        if (desk.page == Page.APPEARANCE && page == Setting.HOME) page = target
+                                    }
+                                    else -> page = target
+                                }
+                            }
+                            Setting.MIND -> MindSettings(desk.mind, desk.paper, Modifier.weight(1f))
+                            Setting.TOOLS -> Setup(desk)
+                            Setting.DESKTOP -> DesktopPanel(desk)
+                            else -> PreferenceList(desk, page)
+                        }
+                    }
                 }
             }
         }
     }
-    Column(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 8.dp)
-        .background(colors.sheet, RoundedCornerShape(14.dp)).padding(horizontal = 16.dp, vertical = 14.dp)) {
-        Label("排版预览", size = 13, color = colors.accent, strong = true)
-        BasicText("风从窗边经过，翻动了书页。", Modifier.padding(top = 6.dp),
-            style = TextStyle(color = colors.ink, fontSize = p.font.sp, lineHeight = (p.font * p.spacing).sp,
-                fontFamily = if (p.serif) FontFamily.Serif else FontFamily.Default), maxLines = 3, overflow = TextOverflow.Ellipsis)
+}
+
+@Composable
+private fun BackupSettings(desk: Desk, back: () -> Unit) {
+    var export by remember { mutableStateOf<Publication?>(null) }
+    val edition = export
+    if (edition == null) {
+        LibraryTransfer(desk.library, Modifier.fillMaxSize(), back,
+            onExport = { export = Publication(listOf(desk.paper), "") },
+            onImported = { desk.files.refresh(); back() })
+    } else PublicationScreen(edition, Modifier.fillMaxSize()) { export = null }
+}
+
+@Composable
+internal fun SettingsTitle(title: String, back: () -> Unit, search: (() -> Unit)? = null) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        HeaderIcon(MiuixIcons.Symbol.ChevronBackward, "返回", back)
+        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+            Label(title, Modifier.semantics { heading() }, size = 18, strong = true)
+        }
+        if (search == null) Spacer(Modifier.width(48.dp))
+        else HeaderIcon(MiuixIcons.Symbol.Search, "搜索设置", search)
+    }
+}
+
+@Composable
+private fun HeaderIcon(icon: VariableSymbol, description: String, click: () -> Unit) {
+    Box(Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = click), Alignment.Center) {
+        Icon(painter = rememberSymbolPainter(icon), contentDescription = description,
+            modifier = Modifier.size(23.dp), tint = Ink.current.ink)
+    }
+}
+
+@Composable
+internal fun SettingRow(title: String, status: String = "", icon: VariableSymbol? = null, action: () -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).clickable(role = Role.Button, onClick = action)
+        .padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (icon != null) {
+            Icon(painter = rememberSymbolPainter(icon), contentDescription = null,
+                modifier = Modifier.size(21.dp), tint = Ink.current.ink)
+            Spacer(Modifier.width(18.dp))
+        }
+        Label(title, Modifier.weight(1f), size = 16)
+        if (status.isNotEmpty()) Label(status, Modifier.widthIn(max = 112.dp).padding(horizontal = 8.dp),
+            size = 14, color = Ink.current.muted, lines = 1)
+        Chevron()
+    }
+}
+
+@Composable
+private fun SettingsIndex(desk: Desk, searching: Boolean, query: String, find: (String) -> Unit, open: (Setting) -> Unit) {
+    val offline by desk.engine.offline.collectAsState()
+    val p = desk.options
+    var model by remember { mutableStateOf("") }
+    LaunchedEffect(desk, offline) {
+        model = try {
+            val status = desk.engine.setupStatus()
+            if (status.ready) status.model.substringAfter(" / ") else "未设置"
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (_: Exception) { "" }
+    }
+    val groups = remember { listOf(
+        "书写" to listOf(Setting.TYPE to MiuixIcons.Symbol.Notes, Setting.KEYS to MiuixIcons.Symbol.Keyboard,
+            Setting.MOTION to MiuixIcons.Symbol.Edit),
+        "助手" to listOf(Setting.MODEL to MiuixIcons.Symbol.Processor, Setting.MIND to MiuixIcons.Symbol.BookCourseSchedule,
+            Setting.TOOLS to MiuixIcons.Symbol.Scan),
+        "隐私与数据" to listOf(Setting.PRIVACY to MiuixIcons.Symbol.Security2, Setting.DESKTOP to MiuixIcons.Symbol.Computer,
+            Setting.BACKUP to MiuixIcons.Symbol.Document, Setting.ADVANCED to MiuixIcons.Symbol.Maintenance),
+    ) }
+    val visible = remember(groups, query) {
+        val term = query.trim()
+        groups.mapNotNull { (group, rows) ->
+            val match = rows.filter { (key, _) ->
+                "$group ${key.title} ${key.terms}".contains(term, true) || key == Setting.ADVANCED &&
+                    EtaSection.entries.any { "${it.group} ${it.title} ${it.search}".contains(term, true) }
+            }
+            if (match.isEmpty()) null else group to match
+        }
+    }
+    if (searching) {
+        val field = remember { FocusRequester() }
+        Entry(query, "搜索设置", Modifier.padding(horizontal = 20.dp).fillMaxWidth().focusRequester(field)) { find(it.take(60)) }
+        LaunchedEffect(field) { field.requestFocus() }
+    }
+    key(searching) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp)) {
+            if (visible.isEmpty()) Label("没有匹配的设置", Modifier.padding(vertical = 24.dp), color = Ink.current.muted)
+            visible.forEachIndexed { index, (group, rows) ->
+                if (index > 0) {
+                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.fillMaxWidth().height(1.dp).background(Ink.current.line))
+                }
+                Label(group, Modifier.padding(top = if (index == 0) 10.dp else 27.dp, bottom = 10.dp)
+                    .semantics { heading() }, size = 13, color = Ink.current.muted)
+                rows.forEach { (key, icon) ->
+                    val status = when (key) {
+                        Setting.TYPE -> paperName(p.theme)
+                        Setting.MODEL -> model
+                        Setting.DESKTOP -> if (offline) "已离线" else "未连接"
+                        Setting.PRIVACY -> when { offline -> "完全离线"; p.quiet -> "独写"; else -> "" }
+                        else -> ""
+                    }
+                    SettingRow(key.title, status, icon) { open(key) }
+                }
+            }
+            Spacer(Modifier.height(24.dp))
+        }
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun Options(desk: Desk) {
+private fun PreferenceList(desk: Desk, page: Setting) {
     val p = desk.options
-    val offline by desk.engine.offline.collectAsState()
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
-        PaperLink("开始与权限") { desk.page = Page.SETUP }
-        PaperLink("电脑连接") { desk.page = Page.DESKTOP }
-        EtaPreferences(desk)
-        PaperLink("模型与输出长度") { desk.page = Page.WRITE; desk.show(0, .9f) }
-        PaperLink("人格与记忆") { desk.page = Page.PERSONALITY }
-        PaperSection("纸面")
-        Flag("使用内置网页面板", p.webPanel) {
-            desk.classicPanel = false
-            desk.configure(p.copy(webPanel = it))
-        }
-        ThemePalette(p) { desk.configure(p.copy(theme = it)) }
-        Step("字号", p.font.toInt().toString(), p.font > 13f, p.font < 36f) { desk.configure(p.copy(font = (p.font + it).coerceIn(13f, 36f))) }
-        Step("行高", "%.2f".format(p.spacing), p.spacing > 1.1f, p.spacing < 2.5f) { desk.configure(p.copy(spacing = (p.spacing + it * .05f).coerceIn(1.1f, 2.5f))) }
-        Step("页边距", p.margins.toInt().toString(), p.margins > 12f, p.margins < 54f) { desk.configure(p.copy(margins = (p.margins + 2 * it).coerceIn(12f, 54f))) }
-        Step("段间距", p.gap.toInt().toString(), p.gap > 0f, p.gap < 36f) { desk.configure(p.copy(gap = (p.gap + 2 * it).coerceIn(0f, 36f))) }
-        Step("首行缩进", "${p.indent} 字", p.indent > 0, p.indent < 4) { desk.configure(p.copy(indent = (p.indent + it).coerceIn(0, 4))) }
-        Flag("衬线字体", p.serif) { desk.configure(p.copy(serif = it)) }
-        Entry(p.family, "系统字体族名称，留空跟随默认", Modifier.fillMaxWidth()) { desk.configure(p.copy(family = it.take(80))) }
-        PaperSection("书写")
-        Flag("打开时唤起键盘", p.autoFocus) { desk.configure(p.copy(autoFocus = it)) }
-        Flag("键盘快捷栏", p.shortcuts) { desk.configure(p.copy(shortcuts = it)) }
-        if (p.shortcuts) io.github.mangi.eta.mean.editor.ShortcutPreferences(desk.vault)
-        Flag("打字机模式", p.typewriter) { desk.configure(p.copy(typewriter = it)) }
-        Flag("专注当前段落", p.focus) { desk.configure(p.copy(focus = it)) }
-        Flag("Markdown 即时排版", p.markdown) { desk.configure(p.copy(markdown = it)) }
-        Flag("成对补齐符号", p.autoPairs) { desk.configure(p.copy(autoPairs = it)) }
-        Flag("对话回车时跳出引号", p.dialogueEnter) { desk.configure(p.copy(dialogueEnter = it)) }
-        Flag("沿纸面右侧滑动升降键盘", p.dragKeyboard) { desk.configure(p.copy(dragKeyboard = it)) }
-        PaperSection("光标与陪伴")
-        Flag("动态效果", p.motion) { desk.configure(p.copy(motion = it)) }
-        if (p.motion) Flag("呼吸光标", p.breathing) { desk.configure(p.copy(breathing = it)) }
-        Flag("固定伙伴色", p.fixedColor) { desk.configure(p.copy(fixedColor = it)) }
-        Label("移除回答时的效果", Modifier.padding(top = 8.dp), size = 14, color = Ink.current.muted)
-        FlowRow(Modifier.selectableGroup()) {
-            val effects = listOf("") + Departure.entries.map { it.name }
-            listOf("随手势", "消弭", "退格", "尘化", "粉碎", "收墨").forEachIndexed { index, label ->
-                PaperChoice(label, p.departure == effects[index]) { desk.configure(p.copy(departure = effects[index])) }
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
+        when (page) {
+            Setting.KEYS -> {
+                Flag("打开时唤起键盘", p.autoFocus) { desk.configure(p.copy(autoFocus = it)) }
+                Flag("沿纸面右侧滑动升降键盘", p.dragKeyboard) { desk.configure(p.copy(dragKeyboard = it)) }
+                Flag("键盘快捷栏", p.shortcuts) { desk.configure(p.copy(shortcuts = it)) }
+                if (p.shortcuts) Column(Modifier.padding(horizontal = 20.dp)) { ShortcutPreferences(desk.vault) }
+                Flag("成对补齐符号", p.autoPairs) { desk.configure(p.copy(autoPairs = it)) }
+                Flag("对话回车时跳出引号", p.dialogueEnter) { desk.configure(p.copy(dialogueEnter = it)) }
+                Flag("Markdown 即时排版", p.markdown) { desk.configure(p.copy(markdown = it)) }
+                Flag("打字机模式", p.typewriter) { desk.configure(p.copy(typewriter = it)) }
+                Flag("专注当前段落", p.focus) { desk.configure(p.copy(focus = it)) }
             }
-        }
-        Flag("自动关联作品", p.autoBook) { desk.configure(p.copy(autoBook = it)) }
-        Flag("临时指令保留在正文", p.retainInstructions) { desk.configure(p.copy(retainInstructions = it)) }
-        Flag("隐藏伙伴回答", p.hide) { desk.configure(p.copy(hide = it)) }
-        PaperSection("隐私与联网")
-        Flag("独写", p.quiet) { desk.configure(p.copy(quiet = it)) }
-        if (desk.paper.privateEdits && !p.quiet) {
-            Label("这篇文稿包含独写内容。自动学习、归书和后台引用已暂停。", color = Ink.current.muted, size = 13)
-            Action("允许此稿重新参与学习与授权任务") {
-                desk.paper = desk.paper.copy(privateEdits = false)
-                desk.changed()
+            Setting.MOTION -> {
+                Flag("动态效果", p.motion) { desk.configure(p.copy(motion = it)) }
+                if (p.motion) Flag("呼吸光标", p.breathing) { desk.configure(p.copy(breathing = it)) }
+                Flag("固定伙伴色", p.fixedColor) { desk.configure(p.copy(fixedColor = it)) }
+                Flag("隐藏伙伴回答", p.hide) { desk.configure(p.copy(hide = it)) }
+                if (p.motion) Column(Modifier.padding(horizontal = 20.dp)) {
+                    PaperSection("移除回答时的效果")
+                    FlowRow(Modifier.selectableGroup()) {
+                        PaperChoice("随手势", p.departure.isEmpty()) { desk.configure(p.copy(departure = "")) }
+                        for (effect in Departure.entries) {
+                            val label = when (effect) {
+                                Departure.DISSOLVE -> "消弭"
+                                Departure.REWIND -> "退格"
+                                Departure.DUST -> "尘化"
+                                Departure.SHATTER -> "粉碎"
+                                Departure.INK -> "收墨"
+                            }
+                            PaperChoice(label, p.departure == effect.name) { desk.configure(p.copy(departure = effect.name)) }
+                        }
+                    }
+                }
             }
+            Setting.PRIVACY -> {
+                val offline by desk.engine.offline.collectAsState()
+                SwitchPreference(title = "独写", summary = "暂停自动回应和学习。", checked = p.quiet,
+                    onCheckedChange = { desk.configure(p.copy(quiet = it)) })
+                if (desk.paper.privateEdits && !p.quiet) Column(Modifier.padding(horizontal = 20.dp)) {
+                    Label("这篇文稿包含独写内容。自动学习、归书和后台引用已暂停。", color = Ink.current.muted, size = 13)
+                    Action("允许此稿重新参与学习与授权任务", chosen = true) {
+                        desk.paper = desk.paper.copy(privateEdits = false)
+                        desk.changed()
+                    }
+                }
+                SwitchPreference(title = "完全离线", summary = "暂停联网回答、研究和需要网络的约定，本地提醒照常。",
+                    checked = offline, onCheckedChange = desk::offline)
+                Flag("自动关联作品", p.autoBook) { desk.configure(p.copy(autoBook = it)) }
+                Flag("临时指令保留在正文", p.retainInstructions) { desk.configure(p.copy(retainInstructions = it)) }
+            }
+            Setting.ADVANCED -> {
+                Flag("使用内置网页面板", p.webPanel) {
+                    desk.classicPanel = false
+                    desk.configure(p.copy(webPanel = it))
+                }
+                Column(Modifier.padding(horizontal = 20.dp)) { EtaPreferences(desk) }
+            }
+            else -> Unit
         }
-        Flag("完全离线", offline, desk::offline)
-        Label("独写会暂停自动回应和学习。完全离线还会暂停联网研究和需要网络的约定。", color = Ink.current.muted, size = 13)
-        Spacer(Modifier.height(30.dp))
+        Spacer(Modifier.height(24.dp))
     }
 }

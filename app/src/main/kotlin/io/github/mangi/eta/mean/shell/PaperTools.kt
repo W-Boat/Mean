@@ -1,64 +1,134 @@
 package io.github.mangi.eta.mean.shell
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.runtime.Composable
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import io.github.mangi.eta.mean.Paper
+import androidx.compose.ui.unit.sp
+import io.github.mangi.eta.mean.library.label
 
+/** Keep the centre line free. The four destinations are part of the paper drawer. */
 @Composable
 internal fun PaperTools(desk: Desk, history: () -> Unit) {
-    val ink = Ink.current.muted
-    BoxWithConstraints(Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
-        val grip = 56.dp
-        val space = (maxWidth - grip) / 4
-        val textWidth = 29.dp * LocalDensity.current.fontScale
-        val showText = space >= textWidth + 6.dp
-        val showIcon = !showText || space >= textWidth + 31.dp
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            listOf("新纸", "文稿", "约定", "设置").forEachIndexed { i, label ->
-                if (i == 2) Spacer(Modifier.width(grip))
-                Row(Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
-                    .semantics { if (!showText) contentDescription = label }.clickable(role = Role.Button) {
-                        when (i) {
-                            0 -> desk.leave { desk.switch(Paper()) }
-                            1 -> history()
-                            2 -> { desk.editor.hideKeyboard(); desk.taskId = null; desk.page = Page.TASKS }
-                            else -> { desk.editor.hideKeyboard(); desk.page = Page.APPEARANCE }
-                        }
-                    }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-                    if (showIcon) Canvas(Modifier.size(if (showText) 17.dp else 20.dp)) {
-                        val r = size.width / 2f
-                        val pen = 1.35.dp.toPx()
-                        fun line(a: Float, b: Float, c: Float, d: Float) = drawLine(ink,
-                            Offset(r * a, r * b), Offset(r * c, r * d), pen, StrokeCap.Round)
-                        when (i) {
-                            0 -> { line(.2f, 1f, 1.8f, 1f); line(1f, .2f, 1f, 1.8f) }
-                            1 -> { line(.2f, .38f, 1.8f, .38f); line(.2f, 1f, 1.8f, 1f); line(.2f, 1.62f, 1.22f, 1.62f) }
-                            2 -> { drawCircle(ink, r * .87f, style = Stroke(pen)); line(1f, .48f, 1f, 1f); line(1f, 1f, 1.4f, 1.2f) }
-                            3 -> {
-                                line(.14f, .6f, 1.86f, .6f); line(.14f, 1.4f, 1.86f, 1.4f)
-                                drawCircle(ink, .22f * r, Offset(.68f * r, .6f * r))
-                                drawCircle(ink, .22f * r, Offset(1.31f * r, 1.4f * r))
+    val ink = Ink.current.ink
+    Row(Modifier.fillMaxWidth().padding(vertical = 13.dp)) {
+        listOf("新纸", "文稿", "任务", "设置").forEachIndexed { i, label ->
+            Column(Modifier.weight(1f).heightIn(min = 71.dp).clip(RoundedCornerShape(12.dp))
+                .clickable(role = Role.Button) {
+                    when (i) {
+                        0 -> desk.quickEntry(QuickEntry.WRITE)
+                        1 -> history()
+                        2 -> desk.quickEntry(QuickEntry.TASKS)
+                        else -> { desk.editor.hideKeyboard(); desk.page = Page.APPEARANCE }
+                    }
+                }.padding(vertical = 7.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterVertically)) {
+                Canvas(Modifier.size(23.dp)) {
+                    val u = size.width / 24f
+                    val pen = Stroke(1.55f * u, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    fun line(x: Int, y: Int, a: Int, b: Int) = drawLine(ink, Offset(x*u, y*u), Offset(a*u, b*u), pen.width, StrokeCap.Round)
+                    when (i) {
+                        0 -> {
+                            val pencil = Path().apply {
+                                moveTo(4*u,16*u); lineTo(16*u,4*u); quadraticTo(18*u,2*u,20*u,4*u)
+                                quadraticTo(22*u,6*u,20*u,8*u); lineTo(8*u,20*u); lineTo(3*u,21*u); close()
                             }
+                            drawPath(pencil, ink, style = pen); line(14,6,18,10)
+                        }
+                        1 -> {
+                            val pages = Path().apply {
+                                moveTo(3*u,5*u); quadraticTo(7*u,3*u,12*u,6*u); quadraticTo(17*u,3*u,21*u,5*u)
+                                lineTo(21*u,20*u); quadraticTo(17*u,18*u,12*u,21*u); quadraticTo(7*u,18*u,3*u,20*u); close()
+                            }
+                            drawPath(pages, ink, style = pen); line(12,6,12,21)
+                        }
+                        2 -> { drawCircle(ink, 9*u, style = pen); line(12,7,12,12); line(12,12,16,14) }
+                        else -> {
+                            line(3,7,8,7); line(12,7,21,7); line(3,17,12,17); line(16,17,21,17)
+                            drawCircle(ink, 2.4f*u, Offset(10*u,7*u), style = pen)
+                            drawCircle(ink, 2.4f*u, Offset(14*u,17*u), style = pen)
                         }
                     }
-                    if (showIcon && showText) Spacer(Modifier.width(6.dp))
-                    if (showText) Label(label, size = 13, color = ink, lines = 1)
+                }
+                Label(label, size = 14)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun PaperDrawer(desk: Desk, modifier: Modifier, question: MutableState<String>, history: () -> Unit) {
+    val paper = desk.paper
+    val colors = Ink.current
+    val previous = desk.previous
+    val empty = paper.text.isBlank() && paper.replies.isEmpty() && !desk.withAttachments
+    val title = if (empty) "新纸" else paper.label()
+    var more by remember(paper.id) { mutableStateOf(false) }
+    BackHandler(more) { more = false }
+    Column(modifier.testTag("mean_native_drawer").verticalScroll(rememberScrollState()).heightIn(min = 252.dp)
+        .padding(bottom = 12.dp)) {
+        Row(Modifier.fillMaxWidth().padding(start = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                BasicText(title, style = TextStyle(fontFamily = FontFamily.Serif, fontSize = 21.sp, lineHeight = 30.sp,
+                    fontWeight = FontWeight.SemiBold, color = colors.ink), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Label(when {
+                    desk.failure -> "保存未完成"
+                    desk.options.quiet -> "独写中"
+                    desk.listening -> "只陪着"
+                    empty -> "落笔后自动保存"
+                    desk.savedRevision == paper.revision -> "已保存到本机"
+                    else -> "正在保存…"
+                }, Modifier.padding(top = 2.dp), size = 13, color = colors.muted)
+            }
+            Box(Modifier.size(48.dp).clip(RoundedCornerShape(20.dp)).semantics { contentDescription = "更多纸面选项" }
+                .clickable(role = Role.Button) {
+                    more = !more
+                    if (more) { desk.height = .94f; desk.editor.hideKeyboard() }
+                }, contentAlignment = Alignment.Center) {
+                Canvas(Modifier.size(22.dp)) {
+                    for (i in -1..1) drawCircle(colors.muted, 1.5.dp.toPx(), center + Offset(i*6.dp.toPx(), 0f))
                 }
             }
         }
+        Box(Modifier.padding(horizontal = 6.dp).padding(top = 16.dp).height(1.dp).fillMaxWidth().background(colors.line))
+        PaperTools(desk, history)
+        if (previous != null && empty) PaperLink("继续上篇") { desk.load(previous) }
+        if (desk.active != null && desk.active?.waiting == false) PaperLink("回到刚才的回答") { desk.show(1, .56f) }
+        if (more) {
+            PaperLink("模型与陪伴") { desk.show(0, .94f) }
+            PaperLink("本次参考范围") { desk.show(2, .94f) }
+            PaperLink("添加资料与共读") { desk.show(3, .94f) }
+            PaperLink(if (desk.options.quiet) "恢复陪伴" else "独写") {
+                desk.configure(desk.options.copy(quiet = !desk.options.quiet)); desk.closeSheet()
+            }
+            if (!desk.options.quiet) PaperLink(if (desk.listening) "恢复自然回应" else "只陪着") {
+                if (desk.listening) { desk.resumeListeningMode(); desk.closeSheet() } else desk.listenOnly()
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        AnswerPanel(desk, Modifier.fillMaxWidth().heightIn(max = 178.dp), question, compactHome = true)
     }
 }

@@ -9,6 +9,7 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -31,6 +32,7 @@ internal fun Desk.offerNotification() {
 
 @Composable
 internal fun Discovery(desk: Desk, modifier: Modifier, motion: Boolean) {
+    val personality by desk.mind.state.collectAsState()
     val lift = remember { Animatable(0f) }
     var hint by remember { mutableStateOf(false) }
     fun done() = desk.configure(desk.options.copy(discovered = true))
@@ -38,15 +40,17 @@ internal fun Discovery(desk: Desk, modifier: Modifier, motion: Boolean) {
         delay(850)
         hint = true
         if (motion) { lift.animateTo(5f, tween(300)); lift.animateTo(0f, tween(450)) }
-        delay(7000)
+        delay(4400)
+        if (motion) lift.animateTo(-6f, tween(260))
         done()
     }
-    if (hint) Row(modifier.graphicsLayer { translationY = -lift.value.dp.toPx() }.padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        Action("上滑展开  ·  开始设置", Modifier.weight(1f, fill = false).testTag("mean_discover"), chosen = true) {
-            done(); desk.editor.hideKeyboard(); desk.page = Page.SETUP
-        }
-        Action("跳过") { done() }
+    if (hint && !desk.options.quiet) Box(modifier.graphicsLayer {
+        translationY = -lift.value.dp.toPx()
+        alpha = (1f + lift.value / 6f).coerceIn(0f, 1f)
+    }.testTag("mean_discover").heightIn(min = 48.dp).clickable(onClickLabel = "开始与权限") {
+        done(); desk.editor.hideKeyboard(); desk.page = Page.SETUP
+    }.padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
+        Label("写下 ${personality.alias} 叫我，${personality.alias}~ 只陪着", size = 14, color = Ink.current.muted)
     }
 }
 

@@ -66,4 +66,6 @@ internal data class Reply(
     val end: Int = -1,
     val sequence: Long = 0,
     val reason: String = "",
+    val folded: Boolean = false,
+    val replyingTo: String = "",
 )

@@ -140,12 +140,43 @@ private val quoted = Regex("^[“‘「『\"']|[”’」』\"'](?:她|他|我|.
 private val rhetorical = Regex("难道|岂|何尝|何必|谁又|谁能|怎么可能|还用问|庸人自扰|不是吗|[?？]{2,}$|[?？][!！]$")
 private val questionLead = Regex("为什么|怎么|如何|为何|什么|哪[个些里儿]|是否|有没有|能否|可否|几[个次点天]|多少|[吗么呢]$|^(?:what|who|where|when|why|how|is |are |do |can )", RegexOption.IGNORE_CASE)
 private val concern = Regex("难过|好累|很累|好烦|孤独|有点想念|很想念|睡不着|很失落|很焦虑|好开心|有些害怕")
+// These signals can invite a *local* second caret. Never promote a personal
+// statement into a manual request, even if it sounds addressed to the partner.
+private val personalFeeling = Regex(
+    "(?:^|[，。！？、,!?\\s])我(?:今天|这几天|突然|忽然|有点|有些|好像|真的|还是|特别|很|好|有点儿|刚才|又|也|真|好想|一直|就|现在|只){0,5}" +
+        "(?:想哭|想念|想家|想[他她你]了|撑不住|累|舍不得|不知所措|委屈|松了(?:一口)?气|紧张|开心|高兴|害怕|心里.{0,4}堵|说不出来|想找人(?:说说话|聊聊)|难过|失落|睡不着|孤独|焦虑|想说说话)"
+)
+private val invite = Regex("^(?:能不能|可不可以|可以|想找你|想和你)?(?:陪我聊聊|陪我说说话|陪我聊一会儿?|听我说说|聊聊天)[吗么呢吧？?！!。\\s]*$")
+private val recollection = Regex(
+    "^(?:小时候|那时候|那年|那会儿|多年以后|很多年后|直到今天|直到现在)[，,\\s]*我" +
+        "|^我(?:忽然|突然|至今|一直|到现在|又|偶尔)?(?:还记得|忘不了|记得那|想起了|想起当年)"
+)
+private val listenOnly = Regex(
+    "^(?:请|麻烦)?(?:你)?(?:现在|今天|这会儿|这次)?(?:就|先|暂时)?(?:别|不用|不必|不要)(?:再|急着)?(?:回答|回复|说话|出声|回应|打断我)" +
+        "|^(?:请|麻烦)?(?:你)?(?:只|就|先)?(?:听我说(?:完)?|陪我(?:坐|待|呆)一会儿?)(?:就好|就行|吧)?[。！!…，,\\s]*$" +
+        "|^(?:我)?只想(?:让你|请你)听我(?:说|讲)(?:完|一会儿?)?[。！!…\\s]*$"
+)
+private val reportedSpeech = Regex("(?:说|问|答|喊|道|写|念|叫|嘀咕|低语)[，,:：\\s]*[“‘「『\"]|[?？!！。][”’」』\"]$")
+private val introducesSpeech = Regex("(?:说|问|道|写|答|喊|台词|引文|旁白|示例|原文)[：:]$")
+
+internal fun asksForListening(text: String): Boolean = listenOnly.containsMatchIn(text.trim())
+
+/** Keep dialogue introduced on the previous line out of automatic timing.
+ * Do not copy the preceding text into the decision or remote context. */
+private fun followsSpeech(text: String, start: Int): Boolean {
+    if (start == 0) return false
+    val previous = text.substring((start - 1025).coerceAtLeast(0), start - 1).trimEnd()
+    if (introducesSpeech.containsMatchIn(previous.substringAfterLast('\n'))) return true
+    return previous.lastIndexOf('“') > previous.lastIndexOf('”') ||
+        previous.lastIndexOf('「') > previous.lastIndexOf('」') ||
+        previous.lastIndexOf('『') > previous.lastIndexOf('』')
+}
 private val reflection = Regex("我(?:在想|想知道|一直|觉得|认为|怀疑|不认同|很好奇|意识到)|也许|或许|会不会|究竟|到底|意味着|有没有可能|我不同意")
 private val falseDirective = Regex("^(?:不要|别|不必|不用|假如|假设|要是|也许|可能|例如|比如|他说|她说|我说|我想象|想象一下)|(?:会怎样|可以吗|是什么意思|应该怎么|该怎么|怎么做)[?？]?$")
 
 internal fun commandOf(raw: String, manual: Boolean = false): MindIntent? {
     val line = raw.trim().removePrefix("@").trimStart()
-    if (line.isBlank() || quoted.containsMatchIn(line)) return null
+    if (line.isBlank() || quoted.containsMatchIn(line) || reportedSpeech.containsMatchIn(line)) return null
     if (scheduledCondition.containsMatchIn(line) && !line.contains("不要")) return MindIntent.SCHEDULE
     if (falseDirective.containsMatchIn(line)) return null
     val core = instructionPrefix.replaceFirst(line, "")
@@ -167,7 +198,7 @@ internal fun commandOf(raw: String, manual: Boolean = false): MindIntent? {
         core.startsWith("模仿我的") || core.startsWith("照我的文风") || core.startsWith("按我的文风") -> MindIntent.MIRROR
         core.startsWith("续写") || core.startsWith("接着写") || core.startsWith("继续写") -> MindIntent.CONTINUE
         core.startsWith("润色") || core.startsWith("改写") || core.startsWith("扩写") || core.startsWith("翻译") || core.startsWith("校对") -> MindIntent.EDIT
-        core.startsWith("聊聊") || core.startsWith("陪我") || core.startsWith("听我说") -> MindIntent.COMPANION
+        addressed && (core.startsWith("聊聊") || core.startsWith("陪我") || core.startsWith("听我说")) -> MindIntent.COMPANION
         addressed && action.containsMatchIn(core) -> MindIntent.EXECUTE
         else -> null
     }
@@ -189,19 +220,22 @@ internal data class Reading(
     val onlyCursor: Boolean,
     val midSentence: Boolean,
     val authored: Boolean,
+    val listening: Boolean = false,
 )
 
 internal fun readContext(paper: Paper, instruction: String, symbol: String, hasFiles: Boolean, manual: Boolean): Reading {
     val text = paper.text
     val end = paper.selection.coerceIn(0, text.length)
-    val start = maxOf(0, end - 1024, text.lastIndexOf('\n', end - 1) + 1)
+    val lineStart = text.lastIndexOf('\n', end - 1) + 1
+    val start = maxOf(end - 1024, lineStart)
     val authored = paper.origins.none { it.start < end && it.end > start }
     val line = text.substring(start, end).trim()
     val requested = instruction.trim().take(2048)
     val hand = manual || symbol.isNotBlank()
     val nextLine = text.indexOf('\n', end).let { if (it < 0) text.length else it }
     val middle = end < nextLine && (end until nextLine).any { !text[it].isWhitespace() }
-    val blocked = !authored || middle || quoted.containsMatchIn(line) || protectedAt(text, end) ||
+    val blocked = !authored || middle || start != lineStart || followsSpeech(text, lineStart) ||
+        quoted.containsMatchIn(line) || reportedSpeech.containsMatchIn(line) || protectedAt(text, end) ||
         line.startsWith("#") || line.contains("://") || rhetorical.containsMatchIn(line)
     val question = line.length > 1 && line.last() in "?？"
     val complete = line.lastOrNull()?.let { it in sentenceStops || it == '.' || it in quoteEnds } == true
@@ -209,7 +243,8 @@ internal fun readContext(paper: Paper, instruction: String, symbol: String, hasF
         blocked -> Scene.PROTECTED
         hasFiles -> Scene.FILE
         question -> Scene.QUESTION
-        concern.containsMatchIn(line) -> Scene.FEELING
+        paper.book.isBlank() && (personalFeeling.containsMatchIn(line) || concern.containsMatchIn(line) ||
+            invite.matches(line) || recollection.containsMatchIn(line)) -> Scene.FEELING
         reflection.containsMatchIn(line) -> Scene.THOUGHT
         paper.book.isNotBlank() -> Scene.PROSE
         !complete && line.length >= 6 -> Scene.OPEN
@@ -217,14 +252,19 @@ internal fun readContext(paper: Paper, instruction: String, symbol: String, hasF
     }
     val control = gestures[normalize(symbol)]?.takeUnless { it == MindIntent.DISCUSS }
     val target = requested.ifBlank { line }
+    val listening = control == MindIntent.COMPANION || control == null &&
+        (hand && requested.isNotEmpty() || !blocked && paper.book.isBlank()) && asksForListening(target)
     // A prediction never grants authority. Only an unquoted, anchored imperative
     // or a deliberate control token may select a write-capable route.
     val direct = when {
         requested.isNotEmpty() && hand && (requested != line || !blocked) -> commandOf(requested, manual = true)
-        !blocked && start == text.lastIndexOf('\n', end - 1) + 1 && !middle -> commandOf(line, hand)
+        !blocked -> commandOf(line, hand)
         else -> null
     }
-    val intent = control ?: direct ?: when {
+    val intent = if (listening) MindIntent.COMPANION else control ?: direct ?: when {
+        hand && !hasFiles && (requested != line || !blocked && paper.book.isBlank()) &&
+            (invite.matches(requested) || personalFeeling.find(requested)?.range?.first == 0) -> MindIntent.COMPANION
+        hand && requested.isNotEmpty() && requested != line && !hasFiles -> MindIntent.DISCUSS
         hasFiles && (hand || question) -> MindIntent.FILE
         question -> MindIntent.QUESTION
         scene == Scene.FEELING -> MindIntent.COMPANION
@@ -233,5 +273,5 @@ internal fun readContext(paper: Paper, instruction: String, symbol: String, hasF
         else -> MindIntent.NOTE
     }
     val onlyCursor = target.isEmpty() || question && (paper.book.isNotEmpty() || !questionLead.containsMatchIn(line.dropLast(1)) && line.length > 100)
-    return Reading(line, requested, scene, intent, hand || direct != null, question, onlyCursor, middle, authored)
+    return Reading(line, requested, scene, intent, hand || direct != null, question, onlyCursor, middle, authored, listening)
 }

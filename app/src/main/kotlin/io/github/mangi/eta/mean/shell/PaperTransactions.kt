@@ -8,6 +8,24 @@ import io.github.mangi.eta.mean.Reply
 internal fun Paper.indexed(): Paper = if (blocks.isNotEmpty() || text.isEmpty()) this
     else copy(blocks = paragraphs(text, 0, text.length))
 
+/** Continuing to write only folds the visual layer. The original exchange is still readable. */
+internal fun Paper.retireInline(): Paper {
+    fun Reply.onPage() = !chat && !accepted && !folded
+    if (replies.none { it.onPage() }) return this
+    return copy(replies = replies.map { if (it.onPage()) it.copy(folded = true) else it })
+}
+
+internal fun Paper.restoreInsertion(before: Paper, at: Int, count: Int): Paper {
+    if (id != before.id || at !in 0..text.length || count !in 1..(text.length - at) ||
+        text.removeRange(at, at + count) != before.text) return this
+    val originals = before.replies.associateBy { it.id }
+    val restored = insert(at, at + count, "")
+    return restored.copy(blocks = before.blocks, origins = before.origins, selection = before.selection,
+        replies = restored.replies.map { current -> originals[current.id]?.let { prior ->
+            current.copy(anchor = prior.anchor, start = prior.start, end = prior.end, stale = prior.stale, folded = prior.folded)
+        } ?: current })
+}
+
 private fun paragraphs(text: String, start: Int, end: Int): List<PaperBlock> = buildList {
     var at = start
     while (at <= end) {

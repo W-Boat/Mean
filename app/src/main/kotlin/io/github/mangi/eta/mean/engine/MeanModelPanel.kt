@@ -12,8 +12,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -28,11 +32,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import io.github.mangi.eta.data.model.ReasoningEffort
@@ -110,13 +121,55 @@ private suspend fun MeanEngine.panelData(edit: ((EngineOptions) -> EngineOptions
 private enum class Section { PICK, LENGTH, CONNECT, PERMISSIONS, PRICE, BUDGET, LEDGER }
 
 @Composable
-private fun SettingRow(label: String, summary: String, open: Boolean, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(10.dp))
+private fun Mark(checked: Boolean) {
+    val tint = MiuixTheme.colorScheme.primary
+    Box(Modifier.size(22.dp).drawBehind {
+        if (checked) {
+            val join = Offset(size.width * .40f, size.height * .73f)
+            drawLine(tint, Offset(size.width * .16f, center.y), join, 2.dp.toPx(), StrokeCap.Round)
+            drawLine(tint, join, Offset(size.width * .84f, size.height * .27f), 2.dp.toPx(), StrokeCap.Round)
+        }
+    })
+}
+
+@Composable
+private fun ReplyMode(title: String, detail: String, selected: Boolean, enabled: Boolean, choose: () -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 74.dp).clip(RoundedCornerShape(10.dp))
+        .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = choose)
+        .padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(title, style = MiuixTheme.textStyles.body1.copy(fontSize = 16.sp, fontWeight = FontWeight.Medium))
+            Text(detail, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                style = MiuixTheme.textStyles.footnote1.copy(fontSize = 13.sp, lineHeight = 20.sp),
+                color = MiuixTheme.colorScheme.onSurfaceSecondary)
+        }
+        Mark(selected)
+    }
+}
+
+@Composable
+private fun SettingRow(label: String, summary: String, open: Boolean, controls: Boolean = false, onClick: () -> Unit) {
+    val muted = MiuixTheme.colorScheme.onSurfaceSecondary
+    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(10.dp))
         .semantics { stateDescription = if (open) "已展开" else "已收起" }
         .clickable(role = Role.Button, onClick = onClick).padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         val ink = if (open) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface
-        if (summary.length > 12 || LocalDensity.current.fontScale > 1.25f) {
+        if (controls) Box(Modifier.size(22.dp).drawBehind {
+            val weight = 1.5.dp.toPx()
+            fun slider(x: Float, y: Float) {
+                val r = 2.3.dp.toPx()
+                drawLine(ink, Offset(2.dp.toPx(), y), Offset(x - r, y), weight, StrokeCap.Round)
+                drawCircle(ink, r, Offset(x, y), style = Stroke(width = weight))
+                drawLine(ink, Offset(x + r, y), Offset(size.width - 2.dp.toPx(), y), weight, StrokeCap.Round)
+            }
+            slider(size.width * .4f, size.height * .28f)
+            slider(size.width * .66f, size.height * .72f)
+        })
+        if (summary.isEmpty()) {
+            Text(label, Modifier.weight(1f), color = ink, style = MiuixTheme.textStyles.body1.copy(fontSize = 16.sp))
+        } else if (summary.length > 12 || LocalDensity.current.fontScale > 1.25f) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(label, color = ink)
                 Text(summary, maxLines = 2, overflow = TextOverflow.Ellipsis,
@@ -128,7 +181,14 @@ private fun SettingRow(label: String, summary: String, open: Boolean, onClick: (
                 color = MiuixTheme.colorScheme.onSurfaceSecondary, style = MiuixTheme.textStyles.footnote1,
                 textAlign = androidx.compose.ui.text.style.TextAlign.End)
         }
-        Note(if (open) "−" else "＋")
+        Box(Modifier.size(16.dp).drawBehind {
+            val d = 4.dp.toPx()
+            val tip = if (open) center + Offset(0f, d / 2) else center + Offset(d / 2, 0f)
+            val from = if (open) center + Offset(-d, -d / 2) else center + Offset(-d / 2, -d)
+            val to = if (open) center + Offset(d, -d / 2) else center + Offset(-d / 2, d)
+            drawLine(muted, from, tip, 1.4.dp.toPx(), StrokeCap.Round)
+            drawLine(muted, tip, to, 1.4.dp.toPx(), StrokeCap.Round)
+        })
     }
 }
 
@@ -167,7 +227,9 @@ internal fun MeanModelPanel(engine: MeanEngine, modifier: Modifier = Modifier) {
         reload(keep = true)
         onPauseOrDispose { }
     }
-    Column(modifier.fillMaxWidth().padding(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(modifier.fillMaxWidth().padding(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("选择模型", modifier = Modifier.padding(vertical = 8.dp).semantics { heading() },
+            style = MiuixTheme.textStyles.body1.copy(fontSize = 21.sp, lineHeight = 30.sp, fontWeight = FontWeight.SemiBold))
         if (offline) Note("完全离线 · 仍可编辑连接")
         error?.let { Note(it) }
         val state = data
@@ -179,6 +241,39 @@ internal fun MeanModelPanel(engine: MeanEngine, modifier: Modifier = Modifier) {
         val catalog = state.catalog
         val id = catalog.idFor(options, lane)
         val current = catalog.find(id)
+        val everyday = catalog.find(catalog.idFor(options, Lane.PRIMARY))
+        val research = catalog.find(catalog.idFor(options, Lane.RESEARCH))
+        if (everyday != null) {
+            Note("主动提问时默认使用")
+            Column(Modifier.fillMaxWidth().selectableGroup()) {
+                ReplyMode("日常模型", everyday.second.displayName.ifBlank { everyday.second.modelId },
+                    !options.forceResearch, !busy) {
+                    if (options.forceResearch) reload(keep = true) { it.copy(forceResearch = false) }
+                }
+                ReplyMode("深度思考", research?.second?.let { "较长的分析与推理 · ${it.displayName.ifBlank { it.modelId }}" }
+                    ?: "请先在管理模型中选择深研连接", options.forceResearch, !busy && research != null) {
+                    if (!options.forceResearch) reload(keep = true) { it.copy(forceResearch = true) }
+                }
+            }
+        }
+        if (everyday == null) {
+            Note(if (catalog.providers.isEmpty()) "连接一个模型后，就可以一起写了。" else "先选一个可用的日常模型。")
+        }
+        val rule = MiuixTheme.colorScheme.onSurface.copy(alpha = .12f)
+        Box(Modifier.fillMaxWidth().heightIn(min = 1.dp).background(rule))
+        SettingRow("输出长度", options.lengths.label, section == Section.LENGTH) { toggle(Section.LENGTH) }
+        if (section == Section.LENGTH) {
+            LengthEditor(options.lengths, busy) { lengths -> reload { it.copy(lengths = lengths) } }
+        }
+        SettingRow("管理模型与用量", "", advanced, controls = true) {
+            if (!busy) {
+                advanced = !advanced
+                lane = Lane.PRIMARY
+                section = null
+                error = null
+            }
+        }
+        if (!advanced && everyday != null) return@Column
         if (advanced) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Lane.entries.forEach { mode ->
                 ChoiceChip(mode.label, mode == lane, onClick = { lane = mode; section = null; error = null }, enabled = !busy)
@@ -216,12 +311,10 @@ internal fun MeanModelPanel(engine: MeanEngine, modifier: Modifier = Modifier) {
                 }
             }
         }
-        SettingRow("输出长度", options.lengths.label, section == Section.LENGTH) { toggle(Section.LENGTH) }
-        if (section == Section.LENGTH) {
-            LengthEditor(options.lengths, busy) { lengths -> reload { it.copy(lengths = lengths) } }
-        }
-        val today = state.charges.filter { it.date == LocalDate.now().toString() }
-        SettingRow("今日用量", "${today.sumOf { it.prompt + it.reply }} tokens", section == Section.LEDGER) {
+        if (!advanced) return@Column
+        val today = LocalDate.now().toString()
+        val tokens = remember(state.charges, today) { state.charges.filter { it.date == today }.sumOf { it.prompt + it.reply } }
+        SettingRow("今日用量", "$tokens tokens", section == Section.LEDGER) {
             toggle(Section.LEDGER)
             if (section == Section.LEDGER) reload(keep = true)
         }
@@ -229,23 +322,9 @@ internal fun MeanModelPanel(engine: MeanEngine, modifier: Modifier = Modifier) {
             UsageHistory(catalog, state.charges)
             Action("刷新", enabled = !busy) { reload(keep = true) }
         }
-        SettingRow("更多设置", if (advanced) "收起" else "分配模型、权限与预算", advanced) {
-            if (!busy) {
-                advanced = !advanced
-                lane = Lane.PRIMARY
-                section = null
-                error = null
-            }
-        }
-        if (!advanced) return@Column
         if (current != null) {
             val config = remember(current) { catalog.config(id) }
             Note("${config.baseUrl.toHttpUrlOrNull()?.host.orEmpty()} · 窗口 ${config.knownContextWindow?.toString() ?: "未知"}")
-            if (lane == Lane.PRIMARY) {
-                Action(if (options.forceResearch) "主动提问默认深入回答   ✓" else "主动提问默认简答") {
-                    reload { it.copy(forceResearch = !it.forceResearch) }
-                }
-            }
             val efforts = config.reasoningCapabilities?.selectableEfforts.orEmpty()
             if (efforts.isNotEmpty()) {
                 Note("推理强度 · 所有连接共享偏好，快答优先低延迟")
@@ -282,14 +361,18 @@ internal fun MeanModelPanel(engine: MeanEngine, modifier: Modifier = Modifier) {
                 }
             }
         }
-        Action("工具权限与搜索深度", section == Section.PERMISSIONS) { toggle(Section.PERMISSIONS) }
+        SettingRow("工具权限与搜索深度", "", section == Section.PERMISSIONS) { toggle(Section.PERMISSIONS) }
         if (section == Section.PERMISSIONS) {
             Note("仅在明确授权的 Agent 请求中提供工具。每次调用再次核对参数。定时检索只发送安排时授权的固定关键词。")
             PermissionGroup.entries.forEach { item ->
                 val allowed = item in options.permissions
-                Action("${if (allowed) "✓" else "○"}   ${item.label}", active = allowed, enabled = !busy) {
-                    if (allowed) engine.cancelAll()
-                    reload(keep = true) { it.copy(permissions = if (allowed) it.permissions - item else it.permissions + item) }
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    .toggleable(allowed, enabled = !busy, role = Role.Checkbox) { next ->
+                        if (!next) engine.cancelAll()
+                        reload(keep = true) { it.copy(permissions = if (next) it.permissions + item else it.permissions - item) }
+                    }, verticalAlignment = Alignment.CenterVertically) {
+                    Text(item.label, Modifier.weight(1f))
+                    Mark(allowed)
                 }
             }
             Note("每次研究最多检索或打开网页的次数")
@@ -301,7 +384,7 @@ internal fun MeanModelPanel(engine: MeanEngine, modifier: Modifier = Modifier) {
             }
         }
         TaskBudgetChoices(options, busy) { selection -> reload { it.copy(taskBudget = selection.taskBudget) } }
-        Action("参考资料与支出上限", section == Section.BUDGET) { toggle(Section.BUDGET) }
+        SettingRow("参考资料与支出上限", "", section == Section.BUDGET) { toggle(Section.BUDGET) }
         if (section == Section.BUDGET) {
             BudgetEditor(options, busy) { limits, amount -> reload { it.copy(limits = limits, contextBudget = amount) } }
         }

@@ -131,6 +131,7 @@ internal class MeanMind(context: Context) {
         instruction: String = "",
         hasFiles: Boolean = false,
         manual: Boolean = false,
+        learnTiming: Boolean = true,
     ): MindDecision {
         refreshDay()
         val pace = when {
@@ -141,7 +142,7 @@ internal class MeanMind(context: Context) {
         }
         val observed = if (symbol.isNotBlank() && typingPaper == paper.id && pauseMs == 0L) lastGap else pauseMs
         return inferMind(state.value, paper, observed, symbol, instruction, hasFiles, manual,
-            System.currentTimeMillis(), pace, shown[paper.id]?.first)
+            System.currentTimeMillis(), pace, shown[paper.id]?.first, learnTiming)
     }
 
     @Synchronized
@@ -187,17 +188,8 @@ internal class MeanMind(context: Context) {
 
     fun pauseMemory(id: String) = update { s -> s.copy(memories = s.memories.map { if (it.id == id) it.copy(paused = true) else it }) }
 
-    fun permits(decision: MindDecision, paper: Paper): Boolean {
-        if (paper.id != decision.paperId) return false
-        val current = state.value
-        if (!decision.explicit && current.waitingForSummons(System.currentTimeMillis())) return false
-        if (decision.learning && !current.enabled(paper)) return false
-        if (decision.usesLearnedStyle && !current.learn) return false
-        if (paper.privateEdits && !decision.explicit) return false
-        if (decision.memoryIds.isEmpty()) return true
-        val allowed = current.inScope(paper, localDay(System.currentTimeMillis())).map { it.id }.toSet()
-        return allowed.containsAll(decision.memoryIds)
-    }
+    fun permits(decision: MindDecision, paper: Paper): Boolean =
+        state.value.permitsDecision(decision, paper, System.currentTimeMillis())
 
     /** Return a local result instead of routing memory commands to a provider. */
     fun localReply(decision: MindDecision): String? {
@@ -213,6 +205,21 @@ internal class MeanMind(context: Context) {
     }
 }
 
+/** Recheck at dispatch and while streaming. A cursor alone never grants permission. */
+internal fun MindState.permitsDecision(decision: MindDecision, paper: Paper, now: Long): Boolean {
+    if (decision.action != MindAction.ANSWER && decision.action != MindAction.SUGGEST) return false
+    if (paper.id != decision.paperId) return false
+    if (!decision.explicit) {
+        if (!ready || waitingForSummons(now) || paper.privateEdits || decision.scene in muted) return false
+        if (decision.sample != null && !learn) return false
+    }
+    if (decision.learning && !enabled(paper)) return false
+    if (decision.usesLearnedStyle && !learn) return false
+    if (decision.memoryIds.isEmpty()) return true
+    val allowed = inScope(paper, localDay(now)).map { it.id }.toSet()
+    return allowed.containsAll(decision.memoryIds)
+}
+
 /** Pure entry point for chronological replay. The current instruction does not enter
  * the feature vector or the style corpus, and no reference to Paper is retained. */
 internal fun inferMind(
@@ -226,12 +233,18 @@ internal fun inferMind(
     now: Long = System.currentTimeMillis(),
     pace: Int = 0,
     shownStamp: String? = null,
+    learnTiming: Boolean = true,
 ): MindDecision {
     val hand = manual || symbol.isNotBlank()
     if (!hand && policy.waitingForSummons(now)) return MindDecision(MindAction.SILENT, MindIntent.NOTE, false,
         "等待主动召唤", "", paperId = paper.id)
     if (!hand && paper.privateEdits) return MindDecision(MindAction.SILENT, MindIntent.NOTE, false, "本稿包含独写内容", "", paperId = paper.id)
     val context = readContext(paper, instruction, symbol, hasFiles, manual)
+    if (context.listening) {
+        // Listening has no provider request, learning sample or memory lookup.
+        val result = chooseAction(context, policy, Prediction(), pauseMs, alreadyHandled = false)
+        return MindDecision(result.action, MindIntent.COMPANION, context.explicit, result.why, "", paperId = paper.id)
+    }
     // A command typed on the next line belongs to the preceding paragraph. Keep
     // the command itself out of all prediction inputs, including the genre.
     val before = if (hand && context.line.isBlank() && paper.selection > 0) {
@@ -257,6 +270,7 @@ internal fun inferMind(
     val intent = when {
         context.explicit -> context.intent
         result.action == MindAction.SUGGEST -> MindIntent.CONTINUE
+        context.scene == Scene.FEELING -> MindIntent.COMPANION
         prediction.high && !context.question && context.scene != Scene.FILE -> prediction.preferredIntent ?: when (context.intent) {
             MindIntent.NOTE -> MindIntent.DISCUSS
             else -> context.intent
@@ -269,18 +283,21 @@ internal fun inferMind(
     val memoryIntent = intent in setOf(MindIntent.REMEMBER, MindIntent.FORGET, MindIntent.RECALL)
     val memories = if (deliver && !memoryIntent) policy.relevant(paper, subject, intent) else emptyList()
     val hints = if (deliver && !memoryIntent && allowed) policy.preferences(paper, before.scene) else emptyList()
-    val prompt = if (deliver && !memoryIntent) policy.promptFor(paper, context.copy(scene = before.scene), intent, memories, hints) else ""
+    val prompt = if (deliver && !memoryIntent) policy.promptFor(paper, context, intent, memories, hints) else ""
     val id = UUID.randomUUID().toString()
     // Direct commands carry the label in the prose itself, so never learn timing
     // from them. They must remain deliberate even after months of examples.
     val sample = if (deliver && allowed && !memoryIntent) {
-        val style = if (before.scene !in setOf(Scene.FILE, Scene.QUESTION) && commandOf(before.line) == null) voiceOf(paper) else null
+        // Another turn in the same conversation is feedback on the answer, not
+        // a new example of *when* to approach the author at this cursor position.
+        val eligible = learnTiming && commandOf(before.line) == null && before.line.isNotBlank()
+        val style = if (eligible && before.scene !in setOf(Scene.FILE, Scene.QUESTION)) voiceOf(paper) else null
         Encounter(id, paper.id, now, localDay(now), feature, context.explicit, intent, result.action, prediction.probability, style,
-            timingEligible = (!context.explicit || hand) && commandOf(before.line) == null && before.line.isNotBlank())
+            timingEligible = eligible && (!context.explicit || hand))
     } else null
     return MindDecision(result.action, intent, context.explicit, result.why, prompt, id, sample,
         if (memoryIntent) subject else "", paper.id, paper.book, paper.branch, paper.chapter,
-        policy.enabled(paper), memories.map { it.id }, stamp, hints.isNotEmpty())
+        policy.enabled(paper), memories.map { it.id }, stamp, hints.isNotEmpty(), context.scene)
 }
 
 private val rememberCommand = Regex("^.*?(?:记住|记下我的偏好)[：:，,\\s]*")

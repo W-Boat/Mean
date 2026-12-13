@@ -16,7 +16,7 @@ internal fun BreakIterator.boundaries(text: String): IntArray {
 }
 
 /** A deadline belongs to the text, not the display. Carry sub-frame time across each step. */
-internal class InkReveal {
+internal class InkReveal(private val conversational: Boolean = false) {
     private var text = ""
     private var stops = intArrayOf(0)
     private var index = 0
@@ -53,7 +53,7 @@ internal class InkReveal {
         if (due == 0L || now - due > 96L) due = now
         while (pending && now >= due) {
             val left = end - index
-            val until = index + maxOf(1, left / 10)
+            val until = index + maxOf(1, left / if (conversational) 22 else 10)
             var pause = 0L
             while (index < until) {
                 val first = text[stops[index++]]
@@ -67,6 +67,8 @@ internal class InkReveal {
             }
             due += when {
                 left > 40 -> 16L
+                conversational && left <= 22 && pause > 0L -> pause * 2
+                conversational && left <= 22 -> 57L
                 pause > 0 -> pause
                 else -> 21L
             }

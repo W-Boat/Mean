@@ -24,6 +24,73 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36], application = Application::class)
 class PaperInputTest {
+    @Test fun wakeOverSelectionDoesNotReplaceProseOrAddToUndoHistory() {
+        val source = Paper(text = "我想写完。", selection = 5)
+        val events = mutableListOf<EditorEdit>()
+        val view = editor(source, events)
+        val input = requireNotNull(view.onCreateInputConnection(EditorInfo()))
+        val calls = mutableListOf<Triple<String, Int, Int>>()
+        view.askListener = { name, a, b -> calls += Triple(name, a, b) }
+        view.place(Caret(1, 4))
+        input.commitText("@", 1)
+        input.commitText("＠", 1, null)
+        assertEquals(List(2) { Triple("询问", 1, 4) }, calls)
+        view.playHistory(false)
+        assertTrue(events.isEmpty())
+        assertEquals(source.text, view.text.toString())
+        input.commitText("@example", 1)
+        assertEquals("我@example。", view.text.toString())
+        assertEquals(2, calls.size)
+        view.release()
+    }
+
+    @Test fun selectingACommandKeepsTheOriginalOffsetsAndNeverEditsOrSendsWhileComposing() {
+        val paper = Paper(text = "我突然有点想哭。", selection = 8)
+        val events = mutableListOf<EditorEdit>()
+        val view = editor(paper, events)
+        val calls = mutableListOf<Triple<String, Int, Int>>()
+        view.askListener = { name, a, b -> calls += Triple(name, a, b) }
+        view.place(Caret(1, 7))
+        val primary = listOf("询问", "润色", "改写", "翻译")
+        for (name in primary) view.command(name)
+        assertEquals(primary.map { Triple(it, 1, 7) }, calls)
+        assertEquals(paper.text, view.text.toString())
+        assertTrue(events.isEmpty())
+        requireNotNull(view.onCreateInputConnection(EditorInfo())).setComposingText("xiang", 1)
+        view.command("询问")
+        assertEquals(4, calls.size)
+        view.release()
+    }
+
+    @Test fun onlyCompleteSafeCandidatesAreOfferedAndCardsNeverLeakToInkOrAccessibility() {
+        val candidate = Reply(start = 0, end = 2, question = "原句", text = "说明\n[替换原句]\n替换的文字")
+        assertTrue(candidate.canReplace())
+        assertEquals("替换的文字", candidate.inkPreview())
+        for (unsafe in listOf(candidate.copy(stale = true), candidate.copy(streaming = true),
+            candidate.copy(error = "已停止"), candidate.copy(accepted = true), candidate.copy(text = "只有说明"))) {
+            assertFalse(unsafe.canReplace())
+        }
+        val card = Reply(text = "我更喜欢这一句。\n```mean\n{\"v\":1,\"rows\":[", streaming = true)
+        assertEquals("我更喜欢这一句。", card.inkPreview())
+        assertEquals("", card.copy(text = "```mean\n{\"v\":1").inkPreview())
+    }
+
+    @Test fun listeningAndFoldingDoNotMoveTheNativeCaretOrWriteAPlaceholder() {
+        val events = mutableListOf<EditorEdit>()
+        val source = Paper(text = "停笔。", selection = 3)
+        val view = editor(source, events)
+        val pen = Reply(waiting = true, anchor = 3)
+        val appearance = PaperStyle(reduceMotion = true, hideShortcuts = true)
+        view.bind(source.copy(replies = listOf(pen)), appearance)
+        assertEquals(pen.id, view.replies.nearest(3)?.id)
+        view.bind(source.copy(replies = listOf(pen.copy(folded = true))), appearance)
+        assertTrue(view.replies.nearest(3) == null)
+        assertEquals(source.text, view.text.toString())
+        assertEquals(3, view.selectionEnd)
+        assertTrue(events.isEmpty())
+        view.release()
+    }
+
     private fun editor(paper: Paper, changes: MutableList<EditorEdit> = mutableListOf()): PaperInput {
         val view = PaperInput(RuntimeEnvironment.getApplication())
         android.widget.FrameLayout(view.context).addView(view, 1080, 1800)

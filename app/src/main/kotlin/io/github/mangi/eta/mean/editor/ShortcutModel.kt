@@ -86,7 +86,14 @@ internal data class ShortcutConfig(
     val pinned: List<Shortcut> = defaults,
     val recommend: Boolean = true,
     val counts: Map<String, Int> = emptyMap(),
+    val layoutVersion: Int = 0,
 ) {
+    fun currentLayout(): ShortcutConfig = when {
+        layoutVersion > 0 -> this
+        pinned == originalDefaults -> copy(layoutVersion = 1, pinned = defaults)
+        else -> copy(layoutVersion = 1)
+    }
+
     fun record(tool: Tool, context: WritingContext, privateTyping: Boolean): ShortcutConfig {
         if (privateTyping || !recommend || !tool.learnable) return this
         val id = "${context.name}.${tool.name}"
@@ -111,7 +118,19 @@ internal data class ShortcutConfig(
 
     companion object {
         const val LIMIT = 24
-        // Leave room for the first suggestions even on a narrow phone.
-        val defaults = listOf(Tool.UNDO, Tool.REDO, Tool.IMAGE, Tool.LINK, Tool.WAKE).map { Shortcut(it) }
+        val defaults = listOf(Tool.IMAGE, Tool.UNDO, Tool.COMMA, Tool.PERIOD, Tool.QUOTE, Tool.REDO).map { Shortcut(it) }
+        private val originalDefaults = listOf(Tool.UNDO, Tool.REDO, Tool.IMAGE, Tool.LINK, Tool.WAKE).map { Shortcut(it) }
     }
+}
+
+internal val selectionActions = listOf("询问", "润色", "改写", "翻译", "讨论", "查证", "反驳", "扩写", "压缩", "续写")
+
+/** Equal-width slots. A long custom label and everything after it move to the menu together. */
+internal fun visibleKeyCount(width: Int, minimum: Int, labels: List<Int>): Int {
+    var widest = minimum.coerceAtLeast(1)
+    for ((index, labelWidth) in labels.withIndex()) {
+        widest = maxOf(widest, labelWidth)
+        if (width / (index + 2) < widest) return index // last slot always belongs to More
+    }
+    return labels.size
 }

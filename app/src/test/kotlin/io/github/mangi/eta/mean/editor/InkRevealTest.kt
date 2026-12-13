@@ -6,6 +6,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class InkRevealTest {
+    @Test fun companionSlowsAtPunctuationButCatchesUpWithBursts() {
+        val ink = InkReveal(conversational = true)
+        ink.stream("好。然后呢？")
+        ink.advance(1000L)
+        assertEquals(1, ink.offset)
+        ink.advance(1057L)
+        assertEquals(2, ink.offset)
+        assertEquals(1213L, ink.nextAt)
+        ink.stream("好。然后呢？" + "江".repeat(200))
+        ink.advance(1213L)
+        assertTrue(ink.offset > 3)
+    }
     private fun InkReveal.stream(text: String, end: Int = text.length, enabled: Boolean = true) {
         update(text, IntArray(text.length + 1) { it }, end, enabled)
     }

@@ -111,6 +111,7 @@ internal data class MindDecision(
     val memoryIds: List<String> = emptyList(),
     val stamp: String = "",
     val usesLearnedStyle: Boolean = false,
+    val scene: Scene = Scene.NOTE,
 )
 
 internal data class Prediction(
@@ -219,6 +220,7 @@ internal fun chooseAction(
     fun silent(reason: String) = Intervention(MindAction.SILENT, reason)
     fun show(action: MindAction, reason: String) = Intervention(action, reason)
     if (context.explicit) {
+        if (context.listening) return show(MindAction.CURSOR, "你想先说完，只留光标")
         return if (context.line.isEmpty() && context.instruction.isEmpty()) show(MindAction.CURSOR, "等待你的指令")
         else show(MindAction.ANSWER, "你明确发出了请求")
     }
@@ -227,15 +229,26 @@ internal fun chooseAction(
     if (alreadyHandled) return silent("同一段落已经回应过")
     if (context.scene in policy.muted) return silent("已关闭此类回应")
     if (prediction.restrained.isNotEmpty()) return silent(prediction.restrained)
+    if (context.listening) return if (pause < policy.rhythm.question) silent("等你说完")
+        else show(MindAction.CURSOR, "你想先说完，只留光标")
     if (context.question) {
-        if (pause < 450) return silent("等待句子结束")
+        if (pause < policy.rhythm.question) return silent("等待句子结束")
         return if (context.onlyCursor) show(MindAction.CURSOR, "不确定这是否是给我的问题")
         else show(MindAction.ANSWER, "独立的问句")
     }
-    if (pause < 3000L) return silent("留一点思考时间")
+    val cursorAt = maxOf(policy.rhythm.cursor, prediction.cursorAfterMs)
+    if (pause < cursorAt) return silent("等待适合你的停顿长度")
     val cause = "根据同类情境下 ${prediction.examples} 次反馈，跨 ${prediction.days} 天"
+    // A familiar pause should not immediately become a conversation. Give the
+    // author another beat in which to keep writing without starting a request.
+    if (context.scene == Scene.FEELING) {
+        val answerAt = maxOf(policy.rhythm.suggestion, cursorAt + 3500L)
+        val finished = context.line.lastOrNull()?.let { it in "。！.!…" } == true
+        if (prediction.high && finished && pause >= answerAt) return show(MindAction.ANSWER, cause)
+        return if (policy.presence == Presence.QUIET && !prediction.medium && '我' !in context.line) silent("克制模式下保留安静")
+            else show(MindAction.CURSOR, "你在这一段停了片刻，现在只留光标。")
+    }
     if (prediction.high) return show(MindAction.ANSWER, cause)
-    if (pause < prediction.cursorAfterMs) return silent("等待适合你的停顿长度")
     if (prediction.medium) return show(MindAction.CURSOR, cause)
     if (policy.presence == Presence.QUIET) return silent("克制模式下保留安静")
     return when (context.scene) {
@@ -251,7 +264,7 @@ internal fun chooseAction(
                 else -> show(MindAction.CURSOR, "你停在了半句话上")
             }
         }
-        Scene.THOUGHT, Scene.FEELING -> show(MindAction.CURSOR, "我在，想聊时再叫我")
+        Scene.THOUGHT -> show(MindAction.CURSOR, "你在一个想法上停了片刻")
         else -> silent("把纸留给你")
     }
 }

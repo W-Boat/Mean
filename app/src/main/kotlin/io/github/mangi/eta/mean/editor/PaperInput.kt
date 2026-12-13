@@ -8,7 +8,6 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.PointF
 import android.graphics.Rect
-import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.os.SystemClock
 import android.text.Editable
@@ -35,6 +34,7 @@ import android.widget.EditText
 import io.github.mangi.eta.mean.Paper
 import io.github.mangi.eta.mean.Reply
 import io.github.mangi.eta.mean.files.AttachmentStore
+import io.github.mangi.eta.mean.shell.resolvePaperTypeface
 import kotlin.math.roundToInt
 
 internal fun Int.opacity(value: Float) = (this and 0x00ffffff) or ((255 * value.coerceIn(0f, 1f)).roundToInt() shl 24)
@@ -61,6 +61,7 @@ internal class PaperInput(context: Context) : EditText(context) {
     private val markup = PaperMarkdown(this)
     private val history = EditHistory()
     private val brush = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val light = CursorLight()
     private val current get() = Caret(selectionStart.coerceAtLeast(0), selectionEnd.coerceAtLeast(0))
     private var lastCaret = Caret(0)
     private var originalCaret = Caret(0)
@@ -96,6 +97,7 @@ internal class PaperInput(context: Context) : EditText(context) {
     private var extraBottom = 0
     internal val densityPx get() = resources.displayMetrics.density
     internal val motion get() = !style.reduceMotion && ValueAnimator.areAnimatorsEnabled()
+    internal fun landingAt(anchor: Int) = marker?.index == anchor
     internal val canAnimate get() = started && visible && isAttachedToWindow && hasWindowFocus() && isShown
     internal val availableWidth get() = (width - totalPaddingLeft - totalPaddingRight).coerceAtLeast(1)
     internal fun dp(value: Float) = value * densityPx
@@ -130,8 +132,11 @@ internal class PaperInput(context: Context) : EditText(context) {
             override fun onPrepareActionMode(mode: ActionMode, menu: Menu) = false
             override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
                 val name = selectionActions.getOrNull(item.itemId - ACTION_BASE) ?: return false
+                if (composing || composingRequest || composingNow() || batchDepth > 0) return true
                 val range = current
                 mode.finish()
+                // Android collapses its selection when closing the floating toolbar.
+                if (current != range && range.right <= length()) place(range)
                 askListener(name, range.left, range.right)
                 return true
             }
@@ -167,9 +172,8 @@ internal class PaperInput(context: Context) : EditText(context) {
                 style = appearance
                 setBackgroundColor(style.background)
                 setTextColor(style.ink)
-                highlightColor = style.accent.opacity(.22f)
-                val face = style.fontFamily.ifBlank { if (style.serif) "serif" else "sans-serif" }
-                val font = Typeface.create(face, Typeface.NORMAL)
+                highlightColor = style.accent.opacity(.20f)
+                val font = resolvePaperTypeface(style.fontFamily, style.serif)
                 if (typeface != font) typeface = font
                 setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, style.fontSize.coerceIn(11f, 48f))
                 setLineSpacing((textSize * style.lineHeight.coerceIn(1.1f, 3f) - paint.fontSpacing).coerceAtLeast(0f), 1f)
@@ -212,8 +216,8 @@ internal class PaperInput(context: Context) : EditText(context) {
 
     internal fun adjustPadding(extra: Int) {
         extraBottom = extra
-        val inset = dp(style.margin.coerceIn(4f, 70f)).roundToInt()
-        val top = if (style.typewriter) (height * .35f).roundToInt() else dp(32f).roundToInt()
+        val inset = minOf(dp(style.margin.coerceIn(4f, 70f)).roundToInt(), if (width > 0) width / 5 else Int.MAX_VALUE)
+        val top = if (style.typewriter) (height * .35f).roundToInt() else minOf(dp(24f).roundToInt(), height / 8)
         val bottom = (if (style.typewriter) (height * .57f).roundToInt() else dp(62f).roundToInt()) + extra
         if (paddingLeft != inset || paddingTop != top || paddingBottom != bottom) setPadding(inset, top, inset, bottom)
     }
@@ -241,6 +245,7 @@ internal class PaperInput(context: Context) : EditText(context) {
             return
         }
         val previous = source
+        marker = null
         consumed = null
         val pasted = pasteBatch
         val oldCaret = if (changedAt == Int.MAX_VALUE) lastCaret else originalCaret
@@ -338,10 +343,12 @@ internal class PaperInput(context: Context) : EditText(context) {
                 super.setComposingText(text, newCursorPosition, textAttribute)
             }
             override fun commitText(text: CharSequence, newCursorPosition: Int): Boolean = batch {
+                if (text.length == 1 && wakeSelection(text[0])) return@batch true
                 composingRequest = false
                 super.commitText(text, newCursorPosition)
             }
             override fun commitText(text: CharSequence, newCursorPosition: Int, textAttribute: TextAttribute?): Boolean = batch {
+                if (text.length == 1 && wakeSelection(text[0])) return@batch true
                 composingRequest = false
                 super.commitText(text, newCursorPosition, textAttribute)
             }
@@ -416,7 +423,19 @@ internal class PaperInput(context: Context) : EditText(context) {
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         if (keyCode == KeyEvent.KEYCODE_DEL && batch { backspace() }) return true
         if (shortcut(keyCode, event)) return true
+        if (!event.isCtrlPressed && !event.isMetaPressed && event.repeatCount == 0 &&
+            event.unicodeChar in 1..0xffff && wakeSelection(event.unicodeChar.toChar())) return true
         return batch { super.onKeyDown(keyCode, event) }
+    }
+
+    /** A committed wake over selected prose belongs to the selection, never to its undo history. */
+    private fun wakeSelection(symbol: Char): Boolean {
+        if (symbol != '@' && symbol != '＠' || selectionStart == selectionEnd || selectionStart < 0 ||
+            composing || composingRequest || composingNow() || pasting || pasteBatch || isHistory ||
+            changedAt != Int.MAX_VALUE || !started) return false
+        val range = current
+        askListener("询问", range.left, range.right)
+        return true
     }
 
     internal fun place(caret: Caret) {
@@ -473,7 +492,7 @@ internal class PaperInput(context: Context) : EditText(context) {
     }
 
     internal fun command(name: String) {
-        if (composingNow() || composingRequest) return
+        if (composing || composingRequest || composingNow()) return
         if (style.shortcuts && !style.privateTyping && toolListener != null) {
             Tool.entries.firstOrNull { it.title == name && it.learnable }?.let { tool ->
                 toolListener?.invoke(tool, WritingContext.at(source, current))
@@ -575,6 +594,7 @@ internal class PaperInput(context: Context) : EditText(context) {
         removeCallbacks(followCaret)
         frameDue = Long.MAX_VALUE
         marker = null
+        light.reset()
         replies.pause()
     }
 
@@ -647,10 +667,16 @@ internal class PaperInput(context: Context) : EditText(context) {
             val size = (baseline - lines.getLineTop(row)).coerceAtLeast(textSize * .84f)
             val screenTop = scrollY - totalPaddingTop
             if (baseline + textSize * .18f > screenTop && baseline - size < screenTop + height) {
-                val rest = time - lastInputTime - 360L
-                val breathe = motion && style.breathing && !composing
-                canvas.drawBreathingCaret(brush, lines.getPrimaryHorizontal(caret), baseline - size * .91f,
-                    baseline + textSize * .18f, style.ink, dp(.9f), breathAt(rest, 1900, breathe), breathe)
+                val rest = time - lastInputTime - 440L
+                val breathe = motion && style.breathing && !composing && !composingRequest
+                val x = lines.getPrimaryHorizontal(caret)
+                val pulse = breathAt(rest, 1900, breathe)
+                val bottom = baseline + textSize * .21f
+                val top = bottom - maxOf(textSize * 1.25f, size * 1.06f)
+                if (breathe && light.follow(x, baseline, textSize, time)) nextInkFrame()
+                if (!breathe) light.reset()
+                canvas.drawBreathingCaret(brush, x, top, bottom, style.ink, dp(1.05f), pulse, breathe,
+                    haloX = if (breathe) light.x else x)
                 // No repeated full editor draws during continuous typing or held composition.
                 if (breathe) nextInkFrame(if (rest < 0) time - rest else 0L)
             }
@@ -665,18 +691,22 @@ internal class PaperInput(context: Context) : EditText(context) {
                 marker = null
             } else {
                 val start = lines.getPrimaryHorizontal(p)
-                landing.set(dp(13f), baseline + lineHeight)
+                landing.set(dp(2f), baseline + lineHeight)
                 replies.wakeTarget(p, landing)
-                val along = smoothStep(t)
+                val along = smoothStep((t - .15f) / .85f)
                 val x = start + (landing.x - start) * along
-                val y = baseline + (landing.y - baseline) * smoothStep((t - .12f) / .88f)
+                val y = baseline + (landing.y - baseline) * smoothStep(t)
                 brush.typeface = typeface
                 brush.textSize = textSize
-                brush.color = style.accent.opacity(1f - along)
+                val thin = smoothStep(t / .66f)
+                brush.color = style.accent.opacity(1f - thin)
                 val layer = canvas.save()
-                canvas.scale(1f - along * .95f, 1f, x, y)
+                canvas.scale(1f - thin * .95f, 1f, x, y)
                 canvas.drawText(m.symbol, x, y, brush)
                 canvas.restoreToCount(layer)
+                val half = dp(.95f)
+                brush.color = style.accent.opacity(thin * (1f - smoothStep((t - .76f) / .24f)))
+                canvas.drawRoundRect(x - half, y - textSize * (.74f + .18f * along), x + half, y + textSize * .16f, half, half, brush)
                 nextInkFrame()
             }
         }
@@ -711,15 +741,21 @@ internal class PaperInput(context: Context) : EditText(context) {
         if (!started) return
         info.addAction(AccessibilityNodeInfo.AccessibilityAction(ACTION_WAKE, "唤醒伙伴"))
         replies.nearest(current.end)?.let { reply ->
-            val label = reply.preview.ifBlank { reply.text }.take(50)
-            info.addAction(AccessibilityNodeInfo.AccessibilityAction(ACTION_REPLY, "查看回答 $label"))
+            val label = reply.inkPreview().take(50)
+            info.addAction(AccessibilityNodeInfo.AccessibilityAction(ACTION_REPLY, if (reply.waiting) "伙伴正在听" else "查看回答 $label"))
             info.addAction(AccessibilityNodeInfo.AccessibilityAction(ACTION_MENU, "操作这条回答"))
+            if (reply.canReplace()) info.addAction(AccessibilityNodeInfo.AccessibilityAction(ACTION_REPLACE, "替换原句"))
         }
     }
 
     override fun performAccessibilityAction(action: Int, arguments: android.os.Bundle?): Boolean {
         when (action) {
             ACTION_WAKE -> { command("唤醒"); return true }
+            ACTION_REPLACE -> {
+                val reply = replies.nearest(current.end)?.takeIf { it.canReplace() } ?: return false
+                replyListener(reply, ReplyGesture.REPLACE)
+                return true
+            }
             ACTION_REPLY, ACTION_MENU -> {
                 val reply = replies.nearest(current.end) ?: return false
                 replyListener(reply, if (action == ACTION_MENU) ReplyGesture.MENU else ReplyGesture.OPEN)
@@ -752,5 +788,6 @@ internal class PaperInput(context: Context) : EditText(context) {
         const val ACTION_WAKE = ACTION_BASE + 100
         const val ACTION_REPLY = ACTION_BASE + 101
         const val ACTION_MENU = ACTION_BASE + 102
+        const val ACTION_REPLACE = ACTION_BASE + 103
     }
 }

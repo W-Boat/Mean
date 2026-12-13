@@ -24,7 +24,13 @@ class ShortcutModelTest {
     }
 
     @Test fun rankingUsesOnlyKnownToolsAndContextAndDoesNotMovePinnedItems() {
-        val initial = ShortcutConfig(pinned = ShortcutConfig.defaults + Shortcut(Tool.HEADING))
+        // Simulate the saved pre-redesign order. New defaults must never reorder a user's own list.
+        val original = listOf(Tool.UNDO, Tool.REDO, Tool.IMAGE, Tool.LINK, Tool.WAKE).map { Shortcut(it) }
+        val upgraded = ShortcutConfig(pinned = original).currentLayout()
+        assertEquals(ShortcutConfig.defaults, upgraded.pinned)
+        assertEquals(original, upgraded.copy(pinned = original).currentLayout().pinned)
+        val initial = ShortcutConfig(pinned = original + Shortcut(Tool.HEADING))
+        assertEquals(initial.pinned, initial.currentLayout().pinned)
         assertEquals(Tool.IMAGE, initial.pinned[2].tool)
         assertEquals(Tool.LINK, initial.pinned[3].tool)
         var config = initial.move(2, -1)
@@ -39,6 +45,24 @@ class ShortcutModelTest {
         assertEquals(initial.pinned, config.move(1, 1).pinned)
         assertTrue(config.copy(counts = emptyMap()).suggestions(WritingContext.DIALOGUE, false).isEmpty())
         assertEquals(config, Json.decodeFromString<ShortcutConfig>(Json.encodeToString(config)))
+    }
+
+    @Test fun everyKeyboardWidthReservesTheLastWholeSlotForMore() {
+        assertEquals(listOf(Tool.IMAGE, Tool.UNDO, Tool.COMMA, Tool.PERIOD, Tool.QUOTE, Tool.REDO),
+            ShortcutConfig.defaults.map { it.tool })
+        assertEquals(listOf("询问", "润色", "改写", "翻译"), selectionActions.take(4))
+        val labels = listOf(0, 0, 30, 30, 44, 0)
+        assertEquals(6, visibleKeyCount(390, 48, labels))
+        assertEquals(5, visibleKeyCount(320, 48, labels))
+        assertEquals(4, visibleKeyCount(320, 48, List(4) { 59 }))
+        assertEquals(1, visibleKeyCount(320, 48, listOf(48, 185, 24)))
+        assertEquals(0, visibleKeyCount(280, 48, listOf(Int.MAX_VALUE)))
+        for (w in 48..850) {
+            val n = visibleKeyCount(w, 48, labels)
+            val slot = w / (n + 1)
+            assertTrue(slot >= 48)
+            assertTrue(labels.take(n).all { it <= slot })
+        }
     }
 
     @Test fun navigationIsOptInAndPersistsInChosenOrderWithoutTraining() {

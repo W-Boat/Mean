@@ -51,7 +51,7 @@ internal fun ShortcutPreferences(vault: MeanVault) {
     Column(Modifier.fillMaxWidth().background(colors.sheet, RoundedCornerShape(16.dp)).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Label("常用区", strong = true)
-        Label("点按一项即可更改或移动。其余内置操作和符号可向左滑动快捷栏找到。", size = 14, color = colors.muted)
+        Label("点按一项即可更改或移动。放不下的按键和其余工具都在快捷栏末尾的「更多」里。", size = 14, color = colors.muted)
         FlowRow(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             config.pinned.forEachIndexed { i, item ->
                 PaperChoice(item.title, editing == i) { editing = if (editing == i) null else i; reset = false }

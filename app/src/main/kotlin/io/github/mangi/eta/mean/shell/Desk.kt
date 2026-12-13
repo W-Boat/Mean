@@ -33,7 +33,7 @@ internal enum class Page { WRITE, LIBRARY, TASKS, PERSONALITY, APPEARANCE, FEEDB
 
 @Serializable
 internal data class PaperOptions(
-    val theme: Int = 0,
+    val theme: Int = 1,
     val autoFocus: Boolean = true,
     val quiet: Boolean = false,
     val hide: Boolean = false,
@@ -43,9 +43,9 @@ internal data class PaperOptions(
     val font: Float = 18f,
     val spacing: Float = 1.75f,
     val margins: Float = 24f,
-    val serif: Boolean = false,
+    val serif: Boolean = true,
     val indent: Int = 0,
-    val gap: Float = 0f,
+    val gap: Float = 12f,
     val focus: Boolean = false,
     val typewriter: Boolean = false,
     val markdown: Boolean = true,
@@ -63,14 +63,15 @@ internal data class PaperOptions(
     val discovered: Boolean = false,
     val automaticSend: Boolean = false,
     val notificationAsked: Boolean = false,
-    val webPanel: Boolean = true,
+    val webPanel: Boolean = false,
 )
 
 internal data class Call(val paper: Paper, val decision: MindDecision, val question: String,
     val instruction: String = "", val chat: Boolean = false, val start: Int = -1, val end: Int = -1,
     val deep: Boolean = false, val tools: Boolean = false, val once: Boolean = false)
 
-internal data class PromptLine(val start: Int, val symbol: String, val base: Paper)
+internal data class PromptLine(val start: Int, val symbol: String, val base: Paper,
+    val waiting: Reply = Reply(anchor = start, waiting = true, reason = "等待你的指令"))
 internal data class Undo(val title: String, val action: () -> Unit)
 
 /** Serial application-scoped writer. A closing activity cannot cancel a committed edit. */
@@ -101,6 +102,12 @@ internal class Desk(val app: Application) : AndroidViewModel(app) {
     var focused by mutableStateOf("")
     var taskId by mutableStateOf<String?>(null)
     var focusChat by mutableStateOf(false)
+    var quote by mutableStateOf<Reply?>(null)
+    var toolsHome by mutableStateOf(false)
+    var listening by mutableStateOf(false)
+        private set
+    var savedRevision by mutableStateOf(-1L)
+        private set
     var transient by mutableStateOf<Reply?>(null)
     var pending by mutableStateOf<Call?>(null)
     var incoming by mutableStateOf<IncomingShareRequest?>(null)
@@ -129,7 +136,7 @@ internal class Desk(val app: Application) : AndroidViewModel(app) {
             mind.state.collect { policy ->
                 if (policy.waitingForSummons(System.currentTimeMillis())) {
                     automatic.toList().forEach(::cancel)
-                    if (draft == null && transient?.waiting == true) discardTransient()
+                    if (draft == null && !listening && transient?.waiting == true) discardTransient()
                 }
             }
         }
@@ -155,7 +162,10 @@ internal class Desk(val app: Application) : AndroidViewModel(app) {
                 val (prefs, saved) = result.await()
                 failure = false
                 options = prefs
-                if (id != null && saved != null) paper = saved.indexed() else previous = saved?.id
+                if (id != null && saved != null) {
+                    paper = saved.indexed()
+                    savedRevision = saved.revision
+                } else previous = saved?.id
                 ready = true
             } catch (err: Exception) {
                 if (err is CancellationException) throw err
@@ -172,7 +182,10 @@ internal class Desk(val app: Application) : AndroidViewModel(app) {
             bookJob?.cancel()
             discardTransient(Departure.INK)
             pending = null
+            listening = false
+            quote = null
             stopAll()
+            paper = paper.retireInline()
             height = 0f
             draft = null
         }
@@ -192,11 +205,24 @@ internal class Desk(val app: Application) : AndroidViewModel(app) {
 
     fun notice(text: String, action: () -> Unit = {}) { message = Undo(text, action) }
     fun show(which: Int = 1, fraction: Float = .55f) {
+        toolsHome = false
         classicPanel = which != 1
         mobileRoute = if (which == 1 && focusChat) "chat" else "home"
         pane = which
         height = fraction
         sheetCommand++
+    }
+
+    fun openTools() {
+        show(1, .43f)
+        toolsHome = quote == null && !focusChat
+    }
+
+    fun closeSheet() {
+        sheetCommand++
+        height = 0f
+        focusChat = false
+        quote = null
     }
 
     fun changed() {
@@ -221,6 +247,7 @@ internal class Desk(val app: Application) : AndroidViewModel(app) {
                     failure = true
                     notice("保存未完成 · 点此重试") { flush(force, then) }
                 } else {
+                    if (snapshot.id == paper.id) savedRevision = snapshot.revision
                     if (failure) message = null
                     failure = false
                     then?.invoke()
@@ -240,6 +267,10 @@ internal class Desk(val app: Application) : AndroidViewModel(app) {
     }
 
     fun switch(to: Paper) {
+        savedRevision = if (to.text.isNotBlank() || to.replies.isNotEmpty()) to.revision else -1L
+        quote = null
+        listening = false
+        toolsHome = false
         mobileDraft = ""
         mobileRoute = "home"
         classicPanel = false
@@ -292,6 +323,8 @@ internal class Desk(val app: Application) : AndroidViewModel(app) {
     fun edit(e: EditorEdit) {
         debounce?.cancel()
         discardTransient()
+        if (quote != null) quote = null
+        if (height > 0f && page == Page.WRITE) closeSheet()
         automatic.toList().forEach { id ->
             val auto = paper.replies.find { it.id == id } ?: return@forEach
             cancel(id)
@@ -303,7 +336,8 @@ internal class Desk(val app: Application) : AndroidViewModel(app) {
         previous = null
         if (!failure) message = null
         composing = e.composing
-        val old = paper
+        // Keep completed exchanges available below the paper, but make room on the first keystroke.
+        val old = paper.retireInline()
         paper = old.splice(e.start, e.before, e.text, e.selection, if (e.pasted) "clipboard" else null)
         if (e.before > 0) reconcileInline()
         if (options.quiet && old.text != e.text) paper = paper.copy(privateEdits = true)
@@ -328,6 +362,7 @@ internal class Desk(val app: Application) : AndroidViewModel(app) {
         if (e.history || e.pasted || e.selectionStart != e.selection) {
             draft = null
             wakeCandidate = null
+            if (e.history) listening = false
             return
         }
         if (composing) return
@@ -335,13 +370,26 @@ internal class Desk(val app: Application) : AndroidViewModel(app) {
         val line = draft
         if (line != null) {
             if (e.start < line.start || e.selection < line.start) { draft = null; return }
+            // Keyboards may commit the suffix in a separate batch long after the @ has faded.
+            if (line.symbol == "@" && e.start == line.start && e.before == 0 && e.count == 1) {
+                val suffix = e.text[e.start]
+                val combined = wakeAt("@$suffix", 2)?.takeIf { it.start == 0 }
+                if (combined != null) {
+                    draft = null
+                    editor.dissolveSymbol(e.start, e.start + 1)
+                    paper = paper.insert(e.start, e.start + 1, "")
+                    finishWake(combined.copy(start = e.start, end = e.start + 2), e.start)
+                    changed()
+                    return
+                }
+            }
             if (e.selection > line.start && e.text[e.selection - 1] == '\n') {
                 val instruction = e.text.substring(line.start, e.selection - 1).trim()
                 draft = null
                 if (!options.retainInstructions) paper = paper.insert(line.start, e.selection, "")
                 changed()
                 if (instruction.isNotEmpty()) ask(instruction, symbol = line.symbol, base = line.base)
-            }
+            } else transient = line.waiting.copy(anchor = e.selection)
             return
         }
         val candidate = wakeCandidate
@@ -359,24 +407,38 @@ internal class Desk(val app: Application) : AndroidViewModel(app) {
         wakeCandidate = wake
         if (wake != null) {
             debounce = viewModelScope.launch {
-                delay(if (wake.symbol.length == 1) 180 else 35)
+                delay(if (wake.symbol.length == 1) 55 else 16)
                 if (wakeCandidate == wake) consume(wake)
             }
             return
         }
         if (options.quiet || e.before > 0 && e.count == 0) return
         val captured = paper
+        if (listening) {
+            debounce = viewModelScope.launch {
+                delay(1700)
+                if (listening && !options.quiet && !composing && paper.id == captured.id && page == Page.WRITE &&
+                    paper.revision == captured.revision && paper.selection == captured.selection && height == 0f) {
+                    transient = listeningCursor(captured.selection)
+                }
+            }
+            return
+        }
         debounce = viewModelScope.launch {
             var last = 0L
             for (ms in mind.state.value.rhythm.checkpoints()) {
                 delay(ms - last)
                 last = ms
-                if (composing || page != Page.WRITE || options.quiet || captured.id != paper.id ||
+                if (composing || page != Page.WRITE || options.quiet || height > 0f || captured.id != paper.id ||
                     captured.selection != paper.selection || captured.revision != paper.revision || runs.isNotEmpty()) return@launch
                 val decision = mind.decide(captured, pauseMs = ms, hasFiles = withAttachments)
                 when (decision.action) {
                     MindAction.SILENT -> Unit
                     MindAction.CURSOR -> if (transient?.waiting != true) {
+                        if (decision.intent == MindIntent.COMPANION && asksForListening(currentLine(captured))) {
+                            listenOnly()
+                            return@launch
+                        }
                         transient = Reply(anchor = captured.selection, waiting = true, reason = decision.reason)
                     }
                     MindAction.SUGGEST, MindAction.ANSWER -> {
@@ -411,25 +473,70 @@ internal class Desk(val app: Application) : AndroidViewModel(app) {
         editor.dissolveSymbol(wake.start, wake.end)
         val cursor = (paper.selection - (wake.end - wake.start)).coerceAtLeast(wake.start)
         paper = paper.insert(wake.start, wake.end, "").copy(selection = cursor)
+        finishWake(wake, cursor)
+        changed()
+    }
+
+    private fun finishWake(wake: Wake, cursor: Int) {
+        listening = false
+        if (wake.intent == MindIntent.COMPANION) {
+            listenOnly()
+            return
+        }
         val base = paper.copy(selection = wake.start)
         val line = currentLine(base)
-        if (cursor == wake.start && line.isNotBlank()) {
-            val id = ask(line, symbol = wake.symbol, base = base)
-            if (id != null) recentWake = wake to id
+        val entry = PromptLine(wake.start, wake.symbol, base.insert(wake.start, cursor, ""))
+        draft = entry
+        transient = entry.waiting.copy(anchor = cursor)
+        if (cursor == wake.start && line.isNotBlank() && (wake.symbol != "@" || line.last() in "?!？！")) {
+            debounce = viewModelScope.launch {
+                if (wake.symbol == "@") delay(600)
+                if (draft !== entry || composing || page != Page.WRITE || paper.text != base.text) return@launch
+                draft = null
+                discardTransient()
+                val id = ask(line, symbol = wake.symbol, base = base)
+                if (id != null) recentWake = wake to id
+            }
         }
-        else {
-            draft = PromptLine(wake.start, wake.symbol, base.insert(wake.start, cursor, ""))
-            transient = Reply(anchor = wake.start, waiting = true)
+    }
+
+    private fun listeningCursor(at: Int) = Reply(anchor = at, waiting = true, reason = "只在这里陪你，不主动回应。")
+
+    fun listenOnly() {
+        debounce?.cancel()
+        automatic.toList().forEach(::cancel)
+        discardTransient(Departure.INK)
+        draft = null
+        closeSheet()
+        if (options.quiet) {
+            notice("独写中 · 恢复后只留光标") { configure(options.copy(quiet = false)); listenOnly() }
+            return
         }
-        changed()
+        listening = true
+        paper = paper.retireInline()
+        transient = listeningCursor(paper.selection)
+    }
+
+    fun resumeListeningMode() {
+        listening = false
+        if (transient?.waiting == true) discardTransient(Departure.INK)
     }
 
     fun ask(query: String, symbol: String = "@", base: Paper = paper, chat: Boolean = false,
             action: String = "", start: Int = -1, end: Int = -1, deep: Boolean = false): String? {
         if (query.isBlank()) return null
         debounce?.cancel()
+        val follow = start < 0 && action == CONTINUE_DISCUSSION
+        val instruction = if (follow && symbol == "@" && asksForListening(query)) query else action.ifBlank { query }
         val decision = mind.decide(if (options.quiet) base.copy(learning = false, privateEdits = true) else base,
-            symbol = symbol, instruction = action.ifBlank { query }, hasFiles = withAttachments, manual = true)
+            symbol = symbol, instruction = instruction, hasFiles = withAttachments, manual = true,
+            learnTiming = !chat && !follow)
+        if (symbol == "@~" || decision.action == MindAction.CURSOR) {
+            listenOnly()
+            return null
+        }
+        listening = false
+        toolsHome = false
         request(Call(base, decision, query, action, chat, start, end, deep))
         return decision.id
     }
@@ -439,10 +546,23 @@ internal class Desk(val app: Application) : AndroidViewModel(app) {
         val to = maxOf(a, b).coerceIn(from, paper.text.length)
         if (from == to) {
             editor.focus()
-            if (currentLine(paper).isBlank()) editor.insert(mind.state.value.alias) else ask(currentLine(paper))
+            if (action == "唤醒" || currentLine(paper).isBlank()) editor.insert(mind.state.value.alias) else ask(currentLine(paper))
+            return
+        }
+        if (action == "询问" || action == "讨论" || action == "唤醒") {
+            debounce?.cancel()
+            discardTransient()
+            quote = Reply(question = paper.text.substring(from, to), start = from, end = to,
+                anchor = to, baseRevision = paper.revision, waiting = true)
+            focusChat = true
+            show(1, .34f)
+            classicPanel = true
             return
         }
         val symbol = when (action) { "查证" -> "@?"; "反驳" -> "@!"; "续写" -> "@+"; else -> "@" }
+        show(1, .56f)
+        editor.hideKeyboard()
+        classicPanel = true
         ask(paper.text.substring(from, to), symbol, paper.copy(selection = to),
             action = "$action 选中的文字", start = from, end = to)
     }
@@ -546,36 +666,63 @@ internal class Desk(val app: Application) : AndroidViewModel(app) {
     }
 
     fun insert(value: String, source: String = "attachment") {
+        val before = paper
+        val origin = before.replies.find { it.id == source }
+        if (origin != null && (origin.stale || composing || draft != null)) {
+            notice("请先结束输入并确认当前文稿")
+            return
+        }
         val index = paper.selection
-        paper = paper.insert(index, index, value, source)
+        val dialogue = origin != null && presentAnswer(origin.text, origin.streaming).card?.kind == "dialogue"
+        val content = if (dialogue && index > 0 && before.text[index - 1] != '\n') "\n\n$value" else value
+        paper = paper.retireInline().insert(index, index, content, source)
         if (options.quiet) paper = paper.copy(privateEdits = true)
-        height = 0f
+        closeSheet()
         changed()
+        if (origin != null) {
+            val after = paper
+            notice("已写进正文 · 撤销") {
+                if (paper.id == after.id && paper.text == after.text) {
+                    paper = paper.restoreInsertion(before, index, content.length)
+                    changed()
+                }
+            }
+        }
     }
 
     fun accept(reply: Reply, replace: Boolean = false) {
         if (reply.streaming || reply.text.isBlank() || reply.accepted) return
-        if (replace && (reply.stale || reply.start < 0 || reply.end > paper.text.length ||
-                paper.text.substring(reply.start, reply.end) != reply.question)) {
+        if (replace && !reply.matchesOriginal(paper)) {
             notice("选区已变化，原文已保留")
             return
         }
         val from = if (replace) reply.start else reply.anchor.coerceIn(0, paper.text.length)
         val to = if (replace) reply.end else from
-        val readable = presentAnswer(reply.text).readable
+        val presentation = presentAnswer(reply.text)
+        if (presentation.card?.kind == "dialogue") {
+            focused = reply.id
+            show(1, .94f)
+            classicPanel = true
+            notice("挑一句，再写进正文")
+            return
+        }
+        val readable = if (reply.start >= 0) reply.editCandidate() ?: run {
+            notice("这段回答没有单独标出的替换文字")
+            return
+        } else presentation.readable
         val content = if (replace || reply.suggestion || from == 0) readable else "\n\n$readable\n"
         val before = paper
         paper = paper.insert(from, to, content, reply.id).let { next ->
             next.copy(privateEdits = next.privateEdits || options.quiet,
                 replies = next.replies.map { if (it.id == reply.id) it.copy(accepted = true) else it })
         }
-        if (canLearn) mind.feedback(reply.id, MindFeedback.ACCEPT, reply.text)
+        if (canLearn) mind.feedback(reply.id, MindFeedback.ACCEPT, readable)
         transient = null
         height = 0f
         page = Page.WRITE
         changed()
         val newText = paper.text
-        notice("已融入正文 · 撤销") {
+        notice(if (replace) "已替换原句 · 撤销" else "已融入正文 · 撤销") {
             if (paper.text == newText && paper.id == before.id) {
                 paper = paper.insert(from, from + content.length, before.text.substring(from, to)).copy(
                     origins = before.origins, blocks = before.blocks,
@@ -613,10 +760,24 @@ internal class Desk(val app: Application) : AndroidViewModel(app) {
 
     fun gesture(reply: Reply, gesture: ReplyGesture) {
         focused = reply.id
+        if (reply.waiting) {
+            when (gesture) {
+                ReplyGesture.DELETE -> resumeListeningMode()
+                ReplyGesture.OPEN -> if (draft == null && !listening) {
+                    val line = currentLine(paper)
+                    val upto = paper.text.substring(0, paper.selection).trimEnd().length
+                    if (line.isNotBlank()) selectionAction("询问", upto - line.length, upto)
+                    else openTools()
+                } else show(2, .56f)
+                else -> show(2, .56f)
+            }
+            return
+        }
         when (gesture) {
             ReplyGesture.OPEN -> { if (canLearn) mind.feedback(reply.id, MindFeedback.OPEN); show() }
             ReplyGesture.MENU -> { feedbackInput = ""; page = Page.FEEDBACK }
             ReplyGesture.ACCEPT -> accept(reply)
+            ReplyGesture.REPLACE -> accept(reply, replace = true)
             ReplyGesture.RETRY -> feedback(reply, MindFeedback.REWRITE)
             ReplyGesture.DELETE -> remove(reply)
             ReplyGesture.LIKE -> feedback(reply, MindFeedback.LIKE)

@@ -7,6 +7,7 @@ import android.text.Editable
 import android.text.Layout
 import android.text.NoCopySpan
 import android.text.Spanned
+import android.text.style.AlignmentSpan
 import android.text.style.BackgroundColorSpan
 import android.text.style.ForegroundColorSpan
 import android.text.style.LeadingMarginSpan
@@ -132,8 +133,13 @@ internal class PaperMarkdown(private val view: PaperInput) {
             when {
                 header != null -> {
                     val n = header.groupValues[1].length
-                    mark(start, end, "heading$n") { RelativeSizeSpan(1.68f - n * .10f) }
+                    mark(start, end, "heading$n") { RelativeSizeSpan(1.33f - (n - 1) * .06f) }
                     mark(start, end, "heading-weight") { StyleSpan(Typeface.BOLD) }
+                    if (n == 1 && start == 0) {
+                        mark(start, end, "chapter") { AlignmentSpan.Standard(Layout.Alignment.ALIGN_CENTER) }
+                        val gap = view.dp((22f - style.paragraphGap).coerceAtLeast(0f)).roundToInt()
+                        if (gap > 0) mark(end - 1, end, "chapter-space$gap") { ParagraphHeight(gap) }
+                    }
                     if (!active) hide(start, start + header.value.length)
                 }
                 line.startsWith("> ") -> {

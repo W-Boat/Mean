@@ -15,13 +15,13 @@ internal data class EditorEdit(
     val history: Boolean = false,
 )
 
-internal enum class ReplyGesture { OPEN, MENU, ACCEPT, RETRY, DELETE, LIKE, COLLECT }
+internal enum class ReplyGesture { OPEN, MENU, ACCEPT, RETRY, DELETE, LIKE, COLLECT, REPLACE }
 internal enum class Departure { DISSOLVE, REWIND, DUST, SHATTER, INK }
 
 internal data class PaperStyle(
     val background: Int = 0xffffffff.toInt(),
     val ink: Int = 0xff252527.toInt(),
-    val accent: Int = 0xff171719.toInt(),
+    val accent: Int = 0xff356761.toInt(),
     val fontSize: Float = 18f,
     val lineHeight: Float = 1.75f,
     val margin: Float = 24f,
@@ -29,7 +29,7 @@ internal data class PaperStyle(
     val typewriter: Boolean = false,
     val focusParagraph: Boolean = false,
     val reduceMotion: Boolean = false,
-    val serif: Boolean = false,
+    val serif: Boolean = true,
     val showReplies: Boolean = true,
     val indent: Int = 0,
     val paragraphGap: Float = 0f,
@@ -41,6 +41,7 @@ internal data class PaperStyle(
     val breathing: Boolean = true,
     val dialogueEnter: Boolean = true,
     val privateTyping: Boolean = false,
+    val hideShortcuts: Boolean = false,
 )
 
 internal data class Caret(val start: Int, val end: Int = start) {
