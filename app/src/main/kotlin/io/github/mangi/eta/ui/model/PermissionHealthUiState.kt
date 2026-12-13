@@ -32,4 +32,5 @@ enum class PermissionStatusUi {
     Missing,
     Warning,
     Disabled,
+    SystemManaged,
 }

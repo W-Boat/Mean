@@ -318,4 +318,128 @@ class PaperInputTest {
         assertFalse(events.single().composing)
         view.release()
     }
+
+    @Test fun repeatedMarkdownKeysExpandSkipAndUndoWithoutPhantomEdits() {
+        val events = mutableListOf<EditorEdit>()
+        val view = editor(Paper(), events)
+        val input = requireNotNull(view.onCreateInputConnection(EditorInfo()))
+        input.commitText("*", 1)
+        assertEquals("**", view.text.toString())
+        assertEquals(1, view.selectionEnd)
+        input.commitText("*", 1, null)
+        assertEquals("****", view.text.toString())
+        assertEquals(2, view.selectionEnd)
+        input.commitText("重要", 1)
+        input.commitText("*", 1)
+        input.commitText("*", 1)
+        assertEquals("**重要**", view.text.toString())
+        assertEquals(6, view.selectionEnd)
+        assertEquals(3, events.size)
+        view.playHistory(false)
+        assertEquals("****", view.text.toString())
+        view.playHistory(false)
+        assertEquals("**", view.text.toString())
+        view.playHistory(false)
+        assertEquals("", view.text.toString())
+        view.release()
+    }
+
+    @Test fun listAndCodeFenceStillWorkOneKeyAtATime() {
+        val view = editor(Paper())
+        val input = requireNotNull(view.onCreateInputConnection(EditorInfo()))
+        for (key in listOf("*", " ", "候选", "\n")) input.commitText(key, 1)
+        assertEquals("* 候选\n* ", view.text.toString())
+        view.bind(Paper(), PaperStyle())
+        repeat(3) { view.put("`") }
+        assertEquals("``````", view.text.toString())
+        assertEquals(3, view.selectionEnd)
+        view.put("\n")
+        assertEquals("```\n\n```", view.text.toString())
+        assertEquals(4, view.selectionEnd)
+        view.release()
+    }
+
+    @Test fun selectionSurvivesBothCommitOverloadsWrapCommandsAndUndo() {
+        val view = editor(Paper(text = "甲乙丙"))
+        val input = requireNotNull(view.onCreateInputConnection(EditorInfo()))
+        view.place(Caret(2, 0))
+        input.commitText("=", 1, null)
+        input.commitText("=", 1)
+        assertEquals("==甲乙==丙", view.text.toString())
+        assertEquals(4, view.selectionStart)
+        assertEquals(2, view.selectionEnd)
+        repeat(2) { view.playHistory(false) }
+        assertEquals("甲乙丙", view.text.toString())
+        for (tool in listOf(Tool.BOLD, Tool.ITALIC, Tool.QUOTE, Tool.BOOK, Tool.ROUND)) {
+            view.useShortcut(Shortcut(tool))
+            assertEquals(2, view.selectionStart - view.selectionEnd)
+            assertEquals("甲乙", view.text.toString().substring(view.selectionEnd, view.selectionStart))
+            view.playHistory(false)
+            assertEquals(2, view.selectionStart)
+            assertEquals(0, view.selectionEnd)
+        }
+        view.release()
+    }
+
+    @Test fun onlyFreshDialoguePairsConsumeFirstReturnAndKeepTheCompositionInOneUndo() {
+        val events = mutableListOf<EditorEdit>()
+        val view = editor(Paper(), events)
+        val input = requireNotNull(view.onCreateInputConnection(EditorInfo()))
+        view.useShortcut(Shortcut(Tool.QUOTE))
+        input.setComposingText("wo", 1)
+        input.commitText("我", 1)
+        val count = events.size
+        input.commitText("\n", 1, null)
+        assertEquals("「我」", view.text.toString())
+        assertEquals(3, view.selectionEnd)
+        assertEquals(count, events.size)
+        view.useShortcut(Shortcut(Tool.BREAK))
+        assertEquals("「我」\n", view.text.toString())
+        repeat(2) { view.playHistory(false) }
+        assertEquals("「」", view.text.toString())
+        view.bind(Paper(text = "「我」", selection = 2), PaperStyle())
+        view.put("\n")
+        assertEquals("「我」\n", view.text.toString())
+        view.release()
+    }
+
+    @Test fun shortcutBackspaceAndImeDeleteRemoveOneEmptyPairOrGrapheme() {
+        val view = editor(Paper())
+        val input = requireNotNull(view.onCreateInputConnection(EditorInfo()))
+        view.useShortcut(Shortcut(Tool.BOLD))
+        view.deleteBackward()
+        assertEquals("", view.text.toString())
+        view.useShortcut(Shortcut(Tool.ROUND))
+        input.deleteSurroundingTextInCodePoints(1, 0)
+        assertEquals("", view.text.toString())
+        input.commitText("「", 1)
+        input.deleteSurroundingText(1, 0)
+        assertEquals("", view.text.toString())
+        view.put("甲👩🏽‍💻")
+        view.deleteBackward()
+        assertEquals("甲", view.text.toString())
+        view.place(Caret(1, 0))
+        view.deleteBackward()
+        assertEquals("", view.text.toString())
+        view.release()
+    }
+
+    @Test fun literalPasteCandidateBatchAndCustomKeysNeverTriggerAnotherPair() {
+        val view = editor(Paper())
+        val input = requireNotNull(view.onCreateInputConnection(EditorInfo()))
+        input.beginBatchEdit()
+        input.setComposingText("xing", 1)
+        input.commitText("*", 1)
+        input.endBatchEdit()
+        assertEquals("*", view.text.toString())
+        view.playHistory(false)
+        view.useShortcut(Shortcut(label = "字面", left = "["))
+        assertEquals("[", view.text.toString())
+        val clipboard = requireNotNull(view.context.getSystemService(ClipboardManager::class.java))
+        clipboard.setPrimaryClip(ClipData.newPlainText("quote", "“"))
+        view.place(Caret(0, 1))
+        view.onTextContextMenuItem(android.R.id.paste)
+        assertEquals("“", view.text.toString())
+        view.release()
+    }
 }

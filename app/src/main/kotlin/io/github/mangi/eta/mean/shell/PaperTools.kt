@@ -3,6 +3,7 @@ package io.github.mangi.eta.mean.shell
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -13,6 +14,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -29,12 +31,53 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.mean.library.label
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.BookCourseSchedule
+import top.yukonga.miuix.kmp.icon.symbol.Maintenance
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
+
+@Composable
+internal fun ManuscriptBar(desk: Desk, modifier: Modifier, history: () -> Unit) {
+    val colors = Ink.current
+    val doc = desk.paper
+    val heading = doc.title.ifBlank { doc.book.ifBlank { "文稿" } }
+    val status = when {
+        desk.failure -> "重试保存"
+        doc.text.isEmpty() -> "未落笔"
+        desk.savedRevision == doc.revision -> "已保存"
+        else -> "保存中"
+    }
+    val shape = RoundedCornerShape(15.dp)
+    Row(modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 8.dp)
+        .height(49.dp).clip(shape).background(colors.ink.copy(alpha = .022f).compositeOver(colors.paper))
+        .border(1.dp, colors.line, shape).testTag("mean_manuscript_bar"), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).fillMaxHeight().clickable(role = Role.Button, onClickLabel = "打开文稿", onClick = history)
+            .padding(start = 14.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Icon(painter = rememberSymbolPainter(MiuixIcons.Symbol.BookCourseSchedule), contentDescription = null,
+                modifier = Modifier.size(21.dp), tint = colors.ink)
+            Label(heading, size = 16, strong = true, lines = 1)
+        }
+        if (desk.failure) Action("重试保存") { desk.flush() }
+        else Column(Modifier.widthIn(max = 92.dp).padding(end = 4.dp).semantics { contentDescription = status },
+            horizontalAlignment = Alignment.End) {
+            Label("${doc.text.length} 字", size = 13, color = colors.muted, lines = 1)
+        }
+        Box(Modifier.size(48.dp).clip(RoundedCornerShape(13.dp)).clickable(role = Role.Button) {
+            desk.openPage(Page.APPEARANCE)
+        }, contentAlignment = Alignment.Center) {
+            Icon(painter = rememberSymbolPainter(MiuixIcons.Symbol.Maintenance), contentDescription = "写作设置",
+                modifier = Modifier.size(21.dp), tint = colors.ink)
+        }
+    }
+}
 
 /** Keep the centre line free. The four destinations are part of the paper drawer. */
 @Composable
 internal fun PaperTools(desk: Desk, history: () -> Unit) {
     val ink = Ink.current.ink
-    Row(Modifier.fillMaxWidth().padding(vertical = 13.dp)) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
         listOf("新纸", "文稿", "任务", "设置").forEachIndexed { i, label ->
             Column(Modifier.weight(1f).heightIn(min = 71.dp).clip(RoundedCornerShape(12.dp))
                 .clickable(role = Role.Button) {
@@ -42,7 +85,7 @@ internal fun PaperTools(desk: Desk, history: () -> Unit) {
                         0 -> desk.quickEntry(QuickEntry.WRITE)
                         1 -> history()
                         2 -> desk.quickEntry(QuickEntry.TASKS)
-                        else -> { desk.editor.hideKeyboard(); desk.page = Page.APPEARANCE }
+                        else -> desk.openPage(Page.APPEARANCE)
                     }
                 }.padding(vertical = 7.dp), horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterVertically)) {
@@ -85,11 +128,11 @@ internal fun PaperDrawer(desk: Desk, modifier: Modifier, question: MutableState<
     val colors = Ink.current
     val previous = desk.previous
     val empty = paper.text.isBlank() && paper.replies.isEmpty() && !desk.withAttachments
-    val title = if (empty) "新纸" else paper.label()
-    var more by remember(paper.id) { mutableStateOf(false) }
-    fun collapse() { more = false; desk.height = .43f }
+    val title = if (empty) "开始写作" else paper.label()
+    var more by androidx.compose.runtime.saveable.rememberSaveable(paper.id) { mutableStateOf(false) }
+    fun collapse() { more = false; desk.height = .56f }
     BackHandler(more && desk.pane == 1) { collapse() }
-    Column(modifier.testTag("mean_native_drawer").verticalScroll(rememberScrollState()).heightIn(min = 252.dp)
+    Column(modifier.testTag("mean_native_drawer").verticalScroll(rememberScrollState())
         .padding(bottom = 12.dp)) {
         Row(Modifier.fillMaxWidth().padding(start = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -115,12 +158,13 @@ internal fun PaperDrawer(desk: Desk, modifier: Modifier, question: MutableState<
                 }
             }
         }
-        Box(Modifier.padding(horizontal = 6.dp).padding(top = 16.dp).height(1.dp).fillMaxWidth().background(colors.line))
+        Box(Modifier.padding(horizontal = 6.dp).padding(top = 10.dp).height(1.dp).fillMaxWidth().background(colors.line))
         PaperTools(desk, history)
         if (more) {
             PaperLink("模型与陪伴") { desk.show(0, .94f) }
             PaperLink("本次参考范围") { desk.show(2, .94f) }
             PaperLink("添加资料与共读") { desk.show(3, .94f) }
+            PaperLink("伙伴与记忆") { desk.openPage(Page.PERSONALITY) }
             PaperLink(if (desk.options.quiet) "恢复陪伴" else "独写") {
                 desk.configure(desk.options.copy(quiet = !desk.options.quiet)); desk.closeSheet()
             }
@@ -128,7 +172,11 @@ internal fun PaperDrawer(desk: Desk, modifier: Modifier, question: MutableState<
                 if (desk.listening) { desk.resumeListeningMode(); desk.closeSheet() } else desk.listenOnly()
             }
         }
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(6.dp))
         AnswerPanel(desk, Modifier.fillMaxWidth().heightIn(max = 178.dp), question, compactHome = true)
+        if (!more) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Action("选择模型") { desk.show(0, .94f) }
+            Action("参考与共读") { desk.show(2, .94f) }
+        }
     }
 }

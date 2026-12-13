@@ -64,15 +64,23 @@ internal data class PaperOptions(
     val automaticSend: Boolean = false,
     val notificationAsked: Boolean = false,
     val webPanel: Boolean = false,
+    val markdownPairs: Boolean = true,
+    val paperHeader: Boolean = true,
 )
+
+internal data class ReferenceScope(val local: Boolean, val history: Boolean, val book: Boolean) {
+    constructor(p: PaperOptions) : this(p.contextLocal, p.contextHistory, p.contextBook)
+    fun applyTo(p: PaperOptions) = p.copy(contextLocal = local, contextHistory = history, contextBook = book)
+}
 
 internal data class Call(val paper: Paper, val decision: MindDecision, val question: String,
     val instruction: String = "", val chat: Boolean = false, val start: Int = -1, val end: Int = -1,
-    val deep: Boolean = false, val tools: Boolean = false, val once: Boolean = false)
+    val deep: Boolean = false, val tools: Boolean = false, val once: Boolean = false,
+    val referenceScope: ReferenceScope? = null, val fromComposer: Boolean = false)
 
 internal data class PromptLine(val start: Int, val symbol: String, val base: Paper,
     val waiting: Reply = Reply(anchor = start, waiting = true, reason = "等待你的指令"))
-internal data class Undo(val title: String, val action: () -> Unit)
+internal class Undo(val title: String, val action: () -> Unit, val button: String? = null)
 
 /** Serial application-scoped writer. A closing activity cannot cancel a committed edit. */
 private object JournalWriter {
@@ -97,6 +105,37 @@ internal class Desk(val app: Application) : AndroidViewModel(app) {
         private set
     var ready by mutableStateOf(false)
     var page by mutableStateOf(Page.WRITE)
+    private val parents = ArrayDeque<Page>()
+    var modelSettingsRequested by mutableStateOf(false)
+    var writingSettingsRequested by mutableStateOf("")
+    val questionDraft = mutableStateOf("")
+    val readingDraft = mutableStateOf("")
+    private var nextScope by mutableStateOf<ReferenceScope?>(null)
+    val questionOptions get() = nextScope?.applyTo(options) ?: options
+    fun updateQuestionOptions(p: PaperOptions) { nextScope = ReferenceScope(p) }
+    fun resetScope() { nextScope = null }
+
+    fun openPage(destination: Page) {
+        if (destination == page) return
+        editor.hideKeyboard()
+        if (page == Page.WRITE || destination == Page.WRITE) parents.clear()
+        if (destination != Page.WRITE) parents.addLast(page)
+        page = destination
+    }
+
+    fun openModelSettings() {
+        modelSettingsRequested = true
+        openPage(Page.APPEARANCE)
+    }
+
+    fun backToSource() {
+        if (page == Page.TASKS) taskId = null
+        if (page == Page.APPEARANCE) {
+            writingSettingsRequested = ""
+            modelSettingsRequested = false
+        }
+        page = parents.removeLastOrNull() ?: Page.WRITE
+    }
     var pane by mutableStateOf(1)
     var height by mutableStateOf(0f)
     var focused by mutableStateOf("")
@@ -182,6 +221,7 @@ internal class Desk(val app: Application) : AndroidViewModel(app) {
 
     fun configure(value: PaperOptions) {
         if (value.quiet && !options.quiet) {
+            nextScope = null
             debounce?.cancel()
             bookJob?.cancel()
             discardTransient(Departure.INK)
@@ -207,9 +247,12 @@ internal class Desk(val app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) { MeanTime.setOffline(app, value) }
     }
 
-    fun notice(text: String, action: () -> Unit = {}) { message = Undo(text, action) }
+    fun notice(text: String, action: (() -> Unit)? = null) {
+        message = if (action == null) Undo(text, {}) else Undo(text.substringBeforeLast(" · ", text), action,
+            text.substringAfterLast(" · ", "查看").removePrefix("点此"))
+    }
     fun show(which: Int = 1, fraction: Float = .55f) {
-        toolsHome = false
+        if (which == 1) toolsHome = false
         classicPanel = which != 1
         mobileRoute = if (which == 1 && focusChat) "chat" else "home"
         pane = which
@@ -218,11 +261,12 @@ internal class Desk(val app: Application) : AndroidViewModel(app) {
     }
 
     fun openTools() {
-        show(1, .43f)
+        show(1, .56f)
         toolsHome = quote == null && !focusChat
     }
 
     fun closeSheet() {
+        nextScope = null
         sheetCommand++
         height = 0f
         focusChat = false
@@ -271,6 +315,12 @@ internal class Desk(val app: Application) : AndroidViewModel(app) {
     }
 
     fun switch(to: Paper) {
+        questionDraft.value = ""
+        readingDraft.value = ""
+        nextScope = null
+        parents.clear()
+        writingSettingsRequested = ""
+        modelSettingsRequested = false
         savedRevision = if (to.text.isNotBlank() || to.replies.isNotEmpty()) to.revision else -1L
         quote = null
         listening = false
@@ -541,7 +591,7 @@ internal class Desk(val app: Application) : AndroidViewModel(app) {
         }
         listening = false
         toolsHome = false
-        request(Call(base, decision, query, action, chat, start, end, deep))
+        request(Call(base, decision, query, action, chat, start, end, deep, referenceScope = ReferenceScope(questionOptions)))
         return decision.id
     }
 
@@ -559,7 +609,7 @@ internal class Desk(val app: Application) : AndroidViewModel(app) {
             quote = Reply(question = paper.text.substring(from, to), start = from, end = to,
                 anchor = to, baseRevision = paper.revision, waiting = true)
             focusChat = true
-            show(1, .34f)
+            show(1, .48f)
             classicPanel = true
             return
         }

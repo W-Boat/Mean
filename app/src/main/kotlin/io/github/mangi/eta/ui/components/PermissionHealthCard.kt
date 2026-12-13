@@ -24,6 +24,7 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Close1
 import top.yukonga.miuix.kmp.icon.symbol.Error2
+import top.yukonga.miuix.kmp.icon.symbol.Info
 import top.yukonga.miuix.kmp.icon.symbol.Ok
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -34,7 +35,9 @@ fun PermissionHealthCard(
     onOpenPermissions: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val issueCount = state.items.count { it.status != PermissionStatusUi.Available }
+    val issueCount = state.items.count {
+        it.status != PermissionStatusUi.Available && it.status != PermissionStatusUi.SystemManaged
+    }
     Card(
         modifier = modifier
             .fillMaxWidth()
@@ -95,10 +98,17 @@ private fun PermissionStatusIcon(status: PermissionStatusUi) {
     val tint = when (status) {
         PermissionStatusUi.Available -> MiuixTheme.colorScheme.primary
         PermissionStatusUi.Warning -> MiuixTheme.colorScheme.primary
+        PermissionStatusUi.SystemManaged,
         PermissionStatusUi.Missing,
         PermissionStatusUi.Disabled -> MiuixTheme.colorScheme.onSurfaceVariantActions
     }
     when (status) {
+        PermissionStatusUi.SystemManaged -> Icon(
+            painter = rememberSymbolPainter(MiuixIcons.Symbol.Info),
+            contentDescription = null,
+            modifier = Modifier.size(16.dp),
+            tint = tint,
+        )
         PermissionStatusUi.Available -> Icon(
             painter = rememberSymbolPainter(MiuixIcons.Symbol.Ok),
             contentDescription = null,
@@ -127,4 +137,5 @@ private fun statusLabel(status: PermissionStatusUi): String = stringResource(whe
     PermissionStatusUi.Missing -> R.string.permission_status_missing
     PermissionStatusUi.Warning -> R.string.permission_status_warning
     PermissionStatusUi.Disabled -> R.string.permission_status_disabled
+    PermissionStatusUi.SystemManaged -> R.string.page_not_checked_yet_039989
 })

@@ -77,8 +77,9 @@ internal class MarkdownStyle(
 internal fun rememberMarkdownStyle(tone: MarkdownTone): MarkdownStyle {
     val colors = MiuixTheme.colorScheme
     val textStyles = MiuixTheme.textStyles
-    return remember(tone, colors, textStyles) {
-        val answer = tone == MarkdownTone.Answer
+    val answer = tone == MarkdownTone.Answer
+    val bodyStyle = if (answer) textStyles.body1 else textStyles.body2
+    return remember(tone, colors.primary, colors.onSurface, colors.surface, colors.surfaceContainer, bodyStyle) {
         val isDark = colors.surface.luminance() < 0.5f
         // 统一将 onSurface 归一为纯墨色基色后再按层级分配浓度，确保细线、引用与正文视觉重量稳定。
         val ink = colors.onSurface.copy(alpha = 1f)
@@ -107,7 +108,7 @@ internal fun rememberMarkdownStyle(tone: MarkdownTone): MarkdownStyle {
         } else {
             ink.copy(alpha = if (isDark) 0.44f else 0.40f)
         }
-        val body = (if (answer) textStyles.body1 else textStyles.body2).copy(
+        val body = bodyStyle.copy(
             fontSize = if (answer) 16.sp else 13.5.sp,
             lineHeight = if (answer) ANSWER_LINE_HEIGHT_SP.sp else THINKING_LINE_HEIGHT_SP.sp,
             letterSpacing = if (answer) 0.1.sp else 0.sp,

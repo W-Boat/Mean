@@ -81,14 +81,14 @@ class MeanActivity : ComponentActivity() {
         }
         MeanTime.consumeTarget(event)?.let {
             desk.taskId = it
-            desk.page = Page.TASKS
+            desk.openPage(Page.TASKS)
             return
         }
         if (event.action == Intent.ACTION_SEND || event.action == Intent.ACTION_SEND_MULTIPLE) {
             val share = runCatching { MainActivityLaunchRequests().accept(event).sharedContent }.getOrNull()
             if (share == null) { desk.notice("未能读取分享内容"); return }
             if (desk.page == Page.LIBRARY) desk.switch(Paper())
-            desk.page = Page.WRITE
+            desk.openPage(Page.WRITE)
             if (desk.paper.text.isBlank() && desk.paper.replies.isEmpty() && !desk.withAttachments) desk.attach(share)
             else desk.incoming = share
         }
@@ -96,11 +96,10 @@ class MeanActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        // A repeated launcher tap resumes the manuscript and leaves a pending share intact.
+        if (intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_LAUNCHER)) return
         setIntent(intent)
-        if (intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_LAUNCHER)) {
-            inbound = null
-            desk.quickEntry(QuickEntry.WRITE)
-        } else inbound = intent
+        inbound = intent
     }
 
     override fun onStart() {

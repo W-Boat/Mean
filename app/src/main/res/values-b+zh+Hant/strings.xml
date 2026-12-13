@@ -170,7 +170,7 @@
   <string name="appearance_palette_fidelity">保真（Fidelity）</string>
   <string name="appearance_palette_content">內容（Content）</string>
   <string name="appearance_palette_cmf">質感工藝（CMF）</string>
-  <string name="appearance_accent_color">強調色</string>
+  <string name="appearance_accent_color">取色基準</string>
   <string name="appearance_accent_system">系統取色</string>
   <string name="appearance_accent_blue">藍色</string>
   <string name="appearance_accent_purple">紫色</string>

@@ -6,12 +6,18 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import io.github.mangi.eta.mean.files.prefixSafely
 import io.github.mangi.eta.ui.markdown.MarkdownTone
 import io.github.mangi.eta.ui.markdown.StaticMarkdown
 import kotlinx.serialization.Serializable
@@ -124,58 +130,75 @@ internal fun AnswerBody(id: String, text: String, streaming: Boolean, motion: Bo
 
 @Composable
 private fun StandardCard(id: String, card: ResponseCard, insert: (String) -> Unit) {
-        val colors = Ink.current
-        var entries by rememberSaveable(id) { mutableStateOf<List<String>>(List(card.rows.size) { "" }) }
-        var marked by rememberSaveable(id) { mutableStateOf<List<Int>>(emptyList()) }
-        Column(Modifier.fillMaxWidth().padding(vertical = 14.dp).background(colors.paper, RoundedCornerShape(16.dp))
-            .padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Label(card.title, size = 18, strong = true)
-            when (card.kind) {
-                "table" -> Column(Modifier.horizontalScroll(rememberScrollState())) {
+    val colors = Ink.current
+    // A form may contain private text. Only explicit insertion persists those answers.
+    val entries = remember(id, card) { mutableStateMapOf<Int, String>() }
+    var marked by rememberSaveable(id) { mutableStateOf(0L) } // The decoder accepts up to 48 rows.
+    fun checked(index: Int) = (marked and (1L shl index)) != 0L
+    Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (card.title.isNotBlank()) Label(card.title, Modifier.semantics { heading() }, size = 17, strong = true)
+        when (card.kind) {
+            "table" -> {
+                val columns = card.rows.maxOf { it.size }
+                val width = if (columns > 2) Modifier.horizontalScroll(rememberScrollState()) else Modifier.fillMaxWidth()
+                Column(width) {
                     card.rows.forEachIndexed { at, cells ->
-                        Row { cells.forEach { Label(it, Modifier.width(142.dp).padding(7.dp), strong = at == 0) } }
+                        Row {
+                            repeat(columns) { column ->
+                                val cell = if (columns > 2) Modifier.width(142.dp) else Modifier.weight(1f)
+                                Label(cells.getOrNull(column).orEmpty(), cell.padding(7.dp), size = 14, strong = at == 0)
+                            }
+                        }
+                        val rule = if (columns > 2) Modifier.width((142 * columns).dp) else Modifier.fillMaxWidth()
+                        Spacer(rule.height(1.dp).background(colors.line))
                     }
-                }
-                "chart" -> {
-                    val values = card.rows.map { it.getOrNull(1)?.toFloatOrNull()?.takeIf { n -> n.isFinite() } ?: 0f }
-                    val max = values.maxOf { kotlin.math.abs(it) }.coerceAtLeast(.0001f)
-                    card.rows.forEachIndexed { i, cells ->
-                        Label(cells.joinToString("   "), size = 14)
-                        Box(Modifier.fillMaxWidth(kotlin.math.abs(values[i]) / max).height(5.dp)
-                            .background(colors.accent, RoundedCornerShape(4.dp)))
-                    }
-                }
-                "form" -> card.rows.forEachIndexed { i, cells ->
-                    Label(cells.first())
-                    Entry(entries[i], cells.getOrNull(1).orEmpty(), Modifier.fillMaxWidth()) { value ->
-                        entries = ArrayList(entries).apply { set(i, value.take(1024)) }
-                    }
-                }
-                "choices" -> card.rows.forEach { cells ->
-                    Action(cells.joinToString("\n"), chosen = true) { insert(cells.last()) }
-                }
-                "schedule", "list" -> card.rows.forEachIndexed { i, cells ->
-                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable {
-                        marked = ArrayList(marked).apply { if (!remove(i)) add(i) }
-                    }, verticalAlignment = Alignment.CenterVertically) {
-                        Label(if (i in marked) "✓  " else "○  ", color = colors.accent)
-                        Label(cells.joinToString(" · "))
-                    }
-                }
-                else -> card.rows.forEach { cells ->
-                    Label(cells.first(), size = if (card.kind == "weather") 22 else 16, color = colors.accent)
-                    Label(cells.drop(1).joinToString(if (card.kind == "relations") " → " else " · "))
                 }
             }
-            Action("将卡片内容插入正文", chosen = true) {
-                val content = card.rows.mapIndexed { i, cells ->
-                    when (card.kind) {
-                        "form" -> cells.first() + "  " + entries[i].orEmpty()
-                        "schedule", "list" -> (if (i in marked) "- [x] " else "- [ ] ") + cells.joinToString(" · ")
-                        else -> cells.joinToString(" · ")
-                    }
+            "chart" -> {
+                val values = remember(card) { card.rows.map { it.getOrNull(1)?.toFloatOrNull()?.takeIf { n -> n.isFinite() } ?: 0f } }
+                val max = values.maxOf { kotlin.math.abs(it) }.coerceAtLeast(.0001f)
+                card.rows.forEachIndexed { i, cells ->
+                    Label(cells.joinToString("   "), size = 14)
+                    Box(Modifier.fillMaxWidth(kotlin.math.abs(values[i]) / max).height(5.dp)
+                        .background(colors.accent, RoundedCornerShape(4.dp)))
                 }
-                insert((listOf(card.title) + content).joinToString("\n"))
+            }
+            "form" -> card.rows.forEachIndexed { i, cells ->
+                Label(cells.first())
+                Entry(entries[i].orEmpty(), cells.getOrNull(1) ?: cells.first(), Modifier.fillMaxWidth()) { value ->
+                    entries[i] = value.prefixSafely(1024)
+                }
+            }
+            "choices" -> card.rows.forEach { cells ->
+                Column(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
+                    .background(colors.field).clickable(role = Role.Button, onClickLabel = "将这一项写进正文") { insert(cells.last()) }
+                    .padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (cells.size > 1) Label(cells.dropLast(1).joinToString("\n"), size = 13, color = colors.muted)
+                    Label(cells.last(), color = colors.accent)
+                }
+            }
+            "schedule", "list" -> card.rows.forEachIndexed { i, cells ->
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
+                    .toggleable(checked(i), role = Role.Checkbox) { marked = marked xor (1L shl i) }
+                    .padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Label(if (checked(i)) "✓" else "○", Modifier.width(28.dp), color = colors.accent)
+                    Label(cells.joinToString(" · "), Modifier.weight(1f), color = if (checked(i)) colors.muted else colors.ink)
+                }
+            }
+            else -> card.rows.forEach { cells ->
+                Label(cells.first(), size = if (card.kind == "weather") 22 else 16, color = colors.accent)
+                if (cells.size > 1) Label(cells.drop(1).joinToString(if (card.kind == "relations") " → " else " · "))
             }
         }
+        Action(if (card.kind == "choices") "全部写进正文" else "写进正文", chosen = true) {
+            val content = card.rows.mapIndexed { i, cells ->
+                when (card.kind) {
+                    "form" -> cells.first() + "  " + entries[i].orEmpty()
+                    "schedule", "list" -> (if (checked(i)) "- [x] " else "- [ ] ") + cells.joinToString(" · ")
+                    else -> cells.joinToString(" · ")
+                }
+            }
+            insert((listOf(card.title) + content).joinToString("\n").trimStart('\n'))
+        }
+    }
 }

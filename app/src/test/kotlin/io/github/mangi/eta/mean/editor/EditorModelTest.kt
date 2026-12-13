@@ -58,6 +58,56 @@ class EditorModelTest {
         assertFalse(WritingRules.pairedAt("故事《》", 4))
     }
 
+    @Test fun markdownPairsRespectAllThreeSwitchesAndSelectionOnlyCharacters() {
+        val style = PaperStyle()
+        for (mark in "*_`$") {
+            assertEquals("$mark$mark", complete("$mark"))
+            assertTrue(WritingRules.pairedAt("$mark$mark", 1))
+            for (off in listOf(style.copy(autoPairs = false), style.copy(markdown = false), style.copy(markdownPairs = false))) {
+                assertEquals("$mark", complete("$mark", style = off))
+                assertFalse(WritingRules.pairedAt("$mark$mark", 1, off))
+                assertNull(WritingRules.wrapSelection("选", Caret(0, 1), mark, off))
+            }
+        }
+        assertEquals("（）", complete("（", style = style.copy(markdownPairs = false)))
+        val text = "前文🪶后"
+        for (mark in "~=^") {
+            assertEquals("$mark", complete("$mark"))
+            val wrap = requireNotNull(WritingRules.wrapSelection(text, Caret(4, 1), mark, style))
+            assertEquals("前${mark}文🪶${mark}后", wrap.applyTo(text))
+            assertEquals(Caret(5, 2), wrap.to)
+            assertEquals(text, wrap.inverse().applyTo(wrap.applyTo(text)))
+        }
+    }
+
+    @Test fun pairingHonorsEscapesContractionsCodeAndExistingText() {
+        for (literal in listOf("\\*", "\\'", "\\（", "don'", "snake_", "`a*", "```kt\nx_", "```\n[")) {
+            assertEquals(literal, complete(literal))
+        }
+        assertEquals("\\\\**", complete("\\\\*"))
+        assertEquals("''", complete("'"))
+        assertEquals("`x` **", complete("`x` *"))
+        assertEquals("*词", complete("*词", 1))
+        assertEquals("****", complete("***", 2))
+        assertEquals("**词**", complete("**词***", 5))
+        assertFalse(WritingRules.pairedAt("\\()", 2))
+        assertNull(WritingRules.wrapSelection("`code`", Caret(1, 5), '*', PaperStyle()))
+    }
+
+    @Test fun authorCaretRetargetsAfterRestAndSettlesWithinOneShortStep() {
+        val light = CursorLight()
+        assertFalse(light.follow(0f, 25f, 20f, 100))
+        assertTrue(light.follow(20f, 25f, 20f, 4500))
+        val first = light.x
+        assertTrue(first in 0f..19f)
+        assertTrue(light.follow(40f, 25f, 20f, 4516))
+        assertTrue(light.x in first..40f)
+        assertFalse(light.follow(40f, 25f, 20f, 4612))
+        assertEquals(40f, light.x, 0f)
+        assertFalse(light.follow(0f, 52f, 20f, 4628))
+        assertEquals(0f, light.x, 0f)
+    }
+
     @Test fun listContinuationIsContextualAndAnEmptyBulletExits() {
         assertEquals("- [x] 好了\n- [ ] ", complete("- [x] 好了\n"))
         assertEquals("9. 好了\n10. ", complete("9. 好了\n"))

@@ -772,7 +772,7 @@ private fun WeekdaySelectorRow(
                     text = label,
                     fontSize = 13.sp,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (selected) androidx.compose.ui.graphics.Color.White else inactiveFg,
+                    color = if (selected) MiuixTheme.colorScheme.onPrimary else inactiveFg,
                 )
             }
         }
@@ -822,7 +822,7 @@ private fun <T> QuickOptionPillsRow(
                         text = label,
                         fontSize = 13.sp,
                         fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
-                        color = if (isSelected) androidx.compose.ui.graphics.Color.White else inactiveFg,
+                        color = if (isSelected) MiuixTheme.colorScheme.onPrimary else inactiveFg,
                     )
                 }
             }

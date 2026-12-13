@@ -43,6 +43,7 @@ internal data class PaperStyle(
     val privateTyping: Boolean = false,
     val hideShortcuts: Boolean = false,
     val partner: Int = 0xff356761.toInt(),
+    val markdownPairs: Boolean = true,
 )
 
 internal data class Caret(val start: Int, val end: Int = start) {
@@ -112,8 +113,55 @@ internal fun CharSequence.lineLimit(at: Int): Int = indexOf('\n', at.coerceIn(0,
 internal object WritingRules {
     private val pairs = mapOf(
         '(' to ')', '[' to ']', '{' to '}', '（' to '）', '【' to '】', '“' to '”', '‘' to '’',
-        '《' to '》', '〈' to '〉', '「' to '」', '『' to '』', '"' to '"', '〔' to '〕', '〖' to '〗', '［' to '］',
+        '《' to '》', '〈' to '〉', '「' to '」', '『' to '』', '"' to '"', '\'' to '\'',
+        '〔' to '〕', '〖' to '〗', '［' to '］', '｛' to '｝', '〘' to '〙', '〚' to '〛',
     )
+    private const val markdownMarks = "*_`$"
+    private const val selectionOnly = "~=^"
+    private val PaperStyle.pairMarkdown get() = autoPairs && markdown && markdownPairs
+
+    private fun escaped(text: CharSequence, index: Int): Boolean {
+        var offset = index
+        while (offset > 0 && text[offset - 1] == '\\') offset--
+        return (index - offset) % 2 != 0
+    }
+
+    /** Do not infer markdown syntax inside a code span, including a half-written one. */
+    private fun inCode(text: CharSequence, offset: Int): Boolean {
+        val start = text.lineBegin(offset)
+        if (insideFence(text, start)) return true
+        var at = start
+        var delimiter = 0
+        while (at < offset) {
+            if (text[at] != '`' || escaped(text, at)) { at++; continue }
+            val first = at
+            while (at < offset && text[at] == '`') at++
+            val width = at - first
+            if (delimiter == 0) delimiter = width else if (delimiter == width) delimiter = 0
+        }
+        return delimiter != 0
+    }
+
+    private fun endsOpenRun(text: String, start: Int, mark: Char): Boolean {
+        val begin = text.lineBegin(start)
+        var runs = 0
+        var at = begin
+        while (at < start) {
+            if (text[at] != mark || escaped(text, at)) { at++; continue }
+            runs++
+            while (at < start && text[at] == mark) at++
+        }
+        return runs % 2 == 1
+    }
+
+    /** A wrapping edit preserves selection direction so a second '*' can make the same range bold. */
+    fun wrapSelection(source: String, caret: Caret, char: Char, style: PaperStyle): Splice? {
+        if (!style.autoPairs || caret.left == caret.right || caret.left < 0 || caret.right > source.length) return null
+        val close = pairs[char] ?: if (style.pairMarkdown && (char in markdownMarks || char in selectionOnly)) char else return null
+        if (escaped(source, caret.left) || style.markdown && inCode(source, caret.left)) return null
+        val body = source.substring(caret.left, caret.right)
+        return Splice(caret.left, body, "$char$body$close", caret, Caret(caret.start + 1, caret.end + 1))
+    }
     private val bullet = Regex("^(\\s*)([-+*] |[0-9]{1,8}[.)] |> )(\\[[xX ]\\] )?(.*)$")
     val heading = Regex("^(#{1,6})[ \\t]+")
 
@@ -131,12 +179,12 @@ internal object WritingRules {
                 val close = text[boundary]
                 val open = pairs.entries.first { it.value == close }.key
                 val index = text.lastIndexOf(open, left - 1)
-                if (index < start || index >= left - 1 || text.getOrNull(index - 1) == '\\') break
+                if (index < start || index >= left - 1 || escaped(text, index)) break
                 if (open != close && text.lastIndexOf(close, left - 1) > index) break
                 left = index
                 boundary++
             }
-            if (boundary > at && !insideFence(text, start) && text.indexOf('`', start).let { it < 0 || it > at }) {
+            if (boundary > at && !inCode(text, at - 1)) {
                 val indent = text.substring(start, at - 1).takeWhile { it == ' ' || it == '\t' }
                 val quotes = text.substring(at, boundary)
                 return Splice(at - 1, "\n$quotes", "$quotes\n$indent", caret, Caret(boundary + indent.length))
@@ -161,18 +209,60 @@ internal object WritingRules {
             if (indent.isNotEmpty() && indent != previous) return extra(indent, indent.length)
         }
         if (!style.autoPairs) return null
-        if (char in pairs.values && text.getOrNull(at) == char) return Splice(at, "$char", "", caret, caret)
-        if (style.markdown && char == '`' && at >= 3 && text.regionMatches(at - 3, "```", 0, 3) &&
+        val extended = style.pairMarkdown && char in markdownMarks
+        if (!extended && char !in pairs && char !in pairs.values) return null
+        if (escaped(text, at - 1)) return null
+        val next = text.getOrNull(at)
+        val previous = text.getOrNull(at - 2)
+        if (extended && char == '`' && at >= 3 && text.regionMatches(at - 3, "```", 0, 3) &&
             text.lineBegin(at) == at - 3 && text.lineLimit(at) == at && !insideFence(text, at - 3)) {
             return extra("```")
         }
-        val close = pairs[char] ?: return null
-        if (text.getOrNull(at)?.isLetterOrDigit() == true || text.getOrNull(at) == close) return null
-        if (char == '"' && text.getOrNull(at - 2)?.isLetterOrDigit() == true) return null
+        if (style.markdown && char != '`' && inCode(text, at - 1)) return null
+        if (char == '`' && insideFence(text, text.lineBegin(at - 1))) return null
+        if (next == char && (extended || char in pairs.values)) {
+            // *|* becomes **|**. Do not expand the second closer when exiting **word**.
+            if (char in "*_" && previous == char && !escaped(text, at - 2) &&
+                text.getOrNull(at - 3) != char && text.getOrNull(at + 1) != char &&
+                !endsOpenRun(text, at - 2, char)) {
+                return extra(char.toString())
+            }
+            return Splice(at, "$char", "", caret, caret)
+        }
+        val close = if (extended) char else pairs[char] ?: return null
+        if (next?.isLetterOrDigit() == true || next == close) return null
+        if (char in "\"'_" && previous?.isLetterOrDigit() == true && previous.code < 128) return null
+        if (char in "*_$" && endsOpenRun(text, at - 1, char)) return null
+        if (char == '`' && inCode(text, at - 1)) return null
         return extra(close.toString())
     }
 
-    fun pairedAt(source: CharSequence, at: Int): Boolean = at in 1 until source.length && pairs[source[at - 1]] == source[at]
+    fun pairedAt(source: CharSequence, at: Int, style: PaperStyle = PaperStyle()): Boolean {
+        if (!style.autoPairs || at !in 1 until source.length || escaped(source, at - 1)) return false
+        val open = source[at - 1]
+        if (pairs[open] != source[at] && !(style.pairMarkdown && open in markdownMarks && open == source[at])) return false
+        return !style.markdown || !inCode(source, at - 1)
+    }
+
+    /** Only pairs created by this editor get an active range. No spans enter the source or the clipboard. */
+    data class PairRange(val left: Int, val right: Int, val open: Char, val close: Char, val width: Int = 1) {
+        fun edited(op: Splice): PairRange? {
+            if (op.start < left || op.start + op.removed.length > right) return null
+            return copy(right = right + op.inserted.length - op.removed.length)
+        }
+    }
+
+    fun newPair(source: String, oldLength: Int, from: Caret, to: Caret): PairRange? {
+        val width = to.left - from.left
+        if (width !in 1..3 || source.length - oldLength != width * 2 || to.right - from.right != width) return null
+        val open = source.getOrNull(to.left - 1) ?: return null
+        val close = source.getOrNull(to.right) ?: return null
+        if (pairs[open] != close && !(open == close && (open in markdownMarks || open in selectionOnly))) return null
+        if (width > 1 && (open !in "*_`~=^$" || (1..width).any {
+                source.getOrNull(to.left - it) != open || source.getOrNull(to.right + it - 1) != close
+            })) return null
+        return PairRange(to.left, to.right, open, close, width)
+    }
 
     fun insideFence(text: CharSequence, at: Int): Boolean {
         var inside = false

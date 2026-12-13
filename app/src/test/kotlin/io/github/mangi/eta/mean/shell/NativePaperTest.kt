@@ -22,6 +22,7 @@ class NativePaperTest {
         val prefs = Json.decodeFromString<PaperOptions>("{}")
         assertEquals(1, prefs.theme)
         assertTrue(prefs.serif)
+        assertTrue(prefs.markdownPairs && prefs.paperHeader)
         assertFalse(prefs.webPanel)
         assertFalse(prefs.automaticSend)
         assertTrue(Json.decodeFromString<PaperOptions>("""{"webPanel":true}""").webPanel)
@@ -48,6 +49,26 @@ class NativePaperTest {
             assertTrue(heights.all { it.isFinite() && it in 0f..small.toFloat() })
             assertTrue(heights.zipWithNext().all { (a, b) -> a <= b })
         }
+    }
+
+    @Test fun theDeckHasThreeSeatsAndItsReferenceDetailNeverBecomesAFourthCard() {
+        assertEquals(listOf(0, 1, 2, 2), (0..3).map(::cardIndex))
+        assertEquals(3, landingPane(2, 3))
+        assertEquals(1, landingPane(1, 3))
+        assertEquals(2, landingPane(2, 1))
+        for (page in 0..2) assertEquals(cardDistance(page, 1, .5f), cardDistance(page, 2, -.5f), .0001f)
+        val stops = PaperStops(764.dp, 48.dp)
+        assertEquals(.56f, stops.release(0f, 42.dp, 0f), 0f)
+        assertEquals(.94f, stops.release(.56f, 16.dp, -920f), 0f)
+        assertEquals(.56f, stops.release(.94f, (-60).dp, 160f), 0f)
+        assertEquals(0f, stops.release(.56f, (-90).dp, 20f), 0f)
+        assertEquals(.56f, stops.release(.56f, 2.dp, -900f), 0f)
+    }
+
+    @Test fun aQuestionCanOverrideSourcesButNeverPrivacyOrConsent() {
+        val defaults = PaperOptions(quiet = true, contextLocal = false, contextBook = false)
+        val scope = ReferenceScope(PaperOptions(contextHistory = false, automaticSend = true))
+        assertEquals(defaults.copy(contextLocal = true, contextBook = true, contextHistory = false), scope.applyTo(defaults))
     }
 
     @Test fun typingFoldsTheAnswerWithoutAcceptingItOrLosingLateText() {

@@ -170,7 +170,7 @@
   <string name="appearance_palette_fidelity">Fidelity (Fidelity)</string>
   <string name="appearance_palette_content">Content (Content)</string>
   <string name="appearance_palette_cmf">CMF</string>
-  <string name="appearance_accent_color">Accent Color</string>
+  <string name="appearance_accent_color">Palette Seed</string>
   <string name="appearance_accent_system">System color</string>
   <string name="appearance_accent_blue">Blue</string>
   <string name="appearance_accent_purple">Purple</string>

@@ -41,9 +41,18 @@ internal fun Desk.request(call: Call) {
         return
     }
     discardTransient()
+    // Snapshot before the first suspension. A second question must never change this one's sources.
+    val scope = call.referenceScope?.applyTo(options) ?: options
+    if (d.explicit && call.referenceScope != null) resetScope()
+    if (call.fromComposer) {
+        questionDraft.value = ""
+        quote = null
+        show(1, .56f)
+        classicPanel = true
+    }
     val suggestion = d.action == MindAction.SUGGEST
     val replyingTo = if (call.instruction == CONTINUE_DISCUSSION && call.start < 0 && !call.chat &&
-        !call.once && !call.paper.privateEdits && options.contextHistory) active?.id.orEmpty() else ""
+        !call.once && !call.paper.privateEdits && scope.contextHistory) active?.id.orEmpty() else ""
     val frame = Reply(id = d.id, decisionId = d.id, question = call.question, instruction = call.instruction,
         anchor = call.paper.selection, baseRevision = call.paper.revision, start = call.start, end = call.end,
         blockId = call.paper.blocks.find { call.paper.selection in it.start..it.end }?.id.orEmpty(),
@@ -69,7 +78,7 @@ internal fun Desk.request(call: Call) {
                     }
                     MindIntent.RECALL -> if (listOf("写过", "文稿", "上个月", "日记", "笔记", "以前写").any(call.question::contains)) {
                         echoes = withContext(Dispatchers.IO) { library.recall(call.question).filterNot { it.id == call.paper.id }.take(20) }
-                        if (echoes.isNotEmpty()) page = Page.ECHOES
+                        if (echoes.isNotEmpty() && page == Page.WRITE) openPage(Page.ECHOES)
                         if (echoes.isEmpty()) "没有找到相符的旧稿。" else "找到 ${echoes.size} 篇旧稿。"
                     } else mind.localReply(d)
                     MindIntent.CHAPTER -> {
@@ -114,7 +123,6 @@ internal fun Desk.request(call: Call) {
                 if (d.explicit || d.intent == MindIntent.FILE) completeLocal(d.id, reason) else dropAuto(d.id)
                 return@launch
             }
-            val scope = options
             val book = if (!limited && source.book.isNotBlank() && scope.contextBook && !call.chat) {
                 withContext(Dispatchers.IO) { library.bookContext(source, query = call.question) }
             } else ""

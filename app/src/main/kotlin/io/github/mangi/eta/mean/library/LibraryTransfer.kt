@@ -4,11 +4,12 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
@@ -29,7 +30,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.github.mangi.eta.ui.components.ScaffoldPage
+import io.github.mangi.eta.mean.shell.Ink
+import io.github.mangi.eta.ui.components.PreferenceGroupItem
 import java.time.LocalDate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -57,6 +59,7 @@ internal fun LibraryTransfer(
     var importType by rememberSaveable { mutableStateOf(ImportType.MEAN) }
     var preview by remember { mutableStateOf<ImportPreview?>(null) }
     var committing by remember { mutableStateOf(false) }
+    var backup by remember { mutableStateOf(false) }
     DisposableEffect(Unit) {
         onDispose {
             val pending = preview
@@ -67,8 +70,13 @@ internal fun LibraryTransfer(
     }
     fun transfer(uri: Uri, importing: Boolean) {
         if (active != null) return
-        val secret = pass.toCharArray()
         val formatIn = importType
+        val encrypted = !importing || formatIn == ImportType.MEAN
+        if (encrypted && pass.length < 8) {
+            status = "请重新输入备份口令，再选择文件。"
+            return
+        }
+        val secret = if (encrypted) pass.toCharArray() else charArrayOf()
         pass = ""
         status = if (importing) "正在核对文件…" else "正在导出…"
         active = scope.launch {
@@ -87,7 +95,7 @@ internal fun LibraryTransfer(
                 pending = null
                 status = if (importing) "" else "已导出。"
             } catch (_: CancellationException) {
-                status = "已取消。请丢弃未写完的导出文件。"
+                status = if (importing) "已取消导入。" else "已取消。请丢弃未写完的导出文件。"
             } catch (_: Exception) {
                 status = if (importing) "未能读取，请核对口令、格式、文件完整性和可用空间。" else "未完成导出，请检查可用空间和文件权限。"
             } finally {
@@ -103,18 +111,34 @@ internal fun LibraryTransfer(
     val openFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
         if (it != null) transfer(it, true)
     }
+    fun selectFile(type: ImportType) {
+        importType = type
+        status = ""
+        runCatching { openFile.launch(arrayOf("*/*")) }
+            .onFailure { status = "无法打开文件选择器，请检查系统文件管理器。" }
+    }
     fun leave() {
         if (committing) return
-        if (active != null) active?.cancel() else onBack()
+        val staged = preview
+        when {
+            active != null -> active?.cancel()
+            staged != null -> {
+                preview = null
+                kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch { staged.discard() }
+            }
+            backup -> { backup = false; pass = ""; status = "" }
+            else -> onBack()
+        }
     }
     BackHandler { leave() }
-    ScaffoldPage(title = "存取", onBack = ::leave, modifier = modifier.imePadding(), compactTitle = true) {
-        item {
-            if (status.isNotBlank()) LibraryNote(status)
-            val staged = preview
+    val staged = preview
+    val title = when { staged != null -> "确认导入"; backup -> "加密备份"; else -> "导入与备份" }
+    CollectionPage(title = title, onBack = ::leave, modifier = modifier) {
+        item(key = "transfer", contentType = "transfer") {
+            if (status.isNotBlank()) CollectionStatus(status)
             when {
                 active != null -> if (!committing) LibraryRow { LibraryAction("取消") { active?.cancel() } }
-                staged != null -> {
+                staged != null -> PreferenceGroupItem(true, true) {
                     LibraryNote("${staged.count} 篇文稿 · ${staged.attachments} 份附件 · ${staged.conflicts} 篇同编号")
                     LibraryNote("已有编号的整篇文稿及附件会跳过，包括回收站中的内容。恢复的附件默认不选中。")
                     LibraryRow {
@@ -138,40 +162,61 @@ internal fun LibraryTransfer(
                         }
                     }
                 }
-                else -> {
-                    LibraryRow { LibraryAction("导出当前文稿", true, onExport) }
-                    LibraryNote("可在纸页中多选并调整顺序，或在作品中导出当前故事线的全部章节。")
-                    LibraryNote("导入 Markdown、TXT 或 Eta 备份中的会话文字，最大 12 MiB。原凭据、任务与工具记录不会迁入，新导入的文稿默认关闭学习。")
-                    LibraryRow {
-                        LibraryAction("导入文字") { importType = ImportType.MARKDOWN; openFile.launch(arrayOf("*/*")) }
-                        LibraryAction("导入 Eta 会话") { importType = ImportType.ETA; openFile.launch(arrayOf("*/*")) }
+                !backup -> {
+                    CollectionHeading("导出")
+                    PreferenceGroupItem(true, true) {
+                        CollectionLink("导出当前文稿", "保存为文档、电子书或长图", onExport)
                     }
-                    LibraryNote("文稿库加密备份")
-                    LibraryNote("含正文、历史、作品、回答、回收站与附件。凭据、定时任务和独立人格记忆不在备份内。单篇含历史最多 32 MiB，每份附件原件最多 96 MiB。")
-                    LibraryNote("请输入至少 8 位独立口令。忘记口令后无法恢复。")
+                    CollectionHeading("导入")
+                    PreferenceGroupItem(true, true) {
+                        CollectionLink("导入文字", "Markdown 或 TXT，最大 12 MiB") { selectFile(ImportType.MARKDOWN) }
+                        CollectionLink("导入 Eta 会话", "仅读取备份中的会话文字，最大 12 MiB") { selectFile(ImportType.ETA) }
+                        LibraryNote("新导入的文字默认关闭学习。凭据、任务和工具记录不会迁入。")
+                    }
+                    CollectionHeading("文稿库")
+                    PreferenceGroupItem(true, true) {
+                        CollectionLink("加密备份与恢复", "包含文稿、版本、作品、回答、回收站和附件") {
+                            status = ""
+                            backup = true
+                        }
+                    }
+                }
+                else -> {
+                    CollectionHeading("备份口令")
+                    PreferenceGroupItem(true, true) {
+                    LibraryNote("导出时设置至少 8 位独立口令，恢复时输入原口令。忘记口令将无法恢复。")
                     val colors = MiuixTheme.colorScheme
                     BasicTextField(
-                        value = pass, onValueChange = { pass = it }, singleLine = true,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics { contentDescription = "备份口令" },
+                        value = pass, onValueChange = { pass = it; status = "" }, singleLine = true,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+                            .background(Ink.current.field, RoundedCornerShape(12.dp))
+                            .heightIn(min = 48.dp).semantics { contentDescription = "备份口令" },
                         textStyle = TextStyle(color = colors.onSurface, fontSize = 18.sp),
                         cursorBrush = SolidColor(colors.primary), visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                         decorationBox = { inner ->
-                            Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
-                                if (pass.isEmpty()) Text("备份口令")
+                            Box(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                                if (pass.isEmpty()) Text("输入口令", color = Ink.current.muted)
                                 inner()
                             }
                         },
                     )
                     LibraryRow {
                         LibraryAction("加密导出", pass.length >= 8) {
-                            if (pass.length >= 8) saveBackup.launch("Mean-${LocalDate.now()}.mean")
+                            if (pass.length >= 8) runCatching { saveBackup.launch("Mean-${LocalDate.now()}.mean") }
+                                .onFailure { status = "无法选择保存位置，请检查系统文件管理器。" }
                             else status = "口令至少需要 8 位。"
                         }
                         LibraryAction("恢复备份") {
-                            if (pass.length >= 8) { importType = ImportType.MEAN; openFile.launch(arrayOf("*/*")) }
+                            if (pass.length >= 8) selectFile(ImportType.MEAN)
                             else status = "请输入原备份口令。"
                         }
+                    }
+                    }
+                    CollectionHeading("备份范围")
+                    PreferenceGroupItem(true, true) {
+                        LibraryNote("包含正文、历史、作品、回答、回收站和附件。凭据、定时任务和独立人格记忆不会备份。")
+                        LibraryNote("每篇文稿连同历史最多 32 MiB，每份附件原件最多 96 MiB。")
                     }
                 }
             }

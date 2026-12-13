@@ -39,7 +39,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -87,7 +86,6 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 private const val MIN_DENSITY_PERCENT = (MIN_APPEARANCE_DENSITY_SCALE * 100f)
 private const val MAX_DENSITY_PERCENT = (MAX_APPEARANCE_DENSITY_SCALE * 100f)
 private val DENSITY_KEY_POINTS = listOf(80f, 90f, 100f, 110f)
-private val DEFAULT_ILLUSTRATION_GRADIENT = listOf(Color(0xFF406EFF), Color(0xFF55B9FA))
 private val PREVIEW_WIDE_MIN_WIDTH = 560.dp
 
 @Composable
@@ -425,15 +423,9 @@ private fun ThemeModePreview(
                 )
                 .padding(6.dp),
         ) {
-            val monetColors = if (appearance.monetEnabled) {
-                rememberAppearanceThemeColors(appearance = appearance, isDark = dark)
-            } else {
-                null
-            }
             ThemeModeIllustration(
-                dark = dark,
                 wide = wide,
-                monetColors = monetColors,
+                colors = rememberAppearanceThemeColors(appearance = appearance, isDark = dark),
             )
         }
         Text(
@@ -451,9 +443,8 @@ private fun ThemeModePreview(
 
 @Composable
 private fun ThemeModeIllustration(
-    dark: Boolean,
     wide: Boolean,
-    monetColors: Colors?,
+    colors: Colors,
     modifier: Modifier = Modifier,
 ) {
     Canvas(
@@ -462,30 +453,16 @@ private fun ThemeModeIllustration(
             .aspectRatio(if (wide) 2f else 1f)
             .squircleClip(20.dp),
     ) {
-        if (monetColors != null) {
-            drawRect(color = monetColors.background)
-        } else {
-            drawRect(brush = Brush.verticalGradient(DEFAULT_ILLUSTRATION_GRADIENT))
-        }
+        drawRect(color = colors.surface)
         val illustrationWidth = size.width * if (wide) 0.7f else 1f
         val start = (size.width - illustrationWidth) / 2f
         val unitX = illustrationWidth / 680f
         val unitY = size.height / 680f
         val cornerUnit = minOf(unitX, unitY)
-        val defaultPanelColor = if (dark) Color.Black.copy(alpha = 0.2f) else Color.White.copy(alpha = 0.2f)
-        val defaultLineColor = if (dark) Color.White.copy(alpha = 0.35f) else Color(0xFF285ABC).copy(alpha = 0.6f)
         for (index in 0..1) {
             val top = 148f + 208f * index
-            val containerColor = when {
-                monetColors == null -> defaultPanelColor
-                index == 0 -> monetColors.secondaryContainerVariant
-                else -> monetColors.surfaceContainer
-            }
-            val contentColor = when {
-                monetColors == null -> defaultLineColor
-                index == 0 -> monetColors.onSecondaryContainerVariant
-                else -> monetColors.onSurfaceContainer
-            }
+            val containerColor = if (index == 0) colors.primary else colors.surfaceContainer
+            val contentColor = if (index == 0) colors.onPrimary else colors.onSurfaceContainer
             drawRoundRect(
                 color = containerColor,
                 topLeft = Offset(start + 48f * unitX, top * unitY),

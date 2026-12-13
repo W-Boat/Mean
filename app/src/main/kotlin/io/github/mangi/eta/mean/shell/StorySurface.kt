@@ -6,6 +6,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -88,10 +89,11 @@ internal fun StorySurface(
     }
     Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
         Label(card.title, Modifier.semantics { heading() }, size = 18, strong = true)
-        StoryRail(moments, index, motion, Modifier.fillMaxWidth().graphicsLayer {
+        if (moments.size > 1) StoryRail(moments, index, motion, Modifier.fillMaxWidth().graphicsLayer {
             alpha = .45f + .55f * appear.value
             translationY = 4.dp.toPx() * (1f - appear.value)
         }) { pick = pick.at(it) }
+        else Label(active.label, Modifier.padding(top = 8.dp), color = ink.muted, size = 14)
 
         // Key the entrance only. Replacing the whole panel would drop the scroll position.
         val change = remember(index, motion) { Animatable(if (motion) 0f else 1f) }
@@ -103,25 +105,27 @@ internal fun StorySurface(
             alpha = .22f + .78f * progress
             translationY = 7.dp.toPx() * (1f - progress)
         }) {
-            Label(active.context, Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 12.dp)
-                .semantics { liveRegion = LiveRegionMode.Polite }, size = 15, color = ink.accent)
-            Column(Modifier.fillMaxWidth().selectableGroup()) {
+            val context = if (moments.size > 1 && active.label.length > 4) "${active.label}\n${active.context}" else active.context
+            Label(context, Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 12.dp)
+                .semantics { liveRegion = LiveRegionMode.Polite }, size = 15, color = ink.muted)
+            Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 active.lines.forEachIndexed { at, line ->
                     DialogueLine(line, pick.line == at, motion) { pick = StoryPick(index, at) }
                 }
             }
         }
-        Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Label(if (pick.line < 0) "选一句试试" else "已选第 ${pick.line + 1} 句",
-                Modifier.weight(1f), size = 13, color = ink.muted)
-            Action("写进正文", Modifier.background(ink.tint, RoundedCornerShape(24.dp)),
-                chosen = true, enabled = available != null) {
-                // Read the live selection again on click, including a rapid second tap.
-                val selected = pick.insertion(moments, streaming) ?: return@Action
-                pick = StoryPick(index)
-                insert(selected)
-            }
+        val caption = when {
+            streaming -> "正在生成对白…"
+            available == null -> "请选择一句对白"
+            else -> "将第 ${pick.line + 1} 句写进正文"
+        }
+        Action(caption, Modifier.fillMaxWidth().padding(top = 12.dp)
+            .background(if (available != null) ink.tint else ink.field, RoundedCornerShape(14.dp)),
+            chosen = true, enabled = available != null) {
+            // Read the live selection again on click, including a rapid second tap.
+            val selected = pick.insertion(moments, streaming) ?: return@Action
+            pick = StoryPick(index)
+            insert(selected)
         }
     }
 }
@@ -130,13 +134,14 @@ internal fun StorySurface(
 private fun DialogueLine(line: String, selected: Boolean, motion: Boolean, choose: () -> Unit) {
     val ink = Ink.current
     val amount = animateFloatAsState(if (selected) 1f else 0f, if (motion) tween(185) else snap(), label = "对白选中")
-    Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).drawBehind {
-        drawLine(ink.line, Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx())
-    }.clip(RoundedCornerShape(8.dp)).selectable(selected, role = Role.RadioButton, onClick = choose)
-        .padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+    val shape = RoundedCornerShape(12.dp)
+    Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).clip(shape)
+        .border(1.dp, if (selected) ink.accent else ink.line, shape)
+        .selectable(selected, role = Role.RadioButton, onClick = choose)
+        .padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         BasicText(line, Modifier.weight(1f), style = TextStyle(color = if (selected) ink.accent else ink.ink,
             fontSize = 17.sp, lineHeight = 29.sp, fontFamily = FontFamily.Serif))
-        Spacer(Modifier.padding(start = 12.dp, end = 4.dp).size(18.dp).drawBehind {
+        Spacer(Modifier.padding(start = 10.dp).size(18.dp).drawBehind {
             drawCircle(if (selected) ink.accent else ink.muted, radius = 7.dp.toPx(), style = Stroke(1.2.dp.toPx()))
             if (amount.value > 0f) drawCircle(ink.accent, radius = 4.5.dp.toPx() * amount.value)
         })
@@ -157,9 +162,15 @@ private fun StoryRail(
     val count = moments.size
     // Equal slots keep the animated marker centred on its label, including in RTL.
     BoxWithConstraints(modifier) {
-        val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val density = LocalDensity.current
+        val scale = density.fontScale.coerceAtLeast(1f)
         val slot = maxOf(maxWidth / count, 74.dp * scale)
-        Row(Modifier.horizontalScroll(rememberScrollState()).selectableGroup().drawWithCache {
+        val scroll = rememberScrollState()
+        val target = with(density) { (slot * (index + .5f) - maxWidth / 2).roundToPx().coerceAtLeast(0) }
+        LaunchedEffect(scroll, target, motion) {
+            if (motion) scroll.animateScrollTo(target, tween(260)) else scroll.scrollTo(target)
+        }
+        Row(Modifier.horizontalScroll(scroll).selectableGroup().drawWithCache {
             val step = size.width / count
             val y = 23.dp.toPx()
             val radius = 3.dp.toPx()
@@ -184,7 +195,7 @@ private fun StoryRail(
             moments.forEachIndexed { i, moment ->
                 Box(Modifier.width(slot).heightIn(min = 62.dp).selectable(i == index, role = Role.Tab) { choose(i) }
                     .padding(start = 4.dp, end = 4.dp, top = 36.dp, bottom = 6.dp), contentAlignment = Alignment.Center) {
-                    Label(moment.label, size = 14, color = if (i == index) ink.accent else ink.muted, strong = i == index)
+                    Label(moment.label, size = 14, color = if (i == index) ink.accent else ink.muted, strong = i == index, lines = 2)
                 }
             }
         }

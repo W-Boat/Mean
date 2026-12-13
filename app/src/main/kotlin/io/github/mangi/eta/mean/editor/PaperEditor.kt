@@ -3,36 +3,14 @@ package io.github.mangi.eta.mean.editor
 import android.content.Context
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
-import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsFocusedAsState
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.isImeVisible
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.sizeIn
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -40,41 +18,11 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntRect
-import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupPositionProvider
-import androidx.compose.ui.window.PopupProperties
-import io.github.mangi.eta.mean.MeanVault
 import io.github.mangi.eta.mean.Paper
 import io.github.mangi.eta.mean.Reply
 import io.github.mangi.eta.mean.files.AttachmentStore
@@ -82,20 +30,26 @@ import io.github.mangi.eta.mean.files.AttachmentStore
 internal class EditorController {
     internal var target: PaperInput? = null
     internal var selectionOwner by mutableStateOf<String?>(null)
+    internal val tools = ShortcutDock()
+    val toolsVisible get() = tools.owner != null
+    fun dismissTools() = tools.dismiss()
     fun focus() {
         val v = target ?: return
+        if (toolsVisible) tools.returning = true
         v.requestFocus()
         v.post {
-            if (v === target && v.hasFocus() && v.isAttachedToWindow) {
+            if (v === target && v.hasFocus() && v.isAttachedToWindow && (!toolsVisible || tools.returning)) {
                 v.context.getSystemService(InputMethodManager::class.java)?.showSoftInput(v, 0)
             }
         }
     }
     fun hideKeyboard() {
+        dismissTools()
+        hideImeOnly()
+    }
+    internal fun hideImeOnly() {
         val v = target ?: return
-        v.context.getSystemService(Context.INPUT_METHOD_SERVICE).let {
-            (it as InputMethodManager).hideSoftInputFromWindow(v.windowToken, 0)
-        }
+        v.context.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(v.windowToken, 0)
     }
     fun undo() { target?.playHistory(false) }
     fun redo() { target?.playHistory(true) }
@@ -147,6 +101,7 @@ internal fun PaperEditor(
             onDispose {
                 if (controller.target?.idOfPaper == attachedId) controller.target = null
                 if (controller.selectionOwner == attachedId) controller.selectionOwner = null
+                if (controller.tools.owner == attachedId) controller.dismissTools()
             }
         }
         Column(modifier.background(Color(style.background))) {
@@ -188,165 +143,14 @@ internal fun PaperEditor(
                     view.release()
                 },
             )
-            EditorShortcuts(controller, style, paper)
-        }
-    }
-}
-
-private data class Key(val label: String, val action: String, val item: Shortcut? = null, val recommended: Boolean = false) {
-    constructor(item: Shortcut, recommended: Boolean = false) : this(item.symbol, item.title, item, recommended)
-    val icon get() = when (item?.tool) {
-        Tool.IMAGE, Tool.UNDO, Tool.REDO -> true
-        else -> action == MORE && item == null
-    }
-    val textStyle get() = when {
-        item == null -> TextStyle(fontSize = 15.sp, fontWeight = if (action == "询问") FontWeight.SemiBold else FontWeight.Normal)
-        item.tool == Tool.COMMA || item.tool == Tool.PERIOD -> TextStyle(fontSize = 20.sp, fontFamily = FontFamily.Serif)
-        else -> TextStyle(fontSize = if (label.length > 2) 14.sp else 17.sp, fontFamily = FontFamily.Serif)
-    }
-}
-private const val MORE = "更多"
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-internal fun EditorShortcuts(controller: EditorController, style: PaperStyle, paper: Paper) {
-    if (!style.shortcuts || style.hideShortcuts) return
-    val app = LocalContext.current.applicationContext
-    LaunchedEffect(app) { ShortcutStore.open { MeanVault(app) } }
-    val density = LocalDensity.current
-    if (!WindowInsets.isImeVisible) return
-    val selected = controller.selectionOwner == paper.id
-    val loaded by ShortcutStore.state.collectAsState()
-    val config = loaded ?: remember { ShortcutConfig() }
-    val context = when {
-        style.privateTyping || !config.recommend -> WritingContext.TEXT
-        selected -> WritingContext.SELECTION
-        else -> WritingContext.at(paper.text, Caret(paper.selection))
-    }
-    val suggested = remember(config, context, style.privateTyping) { config.suggestions(context, style.privateTyping) }
-    val primary = remember(selected, config.pinned, suggested) {
-        if (selected) selectionActions.take(4).map { Key(it, it) }
-        else config.pinned.map { Key(it) } + suggested.map { Key(Shortcut(it), true) }
-    }
-    val measurer = rememberTextMeasurer()
-    val widths = remember(primary, measurer, density) {
-        primary.map { k ->
-            if (k.icon) 0 else {
-                val size = measurer.measure(k.label, k.textStyle, softWrap = false).size
-                if (size.height > with(density) { 48.dp.roundToPx() }) Int.MAX_VALUE
-                else size.width + with(density) { 10.dp.roundToPx() }
-            }
-        }
-    }
-    var expanded by remember(paper.id, selected, paper.selection) { mutableStateOf(false) }
-    fun use(k: Key) {
-        expanded = false
-        val input = controller.target?.takeIf { it.idOfPaper == paper.id } ?: return
-        if (k.item != null) input.useShortcut(k.item) else if (input.selectionStart != input.selectionEnd) input.command(k.action)
-    }
-    BoxWithConstraints(Modifier.fillMaxWidth().height(48.dp).background(Color(style.background)).testTag("mean_shortcuts")) {
-        val count = visibleKeyCount(constraints.maxWidth, with(density) { 48.dp.roundToPx() }, widths)
-        val stripWidth = maxWidth
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            repeat(count) { index ->
-                val k = primary[index]
-                val divider = !selected && index > 0 && primary[index - 1].icon != k.icon
-                ShortcutKey(k, style, Modifier.weight(1f), divider = divider) { use(k) }
-            }
-            ShortcutKey(Key("…", MORE), style, Modifier.weight(1f)) { expanded = !expanded }
-        }
-        if (expanded) {
-            BackHandler { expanded = false }
-            val choices = remember(primary, count, selected, config.pinned, suggested) {
-                buildList {
-                    addAll(primary.drop(count))
-                    if (selected) {
-                        addAll(selectionActions.drop(4).map { Key(it, it) })
-                        addAll(config.pinned.map { Key(it) })
-                        addAll(suggested.map { Key(Shortcut(it), true) })
-                    }
-                    val fixed = config.pinned.mapNotNull { it.tool }.toSet() + suggested
-                    val more = listOf(Tool.WAKE, Tool.LINK) + Tool.entries
-                    addAll(more.distinct().filterNot { it in fixed }.map { Key(Shortcut(it)) })
-                }
-            }
-            Popup(popupPositionProvider = AboveKeys, onDismissRequest = { expanded = false },
-                properties = PopupProperties(focusable = false, dismissOnClickOutside = true)) {
-                val shape = RoundedCornerShape(21.dp)
-                FlowRow(Modifier.width(stripWidth).heightIn(max = 242.dp).padding(horizontal = 7.dp, vertical = 6.dp)
-                    .shadow(6.dp, shape).background(Color(style.background), shape)
-                    .verticalScroll(rememberScrollState()).padding(8.dp).testTag("mean_shortcut_menu")) {
-                    choices.forEach { k -> ShortcutKey(k, style, Modifier, menu = true) { use(k) } }
+            // MeanRoot owns its toolbar so it can lay the handle out above it. Standalone hosts
+            // reserve the same space without nesting a second strip in the paper.
+            if (style.shortcuts && !style.hideShortcuts) {
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val height = editorToolbarHeight(controller, paper.id, maxHeight, true)
+                    if (height > 0.dp) Box(Modifier.height(height)) { EditorShortcuts(controller, style, paper) }
                 }
             }
         }
-    }
-}
-
-private object AboveKeys : PopupPositionProvider {
-    override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize) =
-        IntOffset(anchorBounds.left, (anchorBounds.top - popupContentSize.height).coerceAtLeast(0))
-}
-
-@Composable
-private fun ShortcutKey(k: Key, style: PaperStyle, modifier: Modifier, divider: Boolean = false, menu: Boolean = false, click: () -> Unit) {
-    val input = remember { MutableInteractionSource() }
-    val pressed by input.collectIsPressedAsState()
-    val focused by input.collectIsFocusedAsState()
-    val strength by animateFloatAsState(
-        if (pressed || focused) 1f else 0f,
-        if (style.reduceMotion) snap() else tween(if (pressed) 65 else 150),
-        label = "shortcutPress",
-    )
-    val ink = Color(if (k.recommended || k.action == "唤醒" || k.action == "询问") style.accent else style.ink)
-    val icon = !menu && k.icon
-    Box(
-        modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-            .semantics { contentDescription = if (k.recommended) "常用推荐，${k.action}" else k.action }
-            .clickable(interactionSource = input, indication = null, role = Role.Button, onClick = click)
-            .drawWithCache {
-                val r = 12.dp.toPx()
-                val unit = 21.dp.toPx() / 24f
-                val stroke = Stroke(1.7f * unit, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                val line = ink.copy(alpha = .68f)
-                val path = Path().apply {
-                    if (k.item?.tool == Tool.IMAGE) {
-                        moveTo(3 * unit, 16 * unit); lineTo(8 * unit, 11 * unit); lineTo(13 * unit, 16 * unit)
-                        lineTo(16.5f * unit, 12.5f * unit); lineTo(21 * unit, 17 * unit)
-                    } else {
-                        fun x(value: Int) = (if (k.item?.tool == Tool.REDO) 24 - value else value) * unit
-                        moveTo(x(8), unit * 5); lineTo(x(3), unit * 10); lineTo(x(8), unit * 15)
-                        moveTo(x(3), unit * 10); lineTo(x(14), unit * 10)
-                        quadraticTo(x(21), unit * 10, x(21), unit * 17); lineTo(x(21), unit * 19)
-                    }
-                }
-                onDrawBehind {
-                    if (strength > 0f) drawRoundRect(Color(style.accent).copy(alpha = strength * .11f), cornerRadius = CornerRadius(r))
-                    if (divider) drawLine(line.copy(alpha = .12f), Offset(0f, center.y - 8.dp.toPx()), Offset(0f, center.y + 8.dp.toPx()), 1.dp.toPx())
-                    if (icon) translate(center.x - unit * 12, center.y - unit * 12) {
-                        when (k.item?.tool) {
-                            Tool.IMAGE -> {
-                                drawRoundRect(line, Offset(3 * unit, 3.5f * unit), Size(18 * unit, 17 * unit), CornerRadius(3 * unit), style = stroke)
-                                drawCircle(line, 1.45f * unit, Offset(16 * unit, 8 * unit))
-                                drawPath(path, line, style = stroke)
-                            }
-                            Tool.UNDO, Tool.REDO -> drawPath(path, line, style = stroke)
-                            else -> for (i in 1..3) drawCircle(line, 1.65f * unit, Offset(i * 6 * unit, 12 * unit))
-                        }
-                    }
-                }
-            }.padding(horizontal = if (menu) 12.dp else 3.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        if (!icon) BasicText(
-            if (menu && k.item?.tool == Tool.WAKE) "@ 唤醒" else if (menu) k.action else k.label,
-            modifier = Modifier.graphicsLayer {
-                val scale = if (style.reduceMotion || !pressed && focused) 1f else 1f - .055f * strength
-                scaleX = scale
-                scaleY = scale
-            },
-            style = (if (menu) TextStyle(fontSize = 15.sp) else k.textStyle).copy(color = ink),
-            maxLines = if (menu) Int.MAX_VALUE else 1,
-        )
     }
 }

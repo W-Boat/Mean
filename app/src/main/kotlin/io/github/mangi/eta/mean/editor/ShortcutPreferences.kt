@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectableGroup
@@ -18,6 +20,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.mean.MeanVault
 import io.github.mangi.eta.mean.shell.Action
@@ -30,7 +34,7 @@ import io.github.mangi.eta.mean.shell.PaperLink
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun ShortcutPreferences(vault: MeanVault) {
+internal fun ShortcutPreferences(vault: MeanVault, expandedInitially: Boolean = false) {
     LaunchedEffect(vault) { ShortcutStore.open { vault } }
     val loaded by ShortcutStore.state.collectAsState()
     val failed by ShortcutStore.failed.collectAsState()
@@ -40,29 +44,63 @@ internal fun ShortcutPreferences(vault: MeanVault) {
         }
     }
     val config = loaded ?: return
-    var expanded by remember { mutableStateOf(false) }
-    PaperLink("编辑快捷栏", "固定顺序、自定义片段与本机推荐", if (expanded) "收起" else "${config.pinned.size} 项") {
-        expanded = !expanded
+    var expanded by remember { mutableStateOf(expandedInitially) }
+    if (!expandedInitially) {
+        PaperLink("编辑快捷栏", "固定顺序、自定义片段与本机推荐", if (expanded) "收起" else "${config.pinned.size} 项") {
+            expanded = !expanded
+        }
     }
     if (!expanded) return
     var editing by remember { mutableStateOf<Int?>(null) }
     var reset by remember { mutableStateOf(false) }
     val colors = Ink.current
-    Column(Modifier.fillMaxWidth().background(colors.sheet, RoundedCornerShape(16.dp)).padding(12.dp),
+    var previewHint by remember { mutableStateOf("") }
+    var proposed by remember { mutableStateOf<Tool?>(null) }
+    fun showHint(text: String) {
+        proposed = null
+        previewHint = text
+    }
+    val previewStyle = PaperStyle(background = colors.paper.toArgb(), ink = colors.ink.toArgb(), accent = colors.accent.toArgb())
+    val suggestions = remember(config) { config.suggestions(WritingContext.TEXT, false) }
+    Label("快捷栏预览", Modifier.padding(horizontal = 18.dp, vertical = 8.dp), strong = true)
+    Box(Modifier.fillMaxWidth().testTag("mean_shortcut_preview")) {
+        ShortcutStrip(previewStyle, config, suggestions, selection = false, opened = false,
+            onKey = { slot ->
+                val pinned = slot.pinnedIndex
+                if (pinned != null) {
+                    editing = pinned.takeUnless { editing == it }
+                    showHint("")
+                } else if (config.pinned.any { it.symbol == slot.key.symbol }) {
+                    showHint("这个符号已用作自定义按键")
+                } else if (config.pinned.size < ShortcutConfig.LIMIT) {
+                    proposed = slot.key.tool
+                    previewHint = "${slot.key.title} · 点击下方按钮固定"
+                    editing = null
+                } else showHint("常用区已满，可先移除一项")
+                reset = false
+            }, onAsk = {}, toggle = { showHint("更多 · 打开格式、符号和光标工具") },
+            hint = ::showHint, onDelete = { showHint("退格 · 删除选区或前一个字符") }, editing = editing)
+    }
+    Box(Modifier.fillMaxWidth().height(1.dp).background(colors.ink.copy(alpha = .1f)))
+    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
+        .background(colors.sheet, RoundedCornerShape(16.dp)).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Label("常用区", strong = true)
-        Label("点按一项即可更改或移动。放不下的按键和其余工具都在快捷栏末尾的「更多」里。", size = 14, color = colors.muted)
-        FlowRow(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            config.pinned.forEachIndexed { i, item ->
-                PaperChoice(item.title, editing == i) { editing = if (editing == i) null else i; reset = false }
+        Label(previewHint.ifEmpty { "横滑中间的标点，点按已固定的键可移动或修改。长按查看名称。" }, size = 14, color = colors.muted)
+        val candidate = proposed
+        if (candidate != null && config.pinned.none { it.tool == candidate } && config.pinned.size < ShortcutConfig.LIMIT) {
+            Action("固定${candidate.title}", chosen = true) {
+                ShortcutStore.change { it.copy(pinned = it.pinned + Shortcut(candidate)) }
+                showHint("已固定${candidate.title}")
+                editing = config.pinned.size
             }
-            if (config.pinned.size < ShortcutConfig.LIMIT) {
-                Action("＋ 添加", chosen = true) { editing = config.pinned.size; reset = false }
-            }
+        }
+        if (config.pinned.size < ShortcutConfig.LIMIT) {
+            Action("＋ 添加操作、符号或片段", chosen = true) { editing = config.pinned.size; showHint(""); reset = false }
         }
         val index = editing
         if (index != null) {
             key(index, config.pinned.getOrNull(index)) {
+                config.pinned.getOrNull(index)?.let { item -> Label("${index + 1} / ${config.pinned.size}　${item.title}", strong = true) }
                 ShortcutForm(config, index) { editing = it }
             }
         } else if (reset) {
@@ -75,12 +113,12 @@ internal fun ShortcutPreferences(vault: MeanVault) {
                 Action("取消") { reset = false }
             }
         } else if (config.pinned != ShortcutConfig.defaults) {
-            Action("恢复默认常用区") { reset = true }
+            Action("恢复默认常用区") { reset = true; showHint("") }
         }
         Flag("按输入习惯推荐", config.recommend) { enabled ->
             ShortcutStore.change { it.copy(recommend = enabled) }
         }
-        Label("按行首、正文、对白、标记和选区分别计数。常用区后最多推荐三项，使用强调色。只在本机加密保存内置符号和操作的次数，不记录原文或自定义片段的使用情况。独写或关闭学习时暂停。",
+        Label("在固定项后推荐最多三个常用操作。只在本机加密保存内置按键的次数，不记录原文或自定义片段的使用情况。独写或关闭学习时暂停。",
             size = 14, color = colors.muted)
         Action(if (config.counts.isEmpty()) "暂无使用记录" else "清除使用记录", enabled = config.counts.isNotEmpty()) {
             ShortcutStore.change { it.copy(counts = emptyMap()) }
@@ -127,8 +165,18 @@ private fun ShortcutForm(config: ShortcutConfig, index: Int, select: (Int?) -> U
     }
     val candidate = when (kind) {
         KeyKind.ACTION -> {
-            val available = Tool.entries.filter { tool -> tool == previous?.tool || config.pinned.none { it.tool == tool } }
-            Label("选择一个尚未固定的操作或内置符号", size = 14, color = colors.muted)
+            val groups = remember {
+                val formats = formatFaces.map { it.tool }.toSet()
+                val symbols = punctuationKeys.toSet()
+                mapOf("常规" to Tool.entries.filter { it !in symbols && it !in formats },
+                    "格式" to formats.toList(), "标点" to symbols.toList())
+            }
+            var group by remember { mutableStateOf(groups.entries.firstOrNull { previous?.tool in it.value }?.key ?: "常规") }
+            val available = groups.getValue(group).filter { tool -> tool == previous?.tool || config.pinned.none { it.tool == tool } }
+            FlowRow(Modifier.fillMaxWidth().selectableGroup()) {
+                groups.keys.forEach { name -> PaperChoice(name, group == name) { group = name; chosen = null } }
+            }
+            Label(if (available.isEmpty()) "这一组的按键都已固定" else "选择要固定的按键", size = 14, color = colors.muted)
             FlowRow(Modifier.fillMaxWidth().selectableGroup()) {
                 available.forEach { tool -> PaperChoice(tool.title, chosen == tool) { chosen = tool } }
             }

@@ -15,7 +15,19 @@ internal enum class Tool(val symbol: String, val title: String, val before: Stri
     DOUBLE("“”", "双引号", "“", "”"), SINGLE("‘’", "单引号", "‘", "’"), ROUND("（）", "圆括号", "（", "）"),
     SQUARE("【】", "方头括号", "【", "】"), PAREN("()", "半角括号", "(", ")"), BRACKET("[]", "中括号", "[", "]"),
     BREAK("↵", "换行", "\n"), AT("@", "字面 @", "@"),
-    CHAT("对话", "对话"), WRITE("写作", "写作"), TASKS("任务", "任务");
+    CHAT("对话", "对话"), WRITE("写作", "写作"), TASKS("任务", "任务"),
+    CORNER("『』", "双直角引号", "『", "』"), ANGLE("〈〉", "单书名号", "〈", "〉"),
+    CURLY("{}", "花括号", "{", "}"), SPACE("空格", "全角空格", "　"),
+    HEADING2("##", "二级标题", "## "), HEADING3("###", "三级标题", "### "),
+    BULLET("* ·", "星号列表", "* "), NUMBERED("1.", "有序列表", "1. "), DONE("☑", "已完成", "- [x] "),
+    INLINE_CODE("` `", "行内代码", "`", "`"), STRIKE("S̶", "删除线", "~~", "~~"),
+    BLOCK_MATH("∑∑", "独立公式", "$$\n", "\n$$"), UNDERLINE("U̲", "下划线", "<u>", "</u>"),
+    CENTER("居中", "居中", "<center>", "</center>"), COLOR("颜色", "文字颜色", "<span style=\"color:#665544\">", "</span>"),
+    WIDTH("图宽", "图片宽度", "<img src=\"", "\" width=\"80%\" />"),
+    GT(">", "大于号", ">"), MINUS("-", "连字符", "-"), UNDERSCORE("_", "下划字符", "_"),
+    PLUS("+", "加号", "+"), SLASH("/", "斜杠", "/"), BACKSLASH("\\", "反斜杠", "\\"), EQUAL("=", "等号", "=");
+
+    val linePrefix get() = this == HEADING2 || this == HEADING3 || this == BULLET || this == NUMBERED || this == DONE
 
     val learnable get() = when (this) {
         WAKE, AT, UNDO, REDO, IMAGE, LINK, CHAT, WRITE, TASKS -> false
@@ -24,7 +36,8 @@ internal enum class Tool(val symbol: String, val title: String, val before: Stri
 
     companion object {
         private val punctuation = buildMap<String, Tool> {
-            for (tool in Tool.entries) if (tool.before.isNotEmpty() && tool.learnable) {
+            for (tool in Tool.entries) if (tool.before.isNotEmpty() && tool.learnable && !tool.linePrefix &&
+                tool.before.length <= 2 && tool != STRIKE && tool != INLINE_CODE) {
                 put(tool.before, tool)
                 if (tool.after.isNotEmpty()) put(tool.before + tool.after, tool)
             }
@@ -72,6 +85,11 @@ internal data class Shortcut(
 
     fun insertion(source: String, caret: Caret): Splice {
         val prefix = tool?.before ?: left
+        if (tool?.linePrefix == true) {
+            val start = source.lineBegin(caret.left)
+            val target = Caret(caret.start + prefix.length, caret.end + prefix.length)
+            return Splice(start, "", prefix, caret, target)
+        }
         val suffix = tool?.after ?: right
         val wrap = tool?.let { it.after.isNotEmpty() } ?: pair
         val selected = source.substring(caret.left, caret.right)
@@ -125,7 +143,45 @@ internal data class ShortcutConfig(
 
 internal val selectionActions = listOf("询问", "润色", "改写", "翻译", "讨论", "查证", "反驳", "扩写", "压缩", "续写")
 
-/** Equal-width slots. A long custom label and everything after it move to the menu together. */
+/** The editor and settings render the same single-line strip. Only the middle scrolls. */
+internal data class StripSlot(val key: Shortcut, val pinnedIndex: Int? = null, val recommended: Boolean = false)
+
+internal data class StripLayout(val leading: List<StripSlot>, val scrolling: List<StripSlot>, val trailing: List<StripSlot>)
+
+internal val punctuationKeys = listOf(
+    Tool.COMMA, Tool.PERIOD, Tool.QUOTE, Tool.SEMI, Tool.QUESTION, Tool.EXCLAIM, Tool.PAUSE, Tool.COLON,
+    Tool.BOOK, Tool.ROUND, Tool.DOUBLE, Tool.SINGLE, Tool.DASH, Tool.ELLIPSIS, Tool.DOT, Tool.SQUARE,
+    Tool.CORNER, Tool.ANGLE, Tool.PAREN, Tool.BRACKET, Tool.CURLY, Tool.SPACE, Tool.AT,
+)
+
+internal fun shortcutStrip(config: ShortcutConfig, suggested: List<Tool>, slots: Int): StripLayout {
+    val pins = config.pinned.mapIndexed { index, key -> StripSlot(key, index) }
+    // Keep space for at least two moving keys and the permanent panel switch on narrow phones.
+    val maxFixed = (slots - 3).coerceAtLeast(0)
+    val icons = setOf(Tool.IMAGE, Tool.UNDO, Tool.REDO)
+    val leading = pins.takeWhile { it.key.tool in icons }.take(minOf(2, maxFixed))
+    val rest = pins.drop(leading.size)
+    val trailing = rest.takeLastWhile { it.key.tool in icons }.takeLast(minOf(1, maxFixed - leading.size))
+    val middle = buildList {
+        addAll(rest.dropLast(trailing.size))
+        val used = pins.mapNotNullTo(mutableSetOf()) { it.key.tool }
+        for (tool in suggested) if (used.add(tool)) add(StripSlot(Shortcut(tool), recommended = true))
+        for (tool in punctuationKeys) if (used.add(tool)) add(StripSlot(Shortcut(tool)))
+    }
+    return StripLayout(leading, middle, trailing)
+}
+
+internal fun shortcutColumns(widthDp: Float, fontScale: Float): Int =
+    (widthDp / (68f * fontScale.coerceAtLeast(1f))).toInt().coerceIn(1, 5)
+
+/** Safe-drawing padding already consumes the IME. Replace only its uncovered part, including
+ * transient insets, and never let the tools cover the handle or the last readable line. */
+internal fun shortcutHeight(usableDp: Float, imeDp: Float, toolDp: Float): Float {
+    if (usableDp < 144f) return 0f
+    return 48f + (toolDp - imeDp).coerceIn(0f, (usableDp - 144f).coerceAtLeast(0f))
+}
+
+/** Equal-width slots including the permanent panel switch. */
 internal fun visibleKeyCount(width: Int, minimum: Int, labels: List<Int>): Int {
     var widest = minimum.coerceAtLeast(1)
     for ((index, labelWidth) in labels.withIndex()) {

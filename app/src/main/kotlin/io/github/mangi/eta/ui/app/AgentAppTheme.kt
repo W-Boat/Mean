@@ -4,10 +4,13 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.text.selection.LocalTextSelectionColors
+import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,6 +40,8 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ThemeColorSpec
 import top.yukonga.miuix.kmp.theme.ThemeController
 import top.yukonga.miuix.kmp.theme.ThemePaletteStyle
+import top.yukonga.miuix.kmp.theme.darkColorScheme
+import top.yukonga.miuix.kmp.theme.lightColorScheme
 import top.yukonga.miuix.kmp.theme.platformDynamicColors
 import top.yukonga.miuix.kmp.utils.MiuixPopupUtils.Companion.MiuixPopupHost
 
@@ -69,9 +74,10 @@ fun AgentAppTheme(
     }
 
     MiuixTheme(controller = controller) {
-        val baseColors = MiuixTheme.colorScheme
-        val themedColors = remember(baseColors, appearance.monetEnabled, appearance.pureBlackEnabled, isDark) {
-            applyPureBlackBackground(baseColors, appearance, isDark)
+        val themedColors = rememberMeanColors(MiuixTheme.colorScheme, appearance, isDark)
+        val accent = themedColors.primary
+        val selection = remember(accent) {
+            TextSelectionColors(accent, accent.copy(alpha = 0.18f))
         }
         val baseDensity = LocalDensity.current
         val effectiveScale = if (applyDensityScale) {
@@ -93,6 +99,7 @@ fun AgentAppTheme(
         MiuixTheme(colors = themedColors) {
             CompositionLocalProvider(
                 LocalContentColor provides themedColors.onBackground,
+                LocalTextSelectionColors provides selection,
                 LocalAppearanceSettings provides appearance,
                 LocalResolvedDarkMode provides isDark,
                 LocalPlatformDensity provides baseDensity,
@@ -175,9 +182,7 @@ internal fun rememberAppearanceThemeColors(
         isDark = isDark,
         preserveSystemMode = false,
     ).currentColors()
-    return remember(rawColors, appearance.monetEnabled, appearance.pureBlackEnabled, isDark) {
-        applyPureBlackBackground(rawColors, appearance, isDark)
-    }
+    return rememberMeanColors(rawColors, appearance, isDark)
 }
 
 @Composable
@@ -223,17 +228,57 @@ private fun rememberAppearanceThemeController(
     }
 }
 
-private fun applyPureBlackBackground(
+@Composable
+private fun rememberMeanColors(
     colors: Colors,
     appearance: AppearanceSettings,
     isDark: Boolean,
-): Colors = if (appearance.monetEnabled && appearance.pureBlackEnabled && isDark) {
-    colors.copy(
-        background = Color.Black,
-        surface = Color.Black,
-    )
-} else {
-    colors
+): Colors {
+    val pureBlack = appearance.monetEnabled && appearance.pureBlackEnabled && isDark
+    val neutral = remember(isDark) { if (isDark) darkColorScheme() else lightColorScheme() }
+    return remember(colors, neutral, isDark, pureBlack) {
+        val accent = if (isDark) Color.White else Color.Black
+        val onAccent = if (isDark) Color.Black else Color.White
+        val subtle = if (isDark) Color(0xFF363636) else Color(0xFFEDEDED)
+        val disabled = if (isDark) Color(0xFF757575) else Color(0xFFAAAAAA)
+        // Miuix 原地更新 Colors 的各个属性，切换 Monet 配色时也要同步背景和状态色。
+        derivedStateOf {
+            colors.copy(
+                background = if (pureBlack) Color.Black else colors.background,
+                surface = if (pureBlack) Color.Black else colors.surface,
+                onBackgroundVariant = accent.copy(alpha = 0.60f),
+                primary = accent,
+                onPrimary = onAccent,
+                primaryVariant = accent,
+                onPrimaryVariant = onAccent,
+                primaryContainer = subtle,
+                onPrimaryContainer = accent,
+                disabledPrimary = disabled,
+                disabledOnPrimary = onAccent,
+                disabledPrimaryButton = disabled,
+                disabledOnPrimaryButton = onAccent,
+                disabledPrimarySlider = disabled,
+                secondary = neutral.secondary,
+                onSecondary = neutral.onSecondary,
+                secondaryVariant = neutral.secondaryVariant,
+                onSecondaryVariant = neutral.onSecondaryVariant,
+                disabledSecondary = neutral.disabledSecondary,
+                disabledOnSecondary = neutral.disabledOnSecondary,
+                disabledSecondaryVariant = neutral.disabledSecondaryVariant,
+                disabledOnSecondaryVariant = neutral.disabledOnSecondaryVariant,
+                secondaryContainer = neutral.secondaryContainer,
+                onSecondaryContainer = neutral.onSecondaryContainer,
+                secondaryContainerVariant = neutral.secondaryContainerVariant,
+                onSecondaryContainerVariant = neutral.onSecondaryContainerVariant,
+                tertiaryContainer = subtle,
+                onTertiaryContainer = accent,
+                tertiaryContainerVariant = subtle,
+                sliderKeyPoint = accent.copy(alpha = 0.28f),
+                sliderKeyPointForeground = onAccent.copy(alpha = 0.65f),
+                sliderBackground = neutral.sliderBackground,
+            )
+        }
+    }.value
 }
 
 private fun AppearancePaletteStyle.toMiuixPaletteStyle(): ThemePaletteStyle = when (this) {

@@ -120,4 +120,60 @@ class PublicationTest {
         }
         assertEquals(before, collection.papers)
     }
+
+    @Test fun publicationKeepsSixHeadingLevelsAndOnlyConvertsSafeInlineForms() {
+        val source = (1..6).joinToString("\n") { "${"#".repeat(it)} 第 $it 节" } +
+            "\n==重点== <kbd>Enter</kbd> H<sub>2</sub>O x<sup>2</sup> [^3] <u>下划</u>\n" +
+            "`**源码**` \\**字面量** <mark onclick=\"bad()\">文字</mark>\n---"
+        val edition = Publication(listOf(Paper(title = "文章", text = source)), "文章")
+        val html = edition.bytes(PublicationFormat.HTML).decodeToString()
+        for (level in 1..6) assertTrue("<h$level>第 $level 节</h$level>" in html)
+        assertTrue("<mark>重点</mark> <kbd>Enter</kbd> H<sub>2</sub>O x<sup>2</sup> <sup>3</sup> <u>下划</u>" in html)
+        assertTrue("<code>**源码**</code> \\**字面量**" in html)
+        assertTrue("&lt;mark onclick=" in html && "<mark onclick=" !in html)
+        assertTrue("*   *   *" in html)
+        val word = unpack(edition.bytes(PublicationFormat.WORD)).getValue("word/document.xml")
+        assertTrue("Heading6" in word && "superscript" in word && "subscript" in word)
+        assertEquals(source, edition.bytes(PublicationFormat.MARKDOWN).decodeToString())
+    }
+
+    @Test fun tableNeedsMatchingDelimitersAndNeverEatsPlainPipesOrFencedCode() {
+        val source = "| 甲 | 乙 |\n| :--- | ---: |\n| a\\|b | **丙** |\n\n| 仅 | 原文 |\n" +
+            "~~~\n| 名称 | 单位 |\n| --- | --- |\n~~~\n- [x] 完成\n  - 次级"
+        val edition = Publication(listOf(Paper(text = source)), "列表示例")
+        val html = edition.bytes(PublicationFormat.HTML).decodeToString()
+        assertTrue("<th>甲</th><th>乙</th>" in html)
+        assertTrue("<td>a|b</td><td><strong>丙</strong></td>" in html)
+        assertTrue("<p>| 仅 | 原文 |</p>" in html && "<pre>| --- | --- |</pre>" in html)
+        assertTrue("☑  完成" in html && "◦  次级" in html)
+        assertEquals(1, Regex("<table>").findAll(html).count())
+        val word = unpack(edition.bytes(PublicationFormat.WORD)).getValue("word/document.xml")
+        assertTrue("<w:tbl>" in word && "<w:tblHeader/>" in word && "a|b" in word)
+        val epub = unpack(edition.bytes(PublicationFormat.EPUB))
+        assertTrue("</tbody></table>" in epub.getValue("EPUB/s0.xhtml"))
+    }
+
+    @Test fun longTablesRemainValidWhenSplitBetweenEpubParts() {
+        val source = "| 甲 | 乙 |\n| --- | --- |\n" + "| 数据 | 12 |\n".repeat(1600)
+        val edition = Publication(listOf(Paper(text = source)), "测量")
+        val chapters = unpack(edition.bytes(PublicationFormat.EPUB)).filterKeys { it.startsWith("EPUB/s0") }.values
+        assertTrue(chapters.size > 1)
+        assertTrue(chapters.all { "<table>" in it && "</table>" in it })
+        assertEquals(1600, chapters.sumOf { Regex("<td>数据</td>").findAll(it).count() })
+    }
+
+    @Test fun previewUsesOnlyFirstPaperAndBoundedUnicodeSafeTextWithOptInReplies() {
+        val source = Paper(text = "# 初雪\n> 窗外\n风起", replies = first.replies)
+        val edition = Publication(listOf(source, second), "合集")
+        val basic = edition.previewBlocks()
+        assertEquals(listOf(BlockType.TITLE, BlockType.QUOTE, BlockType.BODY), basic.map { it.type })
+        val included = edition.copy(answers = true).previewBlocks().joinToString { it.text }
+        assertTrue("独立回答" in included)
+        assertFalse(listOf("日暮", "旧提问", "幕后细节", "已采纳文字", "加载中").any { it in included })
+        val long = Paper(text = "文".repeat(4095) + "📕尾")
+        val preview = Publication(listOf(long), "长文").previewBlocks()
+        assertEquals(4095, preview.last().text.length)
+        assertFalse(preview.last().text.last().isHighSurrogate())
+        assertEquals(8, Publication(listOf(Paper(text = "一行\n".repeat(20))), "试写").previewBlocks().size)
+    }
 }

@@ -10,6 +10,7 @@ import android.provider.Settings
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -23,11 +24,13 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import io.github.mangi.eta.mean.engine.MeanSetupStatus
 import io.github.mangi.eta.ui.MainActivity
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import top.yukonga.miuix.kmp.preference.SwitchPreference
 
 internal fun Desk.offerNotification() {
     if (app.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() == true || options.notificationAsked) return
-    notice("提醒已保存 · 点此设置通知") { page = Page.SETUP }
+    notice("提醒已保存 · 设置通知") { openPage(Page.SETUP) }
 }
 
 @Composable
@@ -54,7 +57,9 @@ internal fun Discovery(desk: Desk, modifier: Modifier, motion: Boolean) {
 }
 
 @Composable
-internal fun Setup(desk: Desk) {
+internal fun Setup(desk: Desk, modelSettings: () -> Unit = { desk.openModelSettings() },
+                   memory: () -> Unit = { desk.openPage(Page.PERSONALITY) },
+                   back: () -> Unit = { desk.backToSource() }) {
     val context = LocalContext.current
     val prefs = desk.options
     val offline by desk.engine.offline.collectAsState()
@@ -70,47 +75,58 @@ internal fun Setup(desk: Desk) {
     LaunchedEffect(refresh, offline, desk.wantNotification, prefs.notificationAsked) {
         notification = context.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() == true
         exact = context.getSystemService(AlarmManager::class.java)?.canScheduleExactAlarms() == true
-        model = runCatching { desk.engine.setupStatus() }.getOrNull()
+        model = try { desk.engine.setupStatus() }
+        catch (cancel: CancellationException) { throw cancel }
+        catch (_: Exception) { null }
     }
     fun open(intent: Intent) {
         runCatching { context.startActivity(intent) }.onFailure { desk.notice("请在系统设置里找到 Mean") }
     }
-    fun panel(i: Int) { desk.page = Page.WRITE; desk.show(i, .94f) }
-    Column(Modifier.fillMaxSize().testTag("mean_setup").verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
-        Spacer(Modifier.height(22.dp))
-        Label("可以直接写。", size = 24, strong = true)
-        Label("文稿在本机加密保存。写作无需额外权限。", Modifier.padding(top = 6.dp), color = Ink.current.muted)
-        PaperSection("提问与回答")
-        Label("在空行输入 ${mind.alias}，写下问题后按回车。也可以选中文字，再请伙伴润色。", size = 15)
-        PaperLink("写作伙伴", model?.takeIf { it.ready }?.let { "${it.model} · ${it.outputLabel}" }
-            ?: "添加模型，分别设置快答和深研的长度。",
-            if (model?.ready == true) "调整" else "连接") { panel(0) }
-        Flag("允许停顿时自动发送", prefs.automaticSend) { desk.configure(prefs.copy(automaticSend = it)) }
-        Label(when {
-            offline -> "完全离线已开启，模型请求已暂停。"
-            prefs.quiet -> "独写中，自动回应已暂停。"
-            else -> "开启后，判断为提问时会把问题和已选上下文发给模型。关闭后仍可主动询问。"
-        }, size = 13, color = Ink.current.muted)
-        PaperLink("上下文与记忆", "查看或撤回本机学到的偏好。", "管理") { desk.page = Page.PERSONALITY }
-        PaperSection("提醒与权限")
-        PaperLink("提醒通知", if (notification) "可从系统设置调整声音和可见性。" else "关闭通知后仍可在约定中查看记录。",
-            if (notification) "已开启" else "去开启") {
-            if (prefs.notificationAsked || context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
-                open(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
-            } else {
-                desk.configure(prefs.copy(notificationAsked = true))
-                desk.wantNotification = true
+    Column(Modifier.fillMaxSize().testTag("mean_setup").background(settingsBackground())
+        .verticalScroll(rememberScrollState()).padding(horizontal = 13.dp).padding(bottom = 24.dp)) {
+        SettingsHint("文稿在本机加密保存。写作无需额外权限。")
+        SettingsGroup("提醒") {
+            SettingRow("提醒通知", if (notification) "已开启" else "未开启") {
+                if (prefs.notificationAsked || context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
+                    open(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+                } else {
+                    desk.configure(desk.options.copy(notificationAsked = true))
+                    desk.wantNotification = true
+                }
+            }
+            if (notification) SettingRow("准时提醒", if (exact) "已开启" else "可选") {
+                open(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${context.packageName}")))
             }
         }
-        if (notification) PaperLink("准时提醒", "未开启时系统可能延迟提醒。", if (exact) "已开启" else "可选") {
-            open(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${context.packageName}")))
+        SettingsHint(when {
+            !notification -> "关闭通知后，仍可在任务中查看提醒。"
+            !exact -> "未开启准时提醒时，系统可能延迟通知。"
+            else -> "点提醒通知可调整声音和可见性。"
+        })
+        SettingsGroup("设备与附件") {
+            SettingRow("设备与工具", "管理权限") {
+                open(Intent(context, MainActivity::class.java).setAction(MainActivity.ACTION_PERMISSIONS))
+            }
+            SettingRow("添加附件", "系统选择器") {
+                desk.openPage(Page.WRITE)
+                desk.show(3, .94f)
+            }
         }
-        PaperLink("附件", "通过系统选择器添加文件。引用前另行授权。", "选择") { panel(3) }
-        PaperLink("设备与工具", "使用特定工具时才需要额外权限。执行前会再次确认。", "查看") {
-            open(Intent(context, MainActivity::class.java).setAction(MainActivity.ACTION_PERMISSIONS))
+        SettingsHint("只读取你选择的附件。引用文件内容前另行确认。")
+        SettingsGroup("提问与回答") {
+            SettingRow("模型与服务", model?.takeIf { it.ready }?.let { "${it.model} · ${it.outputLabel}" }
+                ?: if (offline) "完全离线" else "未连接", action = modelSettings)
+            SettingRow("记忆与偏好", mind.alias, action = memory)
+            SwitchPreference(title = "允许停顿时自动发送", checked = prefs.automaticSend,
+                summary = "停笔后识别到提问时，将问题和选定的参考内容发给模型。",
+                onCheckedChange = { desk.configure(desk.options.copy(automaticSend = it)) })
+            Flag("完全离线", offline, desk::offline)
         }
-        Flag("完全离线", offline, desk::offline)
-        Label("暂停联网回答和需要网络的约定，本地提醒照常。", size = 13, color = Ink.current.muted)
-        Action("回到纸面", Modifier.fillMaxWidth().padding(vertical = 20.dp), chosen = true) { desk.page = Page.WRITE; desk.height = 0f }
+        SettingsHint(when {
+            offline -> "联网回答与联网任务已暂停，本地提醒照常。"
+            prefs.quiet -> "独写中，自动回应已暂停。"
+            else -> "在空行输入 ${mind.alias}，写下问题后按回车。也可选中文字，再请伙伴润色。"
+        })
+        Action("完成", Modifier.fillMaxWidth(), chosen = true, click = back)
     }
 }

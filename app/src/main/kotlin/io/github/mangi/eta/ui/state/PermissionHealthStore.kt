@@ -57,7 +57,6 @@ internal class PermissionHealthStore(
 private fun buildPermissionHealthState(context: Context): PermissionHealthUiState {
     val backgroundRunningEnabled = isIgnoringBatteryOptimizations(context)
     val overlayEnabled = Settings.canDrawOverlays(context)
-    val appListEnabled = hasAppListAccess(context)
     val accessibilityEnabled = isAgentAccessibilityEnabled(context) || AgentAccessibilityService.isAvailable()
     val rootEnabled = RootAccess.isGranted
     val notificationsEnabled = context.getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled()
@@ -133,8 +132,9 @@ private fun buildPermissionHealthState(context: Context): PermissionHealthUiStat
                 id = "app_list",
                 title = context.getString(R.string.state_application_list_reading_135f16),
                 summary = context.getString(R.string.permission_app_list_summary),
-                status = if (appListEnabled) PermissionStatusUi.Available else PermissionStatusUi.Missing,
-                primaryActionLabel = if (appListEnabled) null else context.getString(R.string.state_ui_to_open_13ec17),
+                // 部分系统仅枚举应用就会弹出授权框。只在实际查找应用时查询，权限页保留系统设置入口。
+                status = PermissionStatusUi.SystemManaged,
+                primaryActionLabel = context.getString(R.string.state_ui_go_to_settings_1f2998),
                 group = PermissionGroupUi.Data,
             ),
             PermissionHealthItemUi(
@@ -223,14 +223,4 @@ private fun isAgentAccessibilityEnabled(context: Context): Boolean {
 private fun isIgnoringBatteryOptimizations(context: Context): Boolean {
     val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
     return powerManager?.isIgnoringBatteryOptimizations(context.packageName) ?: false
-}
-
-private fun hasAppListAccess(context: Context): Boolean {
-    return try {
-        val pm = context.packageManager
-        val packages = pm.getInstalledPackages(0)
-        packages.size > 10
-    } catch (e: Exception) {
-        false
-    }
 }

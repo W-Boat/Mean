@@ -41,6 +41,7 @@ fun PermissionStatusUi.color(): Color = when (this) {
     PermissionStatusUi.Warning -> StatusWarning
     PermissionStatusUi.Missing -> StatusError
     PermissionStatusUi.Disabled -> StatusIdle
+    PermissionStatusUi.SystemManaged -> MiuixTheme.colorScheme.primary
 }
 
 @Composable
@@ -49,4 +50,5 @@ fun PermissionStatusUi.label(): String = stringResource(when (this) {
     PermissionStatusUi.Warning -> R.string.status_needs_attention
     PermissionStatusUi.Missing -> R.string.status_unauthorized
     PermissionStatusUi.Disabled -> R.string.status_disabled
+    PermissionStatusUi.SystemManaged -> R.string.state_ui_go_to_settings_1f2998
 })

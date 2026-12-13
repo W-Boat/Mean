@@ -1,13 +1,11 @@
 package io.github.mangi.eta.mean.shell
 
 import android.content.Intent
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.ui.MainActivity
 import io.github.mangi.eta.ui.navigation.AppRoute
@@ -39,12 +37,32 @@ internal enum class EtaSection(val group: String, val title: String, val search:
 
 internal fun etaDestination(name: String?): AppRoute = EtaSection.entries.find { it.name == name }?.route ?: AppRoute.Settings
 
+internal fun EtaSection.matches(term: String) = "$group $title $search $name".contains(term.trim(), ignoreCase = true)
+
+@Composable
+internal fun rememberEtaLauncher(desk: Desk): (EtaSection?) -> Unit {
+    val context = LocalContext.current
+    val focus = LocalFocusManager.current
+    return remember(context, desk, focus) {
+        { section: EtaSection? ->
+            if (!desk.engine.offline.value || section == EtaSection.PERMISSIONS) {
+                focus.clearFocus()
+                desk.editor.hideKeyboard()
+                val intent = Intent(context, MainActivity::class.java).setAction(MainActivity.ACTION_SETTINGS)
+                    .putExtra(MainActivity.EXTRA_SETTINGS_SECTION, section?.name)
+                runCatching { context.startActivity(intent) }.onFailure { desk.notice("暂时无法打开原生设置") }
+            }
+            Unit
+        }
+    }
+}
+
 @Composable
 internal fun NativeTasks(desk: Desk) {
     val context = LocalContext.current
     val offline by desk.engine.offline.collectAsState()
     if (offline) return
-    Action("完整任务工作台  ↗", chosen = true) {
+    SettingRow("完整任务工作台", "Eta") {
         if (!desk.engine.offline.value) {
             desk.editor.hideKeyboard()
             desk.flush()
@@ -52,57 +70,32 @@ internal fun NativeTasks(desk: Desk) {
             context.startActivity(Intent(context, MainActivity::class.java))
         }
     }
-    Label("长任务、子代理和工作区沿用 Eta 原生会话与权限。不会自动附带文稿，费用单独管理。", size = 13, color = Ink.current.muted)
+    SettingsHint("工作台使用独立会话和权限，不会自动附带文稿。费用单独管理。")
 }
 
 @Composable
 internal fun EtaPreferences(desk: Desk) {
-    val context = LocalContext.current
     val offline by desk.engine.offline.collectAsState()
-    var expanded by remember { mutableStateOf(false) }
+    val open = rememberEtaLauncher(desk)
     var query by remember { mutableStateOf("") }
-    fun open(target: EtaSection?) {
-        if (desk.engine.offline.value && target != EtaSection.PERMISSIONS) return
-        desk.editor.hideKeyboard()
-        context.startActivity(Intent(context, MainActivity::class.java).setAction(MainActivity.ACTION_SETTINGS)
-            .putExtra(MainActivity.EXTRA_SETTINGS_SECTION, target?.name))
-    }
-    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(role = Role.Button) { expanded = !expanded }
-        .padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Label("Eta 原生设置", Modifier.weight(1f), strong = expanded)
-        Label(if (expanded) "收起" else "22 项  ›", size = 13, color = Ink.current.muted)
-    }
-    if (!expanded) return
     if (offline) {
-        Label("完全离线时可管理系统权限。恢复联网后可进入其他原生设置。", color = Ink.current.muted, size = 13)
-        Action("权限管理") { open(EtaSection.PERMISSIONS) }
+        SettingsGroup("Eta 原生设置") {
+            SettingRow("权限管理") { open(EtaSection.PERMISSIONS) }
+        }
+        SettingsHint("完全离线时可管理权限。恢复联网后可进入其他原生设置。")
         return
     }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Entry(query, "查找原生设置", Modifier.fillMaxWidth()) { query = it.take(60) }
-        val groups = remember(query) { EtaSection.entries.filter {
-            "${it.group} ${it.title} ${it.search} ${it.name}".contains(query.trim(), ignoreCase = true)
-        }.groupBy { it.group } }
-        if (groups.isEmpty()) Label("没有匹配项", color = Ink.current.muted)
-        for ((name, entries) in groups) {
-            var show by remember(name) { mutableStateOf(false) }
-            key(name) {
-                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button) { show = !show },
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Label(name, Modifier.weight(1f), strong = true)
-                    if (query.isBlank()) Label(if (show) "−" else "+", color = Ink.current.muted)
-                }
-                if (show || query.isNotBlank()) for (entry in entries) {
-                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button) { open(entry) }
-                        .padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Label(entry.title, Modifier.weight(1f))
-                        Label("›", color = Ink.current.muted)
-                    }
-                }
-            }
-        }
-        Action("完整原生设置  ›", chosen = true) { open(null) }
-        Label("服务商与 Mean 共用。纸面外观、文稿备份、记忆和约定仍在 Mean 中单独管理。", size = 13, color = Ink.current.muted)
+    SettingsGroup("Eta 原生设置") {
+        SettingRow("完整原生设置", "${EtaSection.entries.size} 项") { open(null) }
         NativeTasks(desk)
+    }
+    SettingsHint("服务商与 Mean 共用。纸张、文稿备份、记忆与约定在 Mean 中单独管理。")
+    Entry(query, "查找原生设置", Modifier.fillMaxWidth().padding(top = 8.dp)) { query = it.substringBefore('\n').take(60) }
+    val groups = remember(query) { EtaSection.entries.filter { it.matches(query) }.groupBy { it.group } }
+    if (groups.isEmpty()) SettingsHint("没有匹配项，试试「语音」或「工具」。")
+    for ((name, entries) in groups) {
+        SettingsGroup(name) {
+            for (entry in entries) SettingRow(entry.title) { open(entry) }
+        }
     }
 }

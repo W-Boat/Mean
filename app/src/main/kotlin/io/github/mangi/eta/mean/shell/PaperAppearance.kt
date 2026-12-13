@@ -46,6 +46,8 @@ import kotlin.math.roundToInt
 import top.yukonga.miuix.kmp.basic.Slider
 
 private const val KAI = "KaiTi"
+private val namedFaces = linkedMapOf("monospace" to "系统等宽", "sans-serif-medium" to "中黑体",
+    "sans-serif-light" to "细黑体", "sans-serif-condensed" to "紧凑黑体", "serif-monospace" to "等宽衬线")
 
 // Unknown names resolve to Android's default face. A missing Kai family should instead
 // fall back to the same serif used for the white sheet, both here and in PaperInput.
@@ -66,7 +68,7 @@ internal fun paperName(theme: Int) = paperNames.getOrNull(theme) ?: paperNames[1
 
 private fun PaperOptions.faceName() = when {
     family == KAI -> if (kaiFace == null) "楷体 · 衬线替代" else "楷体"
-    family.isNotBlank() -> family
+    family.isNotBlank() -> namedFaces[family] ?: family
     serif -> "系统衬线"
     else -> "系统无衬线"
 }
@@ -105,24 +107,26 @@ internal fun PaperAppearance(desk: Desk, close: () -> Unit) {
         ReadingSample(draft, ::back)
         return
     }
-    Column(Modifier.fillMaxSize()) {
-        SettingsTitle(page.title, ::back)
-        holder.SaveableStateProvider(page.name) {
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp).padding(top = 12.dp, bottom = 24.dp)) {
-                SampleCard(draft, ::preview)
-                Spacer(Modifier.height(32.dp))
+    holder.SaveableStateProvider(page.name) {
+        SettingsFrame(page.title, ::back) {
+            AppearanceControls(draft, ::preview) {
                 if (page == AppearancePage.PAPER) {
-                    Palette(draft.theme) { id ->
-                        if (draft.theme != id) desk.configure(desk.options.copy(theme = id))
+                    SettingsGroup("纸色") {
+                        Column(Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) {
+                            Palette(draft.theme) { id ->
+                                if (draft.theme != id) desk.configure(desk.options.copy(theme = id))
+                            }
+                            MorePapers(draft.theme) { id ->
+                                if (draft.theme != id) desk.configure(desk.options.copy(theme = id))
+                            }
+                        }
                     }
-                    Spacer(Modifier.height(10.dp))
                 }
-                Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
-                    when (page) {
-                        AppearancePage.PAPER -> {
+                when (page) {
+                    AppearancePage.PAPER -> {
+                        SettingsGroup("正文") {
                             SettingRow("正文字体", draft.faceName()) { page = AppearancePage.FONT }
-                            MeasureSlider("字号", draft.font, 13f..36f, 1f, draft.font.roundToInt().toString(), ::commit) {
+                            MeasureSlider("字号", draft.font, 13f..36f, 1f, "${draft.font.roundToInt()} sp", ::commit) {
                                 draft = draft.copy(font = it)
                             }
                             MeasureSlider("行高", draft.spacing, 1.1f..2.5f, .05f, "%.2f".format(draft.spacing), ::commit) {
@@ -130,25 +134,43 @@ internal fun PaperAppearance(desk: Desk, close: () -> Unit) {
                             }
                             SettingRow("页边距与段落", "${draft.margins.toInt()} dp") { page = AppearancePage.PARAGRAPH }
                         }
-                        AppearancePage.PARAGRAPH -> {
-                            MeasureSlider("页边距", draft.margins, 12f..54f, 2f, "${draft.margins.toInt()} dp", ::commit) {
-                                draft = draft.copy(margins = it)
-                            }
-                            MeasureSlider("段间距", draft.gap, 0f..36f, 2f, "${draft.gap.toInt()} dp", ::commit) {
-                                draft = draft.copy(gap = it)
-                            }
-                            MeasureSlider("首行缩进", draft.indent.toFloat(), 0f..4f, 1f, "${draft.indent} 字", ::commit) {
-                                draft = draft.copy(indent = it.roundToInt())
-                            }
+                        SettingsGroup("纸面") {
+                            Flag("显示文稿栏", draft.paperHeader) { desk.configure(desk.options.copy(paperHeader = it)) }
                         }
-                        AppearancePage.FONT -> FontChoices(desk)
-                        AppearancePage.READ -> Unit
                     }
-                    Action("全屏预览", Modifier.fillMaxWidth(), chosen = true, click = ::preview)
-                    if (page == AppearancePage.PAPER) MorePapers(draft.theme) { id ->
-                        if (draft.theme != id) desk.configure(desk.options.copy(theme = id))
+                    AppearancePage.PARAGRAPH -> SettingsGroup("段落") {
+                        MeasureSlider("页边距", draft.margins, 12f..54f, 2f, "${draft.margins.toInt()} dp", ::commit) {
+                            draft = draft.copy(margins = it)
+                        }
+                        MeasureSlider("段间距", draft.gap, 0f..36f, 2f, "${draft.gap.toInt()} dp", ::commit) {
+                            draft = draft.copy(gap = it)
+                        }
+                        MeasureSlider("首行缩进", draft.indent.toFloat(), 0f..4f, 1f, "${draft.indent} 字", ::commit) {
+                            draft = draft.copy(indent = it.roundToInt())
+                        }
                     }
+                    AppearancePage.FONT -> FontChoices(desk)
+                    AppearancePage.READ -> Unit
                 }
+                Action("全屏预览", Modifier.fillMaxWidth().padding(top = 12.dp), chosen = true, click = ::preview)
+            }
+        }
+    }
+}
+
+/** Keep the text near the sliders. In landscape or under the IME it scrolls with the controls. */
+@Composable
+private fun AppearanceControls(draft: PaperOptions, preview: () -> Unit, controls: @Composable ColumnScope.() -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 13.dp).padding(top = 8.dp)) {
+        val pinSample = maxHeight >= 460.dp
+        Column(Modifier.fillMaxSize()) {
+            if (pinSample) {
+                SampleCard(draft, preview)
+                Spacer(Modifier.height(8.dp))
+            }
+            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+                if (!pinSample) SampleCard(draft, preview)
+                controls()
             }
         }
     }
@@ -157,7 +179,7 @@ internal fun PaperAppearance(desk: Desk, close: () -> Unit) {
 @Composable
 private fun MeasureSlider(label: String, value: Float, range: ClosedFloatingPointRange<Float>, step: Float,
                           display: String, commit: () -> Unit, change: (Float) -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(top = 9.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 9.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Label(label, Modifier.weight(1f), size = 16)
             Label(display, size = 16)
@@ -178,36 +200,77 @@ private fun MeasureSlider(label: String, value: Float, range: ClosedFloatingPoin
 }
 
 @Composable
-private fun ColumnScope.FontChoices(desk: Desk) {
+private fun FontChoices(desk: Desk) {
     val p = desk.options
-    var name by rememberSaveable(p.family) { mutableStateOf(p.family.takeUnless { it == KAI }.orEmpty()) }
+    val available = remember { namedFaces.filterKeys { resolvePaperTypeface(it, false) != Typeface.DEFAULT } }
+    val custom = p.family.takeUnless { it == KAI || it in available }.orEmpty()
+    var extra by rememberSaveable { mutableStateOf(custom.isNotEmpty()) }
+    var name by rememberSaveable(p.family) { mutableStateOf(custom) }
     val focus = LocalFocusManager.current
     fun apply(family: String, serif: Boolean) {
         focus.clearFocus()
-        desk.configure(p.copy(family = family, serif = serif))
+        if (p.family != family || p.serif != serif) desk.configure(desk.options.copy(family = family, serif = serif))
     }
-    Column(Modifier.fillMaxWidth().selectableGroup()) {
-        FontRow("系统衬线", p.family.isBlank() && p.serif) { apply("", true) }
-        FontRow("楷体", p.family == KAI) { apply(KAI, true) }
-        if (kaiFace == null) Label("这台设备没有可用的楷体，将使用系统衬线字体。",
-            Modifier.padding(bottom = 8.dp), size = 13, color = Ink.current.muted)
-        FontRow("系统无衬线", p.family.isBlank() && !p.serif) { apply("", false) }
+    SettingsGroup("本机字体") {
+        Column(Modifier.fillMaxWidth().selectableGroup()) {
+            FontRow("系统衬线", Typeface.SERIF, p.family.isBlank() && p.serif) { apply("", true) }
+            FontRow("系统无衬线", Typeface.SANS_SERIF, p.family.isBlank() && !p.serif) { apply("", false) }
+            if (kaiFace != null || p.family == KAI) {
+                FontRow(if (kaiFace == null) "楷体 · 已回退" else "楷体", kaiFace ?: Typeface.SERIF, p.family == KAI) {
+                    apply(KAI, true)
+                }
+            }
+            for ((family, title) in available) {
+                FontRow(title, resolvePaperTypeface(family, false), p.family == family) { apply(family, false) }
+            }
+            if (custom.isNotEmpty()) FontRow(custom, resolvePaperTypeface(custom, p.serif), true) { extra = true }
+        }
     }
-    PaperSection("指定系统字体")
-    Entry(name, "字体族名称，留空使用系统字体", Modifier.fillMaxWidth()) {
-        name = it.substringBefore('\n').take(80)
-    }
-    Action("应用字体", Modifier.align(Alignment.End), chosen = true, enabled = name.trim() != p.family) {
-        apply(name.trim(), p.serif)
+    SettingsHint(if (kaiFace == null) "未找到楷体。缺少的中文字形由系统替代。" else "缺少的中文字形由系统替代。")
+    SettingsGroup {
+        SettingRow("指定系统字体", if (extra) "收起" else "高级") { extra = !extra }
+        if (extra) Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+            Entry(name, "输入字体族名称", Modifier.fillMaxWidth()) { name = it.substringBefore('\n').take(80) }
+            val family = name.trim()
+            val face = remember(family, p.serif) { resolvePaperTypeface(family, p.serif) }
+            if (family.isNotEmpty()) {
+                FontSample(face)
+                if (face == Typeface.DEFAULT || family == KAI && kaiFace == null) {
+                    Label("当前使用系统字形。请检查字体名称。", size = 13, color = Ink.current.muted)
+                }
+            }
+            Action("应用字体", Modifier.align(Alignment.End), chosen = true, enabled = family != p.family) {
+                apply(family, p.serif)
+            }
+        }
     }
 }
 
 @Composable
-private fun FontRow(title: String, active: Boolean, pick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp)
-        .selectable(active, role = Role.RadioButton, onClick = pick), verticalAlignment = Alignment.CenterVertically) {
-        Label(title, Modifier.weight(1f), size = 16)
+private fun FontSample(face: Typeface) {
+    val ink = Ink.current.ink.toArgb()
+    AndroidView(modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp).clearAndSetSemantics { },
+        factory = { context -> TextView(context).apply {
+            text = "渡口的灯，还亮着。  Aa 12"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+            includeFontPadding = false
+        } }, update = { view ->
+            if (view.typeface != face) view.typeface = face
+            if (view.currentTextColor != ink) view.setTextColor(ink)
+        })
+}
+
+@Composable
+private fun FontRow(title: String, face: Typeface, active: Boolean, pick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 64.dp)
+        .selectable(active, role = Role.RadioButton, onClick = pick).padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Label(title, size = 14, strong = active, color = if (active) Ink.current.accent else Ink.current.muted)
+            FontSample(face)
+        }
         if (active) CheckMark(Ink.current.accent)
+        else Spacer(Modifier.width(22.dp))
     }
 }
 
@@ -285,11 +348,13 @@ private val ferry = listOf(
 private fun SampleCard(p: PaperOptions, preview: () -> Unit) {
     val colors = Ink.current
     val shape = RoundedCornerShape(19.dp)
-    Column(Modifier.fillMaxWidth().height(217.dp).clip(shape).background(colors.paper)
+    Column(Modifier.fillMaxWidth().height(188.dp).clip(shape).background(colors.paper)
         .border(1.dp, colors.line, shape).clickable(role = Role.Button, onClickLabel = "全屏预览", onClick = preview)
         .padding(horizontal = p.margins.dp, vertical = 14.dp)) {
-        SampleText("渡口", p, title = true, compact = true)
-        Spacer(Modifier.height(12.dp))
+        if (with(LocalDensity.current) { p.font.sp.toDp() } <= 21.dp) {
+            SampleText("渡口", p, title = true, compact = true)
+            Spacer(Modifier.height(8.dp))
+        }
         SampleText(ferry[0], p, compact = true)
         Spacer(Modifier.height(p.gap.dp))
         SampleText(ferry[1], p, compact = true)

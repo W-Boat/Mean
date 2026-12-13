@@ -35,7 +35,7 @@ internal data class MarkdownInlineStyle(
 ) {
     companion object {
         val Default = MarkdownInlineStyle(
-            linkColor = Color(0xFF3482FF),
+            linkColor = Color.Black,
             codeBackground = Color(0x1F808080),
         )
     }
@@ -422,7 +422,11 @@ internal class MarkdownInlineBuilder(
     private fun linkAnnotation(url: String) = LinkAnnotation.Url(
         url = url,
         styles = TextLinkStyles(
-            style = SpanStyle(color = style.linkColor, fontWeight = FontWeight.Medium),
+            style = SpanStyle(
+                color = style.linkColor,
+                fontWeight = FontWeight.Medium,
+                textDecoration = TextDecoration.Underline,
+            ),
             pressedStyle = SpanStyle(
                 color = style.linkColor,
                 fontWeight = FontWeight.Medium,

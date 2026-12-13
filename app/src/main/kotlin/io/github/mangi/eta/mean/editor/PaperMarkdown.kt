@@ -12,13 +12,18 @@ import android.text.style.BackgroundColorSpan
 import android.text.style.ForegroundColorSpan
 import android.text.style.LeadingMarginSpan
 import android.text.style.LineHeightSpan
+import android.text.style.QuoteSpan
 import android.text.style.RelativeSizeSpan
 import android.text.style.ReplacementSpan
 import android.text.style.StrikethroughSpan
 import android.text.style.StyleSpan
+import android.text.style.SubscriptSpan
 import android.text.style.SuperscriptSpan
 import android.text.style.TypefaceSpan
 import android.text.style.UnderlineSpan
+import io.github.mangi.eta.mean.markdown.InlineKind
+import io.github.mangi.eta.mean.markdown.headingScale
+import io.github.mangi.eta.mean.markdown.inlineMarks
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -32,11 +37,34 @@ internal class PaperMarkdown(private val view: PaperInput) {
     private val style get() = view.style
     private var version = 0L
     private var lastWindow: Window? = null
-    private data class Window(val version: Long, val start: Int, val end: Int, val caret: Caret, val width: Int)
+    private data class Window(val version: Long, val start: Int, val end: Int, val firstActive: Int, val lastActive: Int, val width: Int)
+    private var fenceOffset = 0
+    private var fenceAtOffset = ""
     private class Fold : NoCopySpan
     fun connect(attachments: io.github.mangi.eta.mean.files.AttachmentStore?) { assets.connect(attachments) }
 
-    fun sourceChanged() { version++ }
+    fun sourceChanged(earliestEdit: Int = 0) {
+        version++
+        if (earliestEdit < fenceOffset) {
+            fenceOffset = 0
+            fenceAtOffset = ""
+        }
+    }
+
+    // Cache the opening fence at the start of the overscan window. Ordinary keystrokes,
+    // selection moves and scrolling down never rescan the entire prefix of a long manuscript.
+    private fun fenceAt(text: CharSequence, low: Int): String {
+        if (low < fenceOffset) {
+            fenceOffset = 0
+            fenceAtOffset = ""
+        }
+        while (fenceOffset < low) {
+            val end = text.lineLimit(fenceOffset)
+            fenceAtOffset = nextFence(text, fenceOffset, end, fenceAtOffset)
+            fenceOffset = end + 1
+        }
+        return fenceAtOffset
+    }
     fun dispose() { assets.release(); displayed.clear(); requested.clear() }
 
     fun decorate(text: Editable, layout: Layout, caret: Caret) {
@@ -44,7 +72,9 @@ internal class PaperMarkdown(private val view: PaperInput) {
         val endLine = layout.getLineForVertical(view.scrollY + 2 * view.height)
         val low = text.lineBegin(layout.getLineStart(startLine))
         val high = text.lineLimit(layout.getLineEnd(endLine))
-        val window = Window(version + assets.version, low, high, caret, view.availableWidth)
+        val firstActive = text.lineBegin(caret.left)
+        val lastActive = if (caret.left == caret.right) firstActive else text.lineBegin(caret.right)
+        val window = Window(version + assets.version, low, high, firstActive, lastActive, view.availableWidth)
         if (window == lastWindow) return
         lastWindow = window
         requested.clear()
@@ -65,27 +95,30 @@ internal class PaperMarkdown(private val view: PaperInput) {
             mark(from, until, "fold-color") { ForegroundColorSpan(0) }
         }
         var offset = low
-        var code = style.markdown && WritingRules.insideFence(text, low)
+        var code = if (style.markdown) fenceAt(text, low) else ""
         while (offset < high && offset < text.length) {
             val end = text.lineLimit(offset)
             val active = caret.right >= offset && caret.left <= end
+            val next = if (style.markdown) nextFence(text, offset, end, code) else ""
             if (offset !in from until until && end > offset) {
                 if (style.focusParagraph && !active) foreground(offset, end, style.ink.opacity(.4f))
                 if (style.paragraphGap > 0f) {
                     val px = view.dp(style.paragraphGap.coerceIn(0f, 64f)).roundToInt()
                     mark(end - 1, end, "space$px") { ParagraphHeight(px) }
                 }
-                val fenced = end - offset >= 3 && text[offset] == '`' && text[offset + 1] == '`' && text[offset + 2] == '`'
-                if (style.markdown && (fenced || code)) {
+                val fenced = next != code
+                if (style.markdown && (fenced || code.isNotEmpty())) {
                     val line = text.subSequence(offset, minOf(end, offset + 8192)).toString()
                     mark(offset, end, "mono") { TypefaceSpan("monospace") }
-                    mark(offset, end, "code${style.accent}") { BackgroundColorSpan(style.accent.opacity(.065f)) }
+                    mark(offset, end, "code${style.ink}") { BackgroundColorSpan(style.ink.opacity(.055f)) }
+                    mark(offset, end, "code-size") { RelativeSizeSpan(.88f) }
+                    val inset = (view.textSize * .75f).roundToInt()
+                    mark(offset, end, "code-inset$inset") { LeadingMarginSpan.Standard(inset) }
                     if (fenced) {
-                        if (!active) label(offset, end, line.drop(3).ifBlank { "·" })
-                        code = !code
+                        if (!active) label(offset, end, line.trimStart().drop(maxOf(code.length, next.length)).take(48).ifBlank { "·" })
                     } else for (word in keyword.findAll(line)) foreground(offset + word.range.first, offset + word.range.last + 1, style.accent)
                 } else {
-                    if (style.indent > 0 && text[offset] !in "#-+|> ") {
+                    if (style.indent > 0 && text[offset] !in "#-+|> " && (!style.markdown || text[offset] !in "*!_" && !text[offset].isDigit())) {
                         val amount = (view.textSize * style.indent.coerceAtMost(6)).roundToInt()
                         mark(offset, end, "indent$amount") { LeadingMarginSpan.Standard(amount, 0) }
                     }
@@ -93,10 +126,11 @@ internal class PaperMarkdown(private val view: PaperInput) {
                         // Avoid running inline regular expressions over an entire book pasted without newlines.
                         val left = maxOf(offset, layout.getLineStart(startLine) - 512)
                         val right = minOf(end, layout.getLineEnd(endLine) + 512)
-                        if (right > left) styleLine(text.subSequence(left, right).toString(), left, active, caret, left == offset)
+                        if (right > left) styleLine(text.subSequence(left, right).toString(), left, active, left == offset, right == end)
                     }
                 }
             }
+            code = next
             offset = end + 1
         }
         assets.endWindow()
@@ -125,93 +159,111 @@ internal class PaperMarkdown(private val view: PaperInput) {
         RenderedMark(value, style.accent, width)
     }
     private fun hide(a: Int, b: Int) = label(a, b, "")
-    private fun styleLine(line: String, start: Int, active: Boolean, caret: Caret, full: Boolean) {
+    private fun styleLine(line: String, start: Int, active: Boolean, full: Boolean, complete: Boolean) {
         val end = start + line.length
+        var bodyStart = 0
         if (full) {
             val header = WritingRules.heading.find(line)
             val task = todo.find(line)
+            val list = bullet.find(line)
             when {
                 header != null -> {
                     val n = header.groupValues[1].length
-                    mark(start, end, "heading$n") { RelativeSizeSpan(1.33f - (n - 1) * .06f) }
-                    mark(start, end, "heading-weight") { StyleSpan(Typeface.BOLD) }
+                    mark(start, end, "heading$n") { RelativeSizeSpan(headingScale(n)) }
+                    if (n < 6) mark(start, end, "heading-weight") { StyleSpan(Typeface.BOLD) }
                     if (n == 1 && start == 0) {
                         mark(start, end, "chapter") { AlignmentSpan.Standard(Layout.Alignment.ALIGN_CENTER) }
-                        val gap = view.dp((22f - style.paragraphGap).coerceAtLeast(0f)).roundToInt()
-                        if (gap > 0) mark(end - 1, end, "chapter-space$gap") { ParagraphHeight(gap) }
                     }
+                    val gap = (view.textSize * (if (n == 1 && start == 0) 1.2f else .55f) - view.dp(style.paragraphGap)).roundToInt()
+                    if (gap > 0 && complete) mark(end - 1, end, "heading-space$gap") { ParagraphHeight(gap) }
                     if (!active) hide(start, start + header.value.length)
                 }
-                line.startsWith("> ") -> {
-                    foreground(start, end, style.accent)
-                    if (!active) label(start, start + 2, "▏ ")
+                line.startsWith('>') -> {
+                    val rail = view.dp(3f).roundToInt().coerceAtLeast(1)
+                    val gap = (view.textSize * .8f).roundToInt()
+                    val color = style.ink.opacity(.25f)
+                    mark(start, end, "quote/$rail/$gap/$color") { QuoteSpan(color, rail, gap) }
+                    if (!style.focusParagraph || active) foreground(start, end, style.ink.opacity(.8f))
+                    if (!active) hide(start, start + if (line.startsWith("> ")) 2 else 1)
                 }
-                task != null -> {
-                    val done = task.groupValues[1] != " "
-                    if (!active) label(start, start + task.value.length, if (done) "☑  " else "☐  ")
-                    if (done) mark(start + task.value.length, end, "done") { StrikethroughSpan() }
+                list != null -> {
+                    bodyStart = task?.value?.length ?: list.value.length
+                    val symbol = list.groupValues[2]
+                    val inset = (view.textSize * (if (task != null) 1.7f else 1.35f) + view.paint.measureText(list.groupValues[1])).roundToInt()
+                    mark(start, end, "hanging$inset") { LeadingMarginSpan.Standard(0, inset) }
+                    if (task != null) {
+                        val done = task.groupValues[1] != " "
+                        if (!active) label(start, start + task.value.length, if (done) "☑  " else "☐  ")
+                        if (done) mark(start + task.value.length, end, "done") { StrikethroughSpan() }
+                    } else if (!active && symbol.length == 1) {
+                        val indent = list.groupValues[1].length
+                        label(start + indent, start + list.value.length, if (indent > 0) "◦   " else "•   ")
+                    }
                 }
-                !active && (line.startsWith("- ") || line.startsWith("* ") || line.startsWith("+ ")) -> label(start, start + 2, "•   ")
-                !active && line.trim() in setOf("---", "***", "___") -> {
-                    label(start, end, "", view.availableWidth - 1)
+                !active && complete && line.trim() in rules -> {
+                    mark(start, end, "rule-center") { AlignmentSpan.Standard(Layout.Alignment.ALIGN_CENTER) }
+                    mark(start, end, "rule${style.ink}") { RenderedMark("*   *   *", style.ink.opacity(.38f), -1) }
                     return
                 }
-                !active && line.startsWith('|') && line.endsWith('|') && line.count { it == '|' } >= 3 -> {
+                !active && complete && line.startsWith('|') && line.endsWith('|') && line.count { it == '|' } in 3..25 -> {
                     table(line, start)
                     return
                 }
             }
         }
-        for (m in inline.findAll(line)) {
-            val a = start + m.range.first
-            val b = start + m.range.last + 1
-            val raw = m.value
-            val editing = caret.right >= a && caret.left <= b
-            if (m.range.first > 0 && line[m.range.first - 1] == '\\') continue
-            when {
-                raw.startsWith("![") -> if (!editing) {
-                    val alt = raw.substringAfter("![").substringBefore("](")
-                    val uri = raw.substringAfter("](").dropLast(1)
-                    val image = assets.image(uri)
-                    if (image != null) mark(a, b, image to view.availableWidth) { InlineImage(image, view.availableWidth) }
-                    else label(a, b, "▧  ${alt.ifBlank { "图片" }}")
-                }
-                raw.startsWith("[^") -> {
-                    mark(a, b, "note") { SuperscriptSpan() }
-                    mark(a, b, "note-size") { RelativeSizeSpan(.74f) }
-                    if (!editing) { hide(a, a + 2); hide(b - 1, b) }
-                }
-                raw.startsWith('[') -> {
-                    val close = raw.indexOf("](")
-                    if (close > 1) {
-                        foreground(a + 1, a + close, style.accent)
-                        mark(a + 1, a + close, "url") { UnderlineSpan() }
-                        if (!editing) { hide(a, a + 1); hide(a + close, b) }
-                    }
-                }
-                raw.startsWith('$') -> if (!editing) {
-                    val formula = raw.trim('$')
-                    val math = assets.math(formula)
-                    if (math != null) mark(a, b, "math/$formula/${style.ink}/${view.textSize}/${view.availableWidth}") {
-                        FormulaSpan(math, view.textSize, style.ink, view.availableWidth)
-                    } else foreground(a, b, style.accent)
-                }
-                else -> {
-                    val k = if (raw.startsWith("**") || raw.startsWith("__") || raw.startsWith("~~")) 2 else 1
-                    val left = a + k
-                    val right = b - k
-                    if (left >= right) continue
-                    when (raw.first()) {
-                        '`' -> {
-                            mark(left, right, "mono") { TypefaceSpan("monospace") }
-                            mark(left, right, "inline${style.accent}") { BackgroundColorSpan(style.accent.opacity(.095f)) }
+        val body = line.substring(bodyStart)
+        val base = start + bodyStart
+        inlineMarks(body) { m ->
+            val a = base + m.start
+            val b = base + m.end
+            val left = base + m.left
+            val right = base + m.right
+            when (m.kind) {
+                InlineKind.IMAGE -> {
+                    if (!active) {
+                        val image = assets.image(m.target)
+                        if (full && complete && a == start && b == end) {
+                            mark(a, b, "figure") { AlignmentSpan.Standard(Layout.Alignment.ALIGN_CENTER) }
                         }
-                        '~' -> mark(left, right, "strike") { StrikethroughSpan() }
-                        else -> mark(left, right, "font$k") { StyleSpan(if (k == 2) Typeface.BOLD else Typeface.ITALIC) }
+                        if (image != null) mark(a, b, image to view.availableWidth) { InlineImage(image, view.availableWidth) }
+                        else label(a, b, "▧  ${body.substring(m.left, m.right).ifBlank { "图片" }}")
                     }
-                    if (!editing) { hide(a, left); hide(right, b) }
+                    return@inlineMarks
                 }
+                InlineKind.NOTE, InlineKind.SUP, InlineKind.SUB -> {
+                    if (m.kind == InlineKind.SUB) mark(left, right, "sub") { SubscriptSpan() }
+                    else mark(left, right, "sup") { SuperscriptSpan() }
+                    mark(left, right, "note-size") { RelativeSizeSpan(.75f) }
+                }
+                InlineKind.LINK -> {
+                    if (left == right) return@inlineMarks
+                    mark(left, right, "url") { UnderlineSpan() }
+                    mark(left, right, "link-weight") { StyleSpan(Typeface.BOLD) }
+                }
+                InlineKind.MATH -> {
+                    if (!active) {
+                        val formula = body.substring(m.left, m.right)
+                        val math = assets.math(formula)
+                        if (math != null) mark(a, b, "math/$formula/${style.ink}/${view.textSize}/${view.availableWidth}") {
+                            FormulaSpan(math, view.textSize, style.ink, view.availableWidth)
+                        } else foreground(a, b, style.accent)
+                    }
+                    return@inlineMarks
+                }
+                InlineKind.CODE, InlineKind.KEY -> {
+                    mark(left, right, "mono") { TypefaceSpan("monospace") }
+                    mark(left, right, "inline-size") { RelativeSizeSpan(.85f) }
+                    mark(left, right, "inline${style.ink}") { BackgroundColorSpan(style.ink.opacity(.07f)) }
+                    if (m.kind == InlineKind.KEY) mark(left, right, "kbd") { StyleSpan(Typeface.BOLD) }
+                }
+                InlineKind.HIGHLIGHT -> mark(left, right, "mark${style.ink}") { BackgroundColorSpan(style.ink.opacity(.14f)) }
+                InlineKind.UNDERLINE -> mark(left, right, "underline") { UnderlineSpan() }
+                InlineKind.STRIKE -> mark(left, right, "strike") { StrikethroughSpan() }
+                InlineKind.STRONG -> mark(left, right, "bold") { StyleSpan(Typeface.BOLD) }
+                InlineKind.EMPHASIS -> mark(left, right, "italic") { StyleSpan(Typeface.ITALIC) }
+                InlineKind.TEXT -> return@inlineMarks
             }
+            if (!active) { hide(a, left); hide(right, b) }
         }
     }
 
@@ -223,8 +275,11 @@ internal class PaperMarkdown(private val view: PaperInput) {
         for (i in 1 until pipes.size) {
             val a = pipes[i - 1]
             val b = pipes[i]
-            val content = if (divider) "" else line.substring(a + 1, b).trim()
-            label(start + a, start + b + if (i == pipes.lastIndex) 1 else 0, content, width)
+            val content = line.substring(a + 1, b).trim().replace("\\|", "|")
+            val ink = style.ink
+            mark(start + a, start + b + if (i == pipes.lastIndex) 1 else 0, "cell/$divider/$width/$ink/$content") {
+                RenderedMark(content, ink, width, divider)
+            }
         }
     }
 
@@ -274,13 +329,24 @@ internal class PaperMarkdown(private val view: PaperInput) {
     }
 
     private companion object {
+        fun nextFence(text: CharSequence, start: Int, end: Int, open: String): String {
+            var first = start
+            while (first < end && first - start < 3 && text[first] == ' ') first++
+            if (end - first < 3 || (text[first] != '`' && text[first] != '~')) return open
+            val char = text[first]
+            var after = first + 1
+            while (after < end && text[after] == char) after++
+            if (after - first < 3) return open
+            if (open.isEmpty()) return char.toString().repeat(after - first)
+            if (char != open[0] || after - first < open.length) return open
+            while (after < end && text[after].isWhitespace()) after++
+            return if (after == end) "" else open
+        }
+
         val todo = Regex("^[-+*] \\[([xX ])\\] ")
+        val bullet = Regex("^([ \\t]*)([-+*]|[0-9]{1,9}[.)]) +")
+        val rules = setOf("---", "***", "___")
         val keyword = Regex("\\b(?:fun|return|if|else|true|false|class|object|data|for|while|null|def|import|val|var|const|let|async|await|function)\\b")
-        val inline = Regex(
-            "!?\\[[^\\]\\n]{0,256}\\]\\([^\\n)]{1,2048}\\)|\\[\\^[^\\]\\n]{1,64}\\]|`[^`\\n]+`|" +
-                "\\*\\*[^*\\n]+\\*\\*|__[^_\\n]+__|~~[^~\\n]+~~|\\*[^*\\n]+\\*|(?<!\\w)_[^_\\n]+_(?!\\w)|" +
-                "\\$\\$[^$\\n]+\\$\\$|\\$[^$\\n]+\\$",
-        )
     }
 }
 
@@ -295,7 +361,9 @@ private class ParagraphHeight(private val pixels: Int, private val collapse: Boo
     }
 }
 
-private class RenderedMark(private val value: String, private val ink: Int, private val width: Int) : ReplacementSpan(), NoCopySpan {
+private class RenderedMark(
+    private val value: String, private val ink: Int, private val width: Int, private val divider: Boolean = false,
+) : ReplacementSpan(), NoCopySpan {
     override fun getSize(paint: Paint, text: CharSequence, start: Int, end: Int, fm: Paint.FontMetricsInt?): Int =
         if (width < 0) paint.measureText(value).roundToInt() else width
 
@@ -307,13 +375,18 @@ private class RenderedMark(private val value: String, private val ink: Int, priv
         else {
             val pad = paint.textSize * .25f
             val mid = y - paint.textSize * .3f
-            if (value.isEmpty()) canvas.drawRect(x, mid, x + width, mid + max(1f, pad * .15f), paint)
+            if (divider) {
+                paint.color = ink.opacity(.25f)
+                canvas.drawRect(x, mid, x + width, mid + max(1f, pad * .15f), paint)
+            }
             else {
                 val bound = (width - pad * 2).coerceAtLeast(0f)
-                val count = paint.breakText(value, true, bound, null)
+                val clipped = paint.measureText(value) > bound
+                val count = if (clipped) paint.breakText(value, true, max(0f, bound - paint.measureText("…")), null) else value.length
                 canvas.drawText(value, 0, count, x + pad, y.toFloat(), paint)
-                paint.color = ink.opacity(.4f)
-                canvas.drawRect(x, y - paint.textSize, x + 1, y + pad, paint)
+                if (clipped && paint.measureText("…") <= bound) canvas.drawText("…", x + pad + paint.measureText(value, 0, count), y.toFloat(), paint)
+                paint.color = ink.opacity(.15f)
+                canvas.drawRect(x, y + pad, x + width, y + pad + max(1f, pad * .1f), paint)
             }
         }
         paint.color = original

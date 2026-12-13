@@ -95,4 +95,41 @@ class ShortcutModelTest {
         assertEquals(WritingContext.MARKUP, WritingContext.at("# 标题", Caret(4)))
         assertEquals(WritingContext.SELECTION, WritingContext.at("正文", Caret(0, 2)))
     }
+
+    @Test fun editorAndPreviewKeepAllPinnedKeysOnOneAxisAtEveryWidth() {
+        val custom = Shortcut(label = "第二章时间标记", left = "第二章")
+        val defaults = ShortcutConfig()
+        val narrow = shortcutStrip(defaults, emptyList(), 7)
+        assertEquals(listOf(Tool.IMAGE, Tool.UNDO), narrow.leading.map { it.key.tool })
+        assertEquals(listOf(Tool.COMMA, Tool.PERIOD, Tool.QUOTE), narrow.scrolling.take(3).map { it.key.tool })
+        assertEquals(Tool.REDO, narrow.trailing.single().key.tool)
+        val config = defaults.copy(pinned = defaults.pinned + custom).move(6, -4)
+        for (slots in 2..14) {
+            val row = shortcutStrip(config, listOf(Tool.QUOTE, Tool.BOOK, Tool.BOOK, Tool.QUESTION), slots)
+            val all = row.leading + row.scrolling + row.trailing
+            assertEquals(config.pinned, all.filter { it.pinnedIndex != null }.map { it.key })
+            assertEquals(config.pinned.indices.toList(), all.mapNotNull { it.pinnedIndex })
+            assertEquals(listOf(Tool.BOOK, Tool.QUESTION), all.filter { it.recommended }.map { it.key.tool })
+            assertEquals(1, all.count { it.key == custom })
+            assertTrue(punctuationKeys.all { tool -> all.count { it.key.tool == tool } == 1 })
+        }
+    }
+
+    @Test fun formatTemplatesAreLiteralUndoableAndPreserveBackwardSelection() {
+        val before = "甲\n天气晴朗"
+        val at = Caret(6, 3)
+        for (tool in listOf(Tool.INLINE_CODE, Tool.STRIKE, Tool.UNDERLINE, Tool.CENTER, Tool.COLOR, Tool.BLOCK_MATH)) {
+            val edit = Shortcut(tool).insertion(before, at)
+            assertEquals("甲\n天" + tool.before + "气晴朗" + tool.after, edit.applyTo(before))
+            assertEquals(Caret(at.start + tool.before.length, at.end + tool.before.length), edit.to)
+            assertEquals(before, edit.inverse().applyTo(edit.applyTo(before)))
+        }
+        for (tool in Tool.entries.filter { it.linePrefix }) {
+            val edit = Shortcut(tool).insertion(before, at)
+            assertEquals("甲\n" + tool.before + "天气晴朗", edit.applyTo(before))
+            assertEquals(at, edit.inverse().to)
+        }
+        assertNull(Tool.typed("* "))
+        assertNull(Tool.typed("~~"))
+    }
 }

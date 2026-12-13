@@ -1,6 +1,8 @@
 package io.github.mangi.eta.mean.library
 
 import io.github.mangi.eta.mean.Paper
+import io.github.mangi.eta.mean.markdown.InlineKind
+import io.github.mangi.eta.mean.markdown.inlineMarks
 import java.io.OutputStream
 import java.io.Writer
 
@@ -84,10 +86,31 @@ internal fun checkExportActive() {
     if (Thread.currentThread().isInterrupted) throw InterruptedException()
 }
 
-internal enum class BlockType { TITLE, HEADING, SUBHEADING, BODY, QUOTE, LIST, CODE, RULE, ANSWER }
-internal data class PrintBlock(val type: BlockType, val text: String)
+internal enum class BlockType { TITLE, HEADING, SUBHEADING, BODY, QUOTE, LIST, CODE, RULE, ANSWER, TABLE }
+internal data class PrintBlock(
+    val type: BlockType,
+    val text: String,
+    val level: Int = 0,
+    val cells: List<String> = emptyList(),
+)
 private val heading = Regex("^(#{1,6})[ \\t]+(.+)")
 private val bullet = Regex("^(?:[-+*] +|([0-9]{1,9}[.)]) +)(.+)")
+private val checkbox = Regex("^\\[([xX ])\\] +")
+private val columnRule = Regex(":?-{3,}:?")
+
+// Only commit a table after seeing a matching delimiter. Limit each row, never collect a book.
+private fun String.tableCells(): List<String>? {
+    if (length !in 5..4096 || first() != '|' || last() != '|') return null
+    var start = 1
+    val cells = mutableListOf<String>()
+    for (i in 1 until length) {
+        if (this[i] != '|' || this[i - 1] == '\\') continue
+        if (cells.size == 24) return null
+        cells += substring(start, i).trim().replace("\\|", "|")
+        start = i + 1
+    }
+    return cells.takeIf { it.size >= 2 && start == length }
+}
 
 private fun Paper.startsWithHeading(title: String): Boolean {
     val first = text.lineSequence().firstOrNull { it.isNotBlank() }?.trim() ?: return false
@@ -110,9 +133,32 @@ internal fun splitPrintLine(text: String, consume: (String) -> Unit) {
 private fun parseBlocks(text: String, consume: (PrintBlock) -> Unit, promoteFirst: Boolean = false) {
     var fence = ""
     var first = true
+    var pending: PrintBlock? = null
+    var columns = 0
     for (line in text.lineSequence()) {
         checkExportActive()
         val raw = line.trim()
+        val cells = if (fence.isEmpty() && line.length <= 4096) raw.tableCells() else null
+        val header = pending
+        pending = null
+        if (header != null) {
+            if (cells != null && cells.size == header.cells.size && cells.all { columnRule.matches(it) }) {
+                columns = cells.size
+                consume(header)
+                continue
+            }
+            consume(PrintBlock(BlockType.BODY, header.text))
+        }
+        if (cells != null) {
+            if (cells.size == columns) consume(PrintBlock(BlockType.TABLE, line, cells = cells))
+            else {
+                columns = 0
+                pending = PrintBlock(BlockType.TABLE, line, 1, cells)
+            }
+            first = false
+            continue
+        }
+        columns = 0
         when {
             fence.isNotEmpty() && raw.startsWith(fence) && raw.all { it == fence[0] } -> fence = ""
             fence.isNotEmpty() -> splitPrintLine(line) { consume(PrintBlock(BlockType.CODE, it)) }
@@ -126,10 +172,22 @@ private fun parseBlocks(text: String, consume: (PrintBlock) -> Unit, promoteFirs
                         first && promoteFirst -> BlockType.TITLE
                         h.groupValues[1].length <= 2 -> BlockType.HEADING
                         else -> BlockType.SUBHEADING
-                    }, h.groupValues[2])
-                    raw == "---" || raw == "***" || raw == "___" -> PrintBlock(BlockType.RULE, "")
+                    }, h.groupValues[2], h.groupValues[1].length)
+                    raw == "---" || raw == "***" || raw == "___" -> PrintBlock(BlockType.RULE, "*   *   *")
                     raw.startsWith('>') -> PrintBlock(BlockType.QUOTE, raw.drop(1).trimStart())
-                    list != null -> PrintBlock(BlockType.LIST, list.groupValues[1].ifEmpty { "•" } + "  " + list.groupValues[2])
+                    list != null -> {
+                        val depth = (line.indexOfFirst { !it.isWhitespace() } / 2).coerceIn(0, 4)
+                        val body = list.groupValues[2]
+                        val task = checkbox.find(body)
+                        val marker = when {
+                            task != null -> if (task.groupValues[1] == " ") "☐" else "☑"
+                            list.groupValues[1].isNotEmpty() -> list.groupValues[1]
+                            depth == 0 -> "•"
+                            depth == 1 -> "◦"
+                            else -> "▪"
+                        }
+                        PrintBlock(BlockType.LIST, marker + "  " + body.drop(task?.value?.length ?: 0), depth)
+                    }
                     else -> PrintBlock(BlockType.BODY, line)
                 }
                 splitPrintLine(block.text) { consume(block.copy(text = it)) }
@@ -137,30 +195,31 @@ private fun parseBlocks(text: String, consume: (PrintBlock) -> Unit, promoteFirs
         }
         first = false
     }
+    pending?.let { consume(PrintBlock(BlockType.BODY, it.text)) }
 }
 
-internal enum class RunType { NORMAL, STRONG, EMPHASIS, MONO, STRIKE, LINK }
-internal data class PrintRun(val text: String, val type: RunType = RunType.NORMAL, val url: String = "")
-private val inlineMark = Regex("\\*\\*([^*]+)\\*\\*|__([^_]+)__|`([^`]+)`|~~([^~]+)~~|\\*([^*]+)\\*|!?\\[([^\\]]+)]\\((https?://[^\\s()<>]+)\\)", RegexOption.IGNORE_CASE)
+internal data class PrintRun(val text: String, val type: InlineKind = InlineKind.TEXT, val url: String = "")
+private val webAddress = Regex("https?://[^\\s()<>]+", RegexOption.IGNORE_CASE)
 
 internal fun PrintBlock.runs(consume: (PrintRun) -> Unit) {
-    if (type == BlockType.CODE || type == BlockType.TITLE) {
+    if (type == BlockType.CODE || type == BlockType.RULE || type == BlockType.TITLE && level == 0) {
         consume(PrintRun(text))
         return
     }
     var offset = 0
-    for (item in inlineMark.findAll(text)) {
-        if (item.range.first > offset) consume(PrintRun(text.substring(offset, item.range.first)))
-        val values = item.groupValues
-        consume(when {
-            values[1].isNotEmpty() -> PrintRun(values[1], RunType.STRONG)
-            values[2].isNotEmpty() -> PrintRun(values[2], RunType.STRONG)
-            values[3].isNotEmpty() -> PrintRun(values[3], RunType.MONO)
-            values[4].isNotEmpty() -> PrintRun(values[4], RunType.STRIKE)
-            values[5].isNotEmpty() -> PrintRun(values[5], RunType.EMPHASIS)
-            else -> PrintRun(values[6], RunType.LINK, values[7])
-        })
-        offset = item.range.last + 1
+    inlineMarks(text) { item ->
+        if (item.start > offset) consume(PrintRun(text.substring(offset, item.start)))
+        val value = text.substring(item.left, item.right)
+        val run = when (item.kind) {
+            InlineKind.IMAGE, InlineKind.LINK -> if (value.isNotEmpty() && webAddress.matches(item.target)) {
+                // An image remains an explicit link. Exporting must never fetch external resources.
+                PrintRun(value, InlineKind.LINK, item.target)
+            } else PrintRun(text.substring(item.start, item.end))
+            InlineKind.MATH -> PrintRun(text.substring(item.start, item.end))
+            else -> PrintRun(value, item.kind)
+        }
+        consume(run)
+        offset = item.end
     }
     if (offset < text.length) consume(PrintRun(text.substring(offset)))
 }

@@ -5,6 +5,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -25,6 +26,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -63,10 +65,11 @@ internal fun AnswerComposer(
 ) {
     val paperId = desk.paper.id
     val selected = desk.quote
-    val options = desk.options
+    val options = desk.questionOptions
     val offline by desk.engine.offline.collectAsState()
     val colors = Ink.current
     val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
     val focus = remember(paperId) { FocusRequester() }
     var focused by remember(paperId) { mutableStateOf(false) }
     val text = draft.value
@@ -74,16 +77,17 @@ internal fun AnswerComposer(
     val canSend = text.isNotBlank() && !waiting && (selected == null || selected.matchesOriginal(desk.paper) && selected.question.isNotBlank())
     val follow = reply != null && !reply.waiting && options.contextHistory && !desk.paper.privateEdits && !options.quiet
     val hint = when {
-        selected != null -> "想怎么写这句…"
-        options.quiet -> "独写中，发送前会先确认…"
-        offline -> "离线中，可安排本地提醒…"
-        follow -> "接着说…"
-        else -> "在这里提问…"
+        selected != null -> "想怎么改这句？"
+        options.quiet -> "独写中，发送前确认"
+        offline -> "离线，可设提醒"
+        waiting -> "先写下追问…"
+        follow -> "继续追问…"
+        else -> "写给伙伴…"
     }
-    LaunchedEffect(paperId, desk.focusChat, desk.pane) {
+    LaunchedEffect(paperId, desk.focusChat, desk.pane, selected?.id) {
         if (desk.focusChat && desk.pane == 1) {
             withFrameNanos { }
-            if (desk.paper.id == paperId && desk.focusChat && desk.height > 0f && desk.pane == 1) {
+            if (desk.paper.id == paperId && desk.page == Page.WRITE && desk.focusChat && desk.height > 0f && desk.pane == 1) {
                 focus.requestFocus()
                 desk.focusChat = false
             }
@@ -92,7 +96,7 @@ internal fun AnswerComposer(
     fun submit() {
         val current = desk.paper
         val message = draft.value.trim()
-        if (message.isEmpty() || current.id != paperId || desk.page != Page.WRITE || selected != desk.quote) return
+        if (message.isEmpty() || current.id != paperId || desk.page != Page.WRITE || desk.pane != 1 || selected != desk.quote) return
         if (selected != null && !selected.matchesOriginal(current)) {
             desk.notice("原句有变化，请重新选取。")
             return
@@ -103,9 +107,16 @@ internal fun AnswerComposer(
                 start = selected.start, end = selected.end)
         } else desk.ask(message, action = if (follow) CONTINUE_DISCUSSION else "")
         if (requestId == null) return
+        focusManager.clearFocus()
+        keyboard?.hide()
+        // Keep both the instruction and the original selection until the last approval succeeds.
+        val pending = desk.pending
+        if (pending != null && pending.decision.id == requestId) {
+            desk.pending = pending.copy(fromComposer = true)
+            return
+        }
         draft.value = ""
         desk.quote = null
-        keyboard?.hide()
         desk.show(1, .56f)
         desk.classicPanel = true
     }
@@ -117,11 +128,11 @@ internal fun AnswerComposer(
             modifier = bounds.heightIn(min = 48.dp).focusRequester(focus)
                 .onFocusChanged { focused = it.isFocused }.testTag("mean_answer_input")
                 .semantics { contentDescription = if (selected != null) "就选中的原句提问" else "写给伙伴" },
-            textStyle = TextStyle(color = colors.ink, fontSize = if (selected == null) 16.sp else 17.sp, lineHeight = 24.sp),
-            singleLine = singleLine, maxLines = if (singleLine) 1 else 4,
+            textStyle = TextStyle(color = colors.ink, fontSize = 16.sp, lineHeight = 24.sp),
+            singleLine = singleLine, maxLines = when { singleLine -> 1; selected != null -> 3; else -> 4 },
             keyboardOptions = KeyboardOptions(imeAction = if (singleLine) ImeAction.Send else ImeAction.Default),
             keyboardActions = KeyboardActions(onSend = { submit() }),
-            cursorBrush = SolidColor(colors.ink),
+            cursorBrush = SolidColor(colors.accent),
             decorationBox = { input ->
                 Box(Modifier.fillMaxWidth().padding(vertical = 9.dp), contentAlignment = Alignment.CenterStart) {
                     if (text.isEmpty()) Label(hint, size = 15, color = if (focused) colors.accent else colors.muted, lines = 1)
@@ -131,6 +142,7 @@ internal fun AnswerComposer(
     }
     val attach: @Composable () -> Unit = {
         Box(Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button) {
+            focusManager.clearFocus()
             keyboard?.hide()
             desk.show(3, .94f)
         }, contentAlignment = Alignment.Center) {
@@ -164,23 +176,17 @@ internal fun AnswerComposer(
             }
         }
     }
-    if (selected != null) {
-        Column(modifier.fillMaxWidth()) {
-            SelectedPassage(desk, selected)
-            field(Modifier.fillMaxWidth().padding(horizontal = 5.dp))
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                attach()
-                ModelAndScope(desk)
-                send()
-            }
-        }
-    } else {
-        Row(modifier.fillMaxWidth().heightIn(min = 52.dp).background(colors.field, RoundedCornerShape(23.dp))
-            .padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+    val shape = RoundedCornerShape(21.dp)
+    Column(modifier.fillMaxWidth()) {
+        if (selected != null) SelectedPassage(desk, selected)
+        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).background(colors.field, shape)
+            .border(1.dp, if (focused) colors.accent.copy(alpha = .62f) else colors.line, shape)
+            .padding(vertical = 2.dp), verticalAlignment = Alignment.Bottom) {
             attach()
             field(Modifier.weight(1f))
             send()
         }
+        if (selected != null) ModelAndScope(desk)
     }
 }
 
@@ -198,14 +204,15 @@ private fun SelectedPassage(desk: Desk, selected: Reply) {
     val colors = Ink.current
     var open by remember(selected.id) { mutableStateOf(false) }
     val changed = !selected.matchesOriginal(desk.paper)
-    Row(Modifier.fillMaxWidth().padding(start = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.weight(1f).heightIn(min = 48.dp)
+    Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.Top) {
+        Column(Modifier.weight(1f).heightIn(min = 48.dp)
             .clickable(role = Role.Button, onClickLabel = if (open) "收起原句" else "查看完整原句") { open = !open }
-            .padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Label(if (changed) "原句有变化" else "已选原句", size = 13, color = colors.accent, lines = 1)
-            BasicText(selected.question, Modifier.weight(1f), style = TextStyle(fontFamily = FontFamily.Serif,
-                fontSize = 14.sp, lineHeight = 22.sp, color = colors.muted), maxLines = if (open) Int.MAX_VALUE else 1,
+            .padding(vertical = 4.dp).drawBehind {
+                drawLine(colors.line, Offset(1.dp.toPx(), 0f), Offset(1.dp.toPx(), size.height), 2.dp.toPx())
+            }.padding(start = 10.dp)) {
+            Label(when { changed -> "原句有变化"; open -> "收起原句"; else -> "已选原句" }, size = 13, color = colors.muted)
+            BasicText(selected.question, Modifier.fillMaxWidth(), style = TextStyle(fontFamily = FontFamily.Serif,
+                fontSize = 15.sp, lineHeight = 23.sp, color = colors.ink), maxLines = if (open) Int.MAX_VALUE else 1,
                 overflow = TextOverflow.Ellipsis)
         }
         CloseAnswerAction("取消引用原句") { desk.quote = null; desk.focusChat = true }
@@ -214,7 +221,7 @@ private fun SelectedPassage(desk: Desk, selected: Reply) {
 }
 
 @Composable
-private fun RowScope.ModelAndScope(desk: Desk) {
+private fun ModelAndScope(desk: Desk) {
     val colors = Ink.current
     val keyboard = LocalSoftwareKeyboardController.current
     var model by remember(desk.engine) { mutableStateOf("") }
@@ -224,22 +231,26 @@ private fun RowScope.ModelAndScope(desk: Desk) {
             desk.engine.setupStatus().model.substringAfter(" / ")
         } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { "" }
     }
-    Row(Modifier.weight(1f).heightIn(min = 48.dp).clickable(role = Role.Button, onClickLabel = "选择模型") {
+    val focus = LocalFocusManager.current
+    fun open(index: Int) {
+        focus.clearFocus()
         keyboard?.hide()
-        desk.show(0, .94f)
-    }.padding(horizontal = 3.dp), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Label(model.ifBlank { "选择模型" }, Modifier.weight(1f, fill = false), size = 14, color = colors.muted, lines = 1)
-        Icon(painter = rememberSymbolPainter(MiuixIcons.Symbol.ChevronForward), contentDescription = null,
-            modifier = Modifier.size(12.dp).graphicsLayer { rotationZ = 90f }, tint = colors.muted)
+        desk.show(index, .94f)
     }
-    Row(Modifier.weight(1f).heightIn(min = 48.dp).clickable(role = Role.Button) {
-        keyboard?.hide()
-        desk.show(2, .94f)
-    }.padding(horizontal = 3.dp), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Icon(painter = rememberSymbolPainter(MiuixIcons.Symbol.Scan), contentDescription = null,
-            modifier = Modifier.size(17.dp), tint = colors.muted)
-        Label("参考范围", size = 14, color = colors.muted, lines = 2)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).heightIn(min = 48.dp).clickable(role = Role.Button, onClickLabel = "选择模型") { open(0) }
+            .padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Label(model.ifBlank { "选择模型" }, Modifier.weight(1f, fill = false), size = 14, color = colors.muted, lines = 1)
+            Icon(painter = rememberSymbolPainter(MiuixIcons.Symbol.ChevronForward), contentDescription = null,
+                modifier = Modifier.size(12.dp).graphicsLayer { rotationZ = 90f }, tint = colors.muted)
+        }
+        Row(Modifier.weight(1f).heightIn(min = 48.dp).clickable(role = Role.Button) { open(2) }
+            .padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Icon(painter = rememberSymbolPainter(MiuixIcons.Symbol.Scan), contentDescription = null,
+                modifier = Modifier.size(17.dp), tint = colors.muted)
+            Label("参考范围", size = 14, color = colors.muted)
+        }
     }
 }

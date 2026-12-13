@@ -1,8 +1,8 @@
 package io.github.mangi.eta.mean.engine
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -35,7 +35,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -47,12 +47,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import io.github.mangi.eta.data.model.ReasoningEffort
-import io.github.mangi.eta.ui.components.ChoiceChip
+import io.github.mangi.eta.mean.shell.Chevron
+import io.github.mangi.eta.mean.shell.Ink
+import io.github.mangi.eta.mean.shell.PaperLink
+import io.github.mangi.eta.mean.shell.PaperSection
 import io.github.mangi.eta.ui.components.ModelPickerSheetContent
 import io.github.mangi.eta.ui.components.SettingsTextField
 import io.github.mangi.eta.ui.model.AgentModelPickerProjector
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -66,20 +71,12 @@ import java.util.Locale
 
 @Composable
 private fun Note(label: String) {
-    Text(label, style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceSecondary)
+    Text(label, style = MiuixTheme.textStyles.footnote1.copy(fontSize = 13.sp, lineHeight = 20.sp), color = Ink.current.muted)
 }
 
 @Composable
 private fun Action(label: String, active: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
-    Box(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).clip(RoundedCornerShape(12.dp))
-        .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(vertical = 8.dp, horizontal = 8.dp),
-        contentAlignment = Alignment.Center) {
-        Text(label, color = when {
-            !enabled -> MiuixTheme.colorScheme.onSurfaceSecondary
-            active -> MiuixTheme.colorScheme.primary
-            else -> MiuixTheme.colorScheme.onSurface
-        })
-    }
+    io.github.mangi.eta.mean.shell.Action(label, chosen = active, enabled = enabled, click = onClick)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -113,16 +110,17 @@ internal fun MeanToolApprovals(engine: MeanEngine) {
 
 private data class PanelData(val options: EngineOptions, val catalog: ModelCatalog, val charges: List<Charge>)
 
-private suspend fun MeanEngine.panelData(edit: ((EngineOptions) -> EngineOptions)? = null): PanelData = withContext(Dispatchers.IO) {
+private suspend fun MeanEngine.panelData(ledger: Boolean, edit: ((EngineOptions) -> EngineOptions)?): PanelData = withContext(Dispatchers.IO) {
     val options = if (edit != null) MeanSettings.change(vault, edit) else MeanSettings.read(vault)
-    PanelData(options, availableModels(options), MeanLedger.read(vault).map { it.repriceIfUnknown(options.prices) })
+    val charges = if (ledger) MeanLedger.read(vault).map { it.repriceIfUnknown(options.prices) } else emptyList()
+    PanelData(options, availableModels(options), charges)
 }
 
-private enum class Section { PICK, LENGTH, CONNECT, PERMISSIONS, PRICE, BUDGET, LEDGER }
+private enum class Section { PICK, LENGTH, CONNECT, PERMISSIONS, PRICE, BUDGET, LEDGER, TASK, EFFORT, REMOVE }
 
 @Composable
 private fun Mark(checked: Boolean) {
-    val tint = MiuixTheme.colorScheme.primary
+    val tint = Ink.current.accent
     Box(Modifier.size(22.dp).drawBehind {
         if (checked) {
             val join = Offset(size.width * .40f, size.height * .73f)
@@ -132,44 +130,35 @@ private fun Mark(checked: Boolean) {
     })
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ReplyMode(title: String, detail: String, selected: Boolean, enabled: Boolean, choose: () -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 74.dp).clip(RoundedCornerShape(10.dp))
-        .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = choose)
-        .padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(title, style = MiuixTheme.textStyles.body1.copy(fontSize = 16.sp, fontWeight = FontWeight.Medium))
-            Text(detail, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                style = MiuixTheme.textStyles.footnote1.copy(fontSize = 13.sp, lineHeight = 20.sp),
-                color = MiuixTheme.colorScheme.onSurfaceSecondary)
+private fun <T> Options(items: List<T>, selected: T?, enabled: Boolean, title: (T) -> String, choose: (T) -> Unit) {
+    val colors = Ink.current
+    FlowRow(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        items.forEach { item ->
+            val chosen = item == selected
+            Box(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).clip(RoundedCornerShape(12.dp))
+                .selectable(chosen, enabled = enabled, role = Role.RadioButton) { choose(item) }
+                .padding(vertical = 5.dp).background(if (chosen) colors.tint else Color.Transparent, RoundedCornerShape(10.dp))
+                .padding(horizontal = 10.dp, vertical = 7.dp), contentAlignment = Alignment.Center) {
+                Text(title(item), color = if (chosen) colors.accent else colors.muted, fontSize = 14.sp,
+                    fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Normal)
+            }
         }
-        Mark(selected)
     }
 }
 
 @Composable
-private fun SettingRow(label: String, summary: String, open: Boolean, controls: Boolean = false, onClick: () -> Unit) {
-    val muted = MiuixTheme.colorScheme.onSurfaceSecondary
+private fun SettingRow(label: String, summary: String, open: Boolean, onClick: () -> Unit) {
+    val muted = Ink.current.muted
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(10.dp))
         .semantics { stateDescription = if (open) "已展开" else "已收起" }
         .clickable(role = Role.Button, onClick = onClick).padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        val ink = if (open) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface
-        if (controls) Box(Modifier.size(22.dp).drawBehind {
-            val weight = 1.5.dp.toPx()
-            fun slider(x: Float, y: Float) {
-                val r = 2.3.dp.toPx()
-                drawLine(ink, Offset(2.dp.toPx(), y), Offset(x - r, y), weight, StrokeCap.Round)
-                drawCircle(ink, r, Offset(x, y), style = Stroke(width = weight))
-                drawLine(ink, Offset(x + r, y), Offset(size.width - 2.dp.toPx(), y), weight, StrokeCap.Round)
-            }
-            slider(size.width * .4f, size.height * .28f)
-            slider(size.width * .66f, size.height * .72f)
-        })
+        val ink = Ink.current.accent
         if (summary.isEmpty()) {
             Text(label, Modifier.weight(1f), color = ink, style = MiuixTheme.textStyles.body1.copy(fontSize = 16.sp))
-        } else if (summary.length > 12 || LocalDensity.current.fontScale > 1.25f) {
+        } else if (summary.length > 8 || LocalDensity.current.fontScale > 1.2f) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(label, color = ink)
                 Text(summary, maxLines = 2, overflow = TextOverflow.Ellipsis,
@@ -194,112 +183,158 @@ private fun SettingRow(label: String, summary: String, open: Boolean, controls: 
 
 /** The parent owns vertical scrolling. Only the bounded Eta picker has its own list. */
 @Composable
-internal fun MeanModelPanel(engine: MeanEngine, modifier: Modifier = Modifier) {
+internal fun MeanModelPanel(
+    engine: MeanEngine,
+    modifier: Modifier = Modifier,
+    active: Boolean = true,
+    onManage: (() -> Unit)? = null,
+) {
     val scope = rememberCoroutineScope()
-    val offline by engine.offline.collectAsState()
+    val offline = if (active) engine.offline.collectAsState().value else false
     var data by remember(engine) { mutableStateOf<PanelData?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-    var busy by remember { mutableStateOf(false) }
+    var operation by remember(engine) { mutableStateOf<Job?>(null) }
+    val busy = operation != null
     var section by remember { mutableStateOf<Section?>(null) }
-    var advanced by remember { mutableStateOf(false) }
-    var lane by remember { mutableStateOf(Lane.PRIMARY) }
-    fun reload(keep: Boolean = false, change: ((EngineOptions) -> EngineOptions)? = null) {
-        if (busy) return
-        busy = true
+    var route by remember { mutableStateOf(Lane.PRIMARY) }
+    fun reload(keep: Boolean = false, change: ((EngineOptions) -> EngineOptions)? = null): Job? {
+        if (operation != null || !active) return null
         error = null
-        scope.launch {
+        val ledger = keep && section == Section.LEDGER
+        val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
-                data = engine.panelData(change)
+                data = engine.panelData(ledger, change)
                 if (!keep) section = null
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 error = (e as? MeanFailure)?.hint ?: "未能读写模型设置，请检查可用存储"
-            } finally { busy = false }
+            } finally {
+                if (operation === coroutineContext[Job]) operation = null
+            }
         }
+        operation = job
+        job.start()
+        return job
     }
     fun toggle(item: Section) {
-        if (!busy) {
+        if (active && operation == null) {
             error = null
             section = if (section == item) null else item
         }
     }
-    LifecycleResumeEffect(engine) {
-        reload(keep = true)
-        onPauseOrDispose { }
+    if (active) {
+        LifecycleResumeEffect(engine) {
+            val read = reload(keep = true)
+            onPauseOrDispose {
+                if (operation === read) operation = null
+                read?.cancel()
+            }
+        }
+        BackHandler(section != null && section != Section.PICK) { section = null; error = null }
     }
     Column(modifier.fillMaxWidth().padding(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text("选择模型", modifier = Modifier.padding(vertical = 8.dp).semantics { heading() },
-            style = MiuixTheme.textStyles.body1.copy(fontSize = 21.sp, lineHeight = 30.sp, fontWeight = FontWeight.SemiBold))
-        if (offline) Note("完全离线 · 仍可编辑连接")
+        if (onManage != null) {
+            Text("选择模型", modifier = Modifier.padding(vertical = 8.dp).semantics { heading() },
+                style = MiuixTheme.textStyles.body1.copy(fontSize = 21.sp, lineHeight = 30.sp, fontWeight = FontWeight.SemiBold))
+        }
+        if (!active && data == null) {
+            Note("日常与深研")
+            Text("回答长度", modifier = Modifier.padding(vertical = 16.dp))
+            return@Column
+        }
+        if (offline) Note("已离线，仍可调整模型设置。")
         error?.let { Note(it) }
         val state = data
         if (state == null) {
-            if (busy) Note("读取连接…") else Action("重新读取") { reload() }
+            if (busy || error == null) Note("正在读取模型…") else Action("重新读取") { reload() }
+            if (onManage != null && error != null) PaperLink("管理模型与用量", go = onManage)
             return@Column
         }
         val options = state.options
         val catalog = state.catalog
+        val primary = catalog.find(catalog.idFor(options, Lane.PRIMARY))
+        val lane = when {
+            onManage == null || section == Section.PICK -> route
+            primary == null || !options.forceResearch -> Lane.PRIMARY
+            else -> Lane.RESEARCH
+        }
         val id = catalog.idFor(options, lane)
         val current = catalog.find(id)
-        val everyday = catalog.find(catalog.idFor(options, Lane.PRIMARY))
-        val research = catalog.find(catalog.idFor(options, Lane.RESEARCH))
-        if (everyday != null) {
-            Note("主动提问时默认使用")
-            Column(Modifier.fillMaxWidth().selectableGroup()) {
-                ReplyMode("日常模型", everyday.second.displayName.ifBlank { everyday.second.modelId },
-                    !options.forceResearch, !busy) {
-                    if (options.forceResearch) reload(keep = true) { it.copy(forceResearch = false) }
-                }
-                ReplyMode("深度思考", research?.second?.let { "较长的分析与推理 · ${it.displayName.ifBlank { it.modelId }}" }
-                    ?: "请先在管理模型中选择深研连接", options.forceResearch, !busy && research != null) {
-                    if (!options.forceResearch) reload(keep = true) { it.copy(forceResearch = true) }
+        val modelName = current?.second?.let { it.displayName.ifBlank { it.modelId } }
+        if (onManage != null && primary != null) {
+            Row(Modifier.fillMaxWidth().selectableGroup().background(Ink.current.field, RoundedCornerShape(15.dp))
+                .padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                listOf(false, true).forEach { deep ->
+                    val selected = deep == options.forceResearch
+                    Box(Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
+                        .background(if (selected) Ink.current.accent else Color.Transparent)
+                        .selectable(selected, enabled = active && !busy, role = Role.RadioButton) {
+                            if (!selected) {
+                                if (deep && catalog.find(catalog.idFor(options, Lane.RESEARCH)) == null) {
+                                    route = Lane.RESEARCH
+                                    toggle(Section.PICK)
+                                } else reload { it.copy(forceResearch = deep) }
+                            }
+                        }.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                        Text(if (deep) "深度思考" else "日常", fontSize = 15.sp, fontWeight = FontWeight.Medium,
+                            color = if (selected) MiuixTheme.colorScheme.onPrimary else Ink.current.muted)
+                    }
                 }
             }
+        } else if (onManage == null) {
+            Text("按用途选模型", modifier = Modifier.padding(vertical = 6.dp).semantics { heading() },
+                fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            Options(Lane.entries, route, !busy, Lane::label) { route = it; section = null; error = null }
         }
-        if (everyday == null) {
-            Note(if (catalog.providers.isEmpty()) "连接一个模型后，就可以一起写了。" else "先选一个可用的日常模型。")
-        }
-        val rule = MiuixTheme.colorScheme.onSurface.copy(alpha = .12f)
-        Box(Modifier.fillMaxWidth().heightIn(min = 1.dp).background(rule))
-        SettingRow("输出长度", options.lengths.label, section == Section.LENGTH) { toggle(Section.LENGTH) }
+        if (catalog.providers.isNotEmpty()) {
+            val follow = lane != Lane.PRIMARY && options.routes[lane] == null
+            Row(Modifier.fillMaxWidth().heightIn(min = 58.dp).clip(RoundedCornerShape(12.dp))
+                .clickable(enabled = active && !busy, role = Role.Button, onClickLabel = "选择${lane.label}模型") {
+                    route = lane
+                    toggle(Section.PICK)
+                }
+                .padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(modelName ?: "选择${lane.label}模型", maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        color = Ink.current.accent, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                    if (current != null) Text((if (follow) "跟随日常模型  " else "") + current.first.name,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, color = Ink.current.muted, fontSize = 13.sp)
+                }
+                Chevron()
+            }
+            if (active && section == Section.PICK) key(lane) {
+                Dialog(onDismissRequest = { section = null }) {
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Ink.current.sheet)) {
+                        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("${lane.label}模型", Modifier.weight(1f).semantics { heading() }, fontWeight = FontWeight.Medium)
+                            Action("取消") { section = null }
+                        }
+                        val picker = remember(catalog, id) { AgentModelPickerProjector.project(catalog.providers, current?.first?.id, id) }
+                        ModelPickerSheetContent(picker, id, null) { selection ->
+                            if (selection != null) {
+                                section = null
+                                reload { it.copy(routes = it.routes + (lane to selection),
+                                    forceResearch = it.forceResearch || (onManage != null && lane == Lane.RESEARCH)) }
+                            }
+                        }
+                    }
+                }
+            }
+        } else if (onManage != null) Note("先在管理页添加一个模型。")
+        Box(Modifier.fillMaxWidth().heightIn(min = 1.dp).background(Ink.current.line))
+        SettingRow("回答长度", options.lengths.label, section == Section.LENGTH) { toggle(Section.LENGTH) }
         if (section == Section.LENGTH) {
-            LengthEditor(options.lengths, busy) { lengths -> reload { it.copy(lengths = lengths) } }
+            LengthEditor(options.lengths, busy || !active) { lengths -> reload { it.copy(lengths = lengths) } }
         }
-        SettingRow("管理模型与用量", "", advanced, controls = true) {
-            if (!busy) {
-                advanced = !advanced
-                lane = Lane.PRIMARY
-                section = null
-                error = null
-            }
+        if (onManage != null) {
+            PaperLink("管理模型与用量") { if (active && !busy) onManage() }
+            return@Column
         }
-        if (!advanced && everyday != null) return@Column
-        if (advanced) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Lane.entries.forEach { mode ->
-                ChoiceChip(mode.label, mode == lane, onClick = { lane = mode; section = null; error = null }, enabled = !busy)
-            }
+        if (lane != Lane.PRIMARY && options.routes[lane] != null) {
+            Action("改为跟随日常模型", enabled = !busy && primary != null) { reload { it.copy(routes = it.routes - lane) } }
         }
-        val title = current?.let { (provider, model) ->
-            "${model.displayName.ifBlank { model.modelId }}   ·   ${provider.name}"
-        } ?: "选择连接"
-        if (catalog.providers.isEmpty()) {
-            SettingRow("添加模型", "使用 API 密钥", section == Section.CONNECT) { toggle(Section.CONNECT) }
-        } else {
-            SettingRow(if (advanced) lane.label else "当前模型", title, section == Section.PICK) { toggle(Section.PICK) }
-            if (advanced) Action("添加模型", section == Section.CONNECT) { toggle(Section.CONNECT) }
-        }
-        if (section == Section.PICK && catalog.providers.isNotEmpty()) {
-            val picker = remember(catalog, id) { AgentModelPickerProjector.project(catalog.providers, current?.first?.id, id) }
-            key(lane) {
-                ModelPickerSheetContent(picker, id, null) { selection ->
-                    if (selection != null) reload { it.copy(routes = it.routes + (lane to selection)) }
-                }
-            }
-        }
-        if (lane != Lane.PRIMARY) {
-            if (options.routes[lane] != null) Action("改为跟随日常模型") { reload { it.copy(routes = it.routes - lane) } }
-            else Note("跟随日常模型 · 可以为${lane.label}单独选择服务")
-        }
+        SettingRow("添加模型", "使用 API 密钥", section == Section.CONNECT) { toggle(Section.CONNECT) }
         if (section == Section.CONNECT) {
             ConnectionForm(busy) { model ->
                 reload { old ->
@@ -311,48 +346,32 @@ internal fun MeanModelPanel(engine: MeanEngine, modifier: Modifier = Modifier) {
                 }
             }
         }
-        if (!advanced) return@Column
-        val today = LocalDate.now().toString()
-        val tokens = remember(state.charges, today) { state.charges.filter { it.date == today }.sumOf { it.prompt + it.reply } }
-        SettingRow("今日用量", "$tokens tokens", section == Section.LEDGER) {
-            toggle(Section.LEDGER)
-            if (section == Section.LEDGER) reload(keep = true)
-        }
-        if (section == Section.LEDGER) {
-            UsageHistory(catalog, state.charges)
-            Action("刷新", enabled = !busy) { reload(keep = true) }
-        }
-        if (current != null) {
-            val config = remember(current) { catalog.config(id) }
+        if (id != null && current != null) {
+            val config = remember(catalog, id) { catalog.config(id) }
             Note("${config.baseUrl.toHttpUrlOrNull()?.host.orEmpty()} · 窗口 ${config.knownContextWindow?.toString() ?: "未知"}")
             val efforts = config.reasoningCapabilities?.selectableEfforts.orEmpty()
             if (efforts.isNotEmpty()) {
-                Note("推理强度 · 所有连接共享偏好，快答优先低延迟")
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    val selected = config.reasoningCapabilities?.normalize(ReasoningEffort.fromWireValue(options.effort) ?: ReasoningEffort.DEFAULT)
-                    efforts.forEach { effort ->
-                        ChoiceChip(effort.displayName, selected == effort, onClick = {
-                            reload { it.copy(effort = effort.wireValue) }
-                        }, enabled = !busy)
-                    }
+                val selected = config.reasoningCapabilities?.normalize(ReasoningEffort.fromWireValue(options.effort) ?: ReasoningEffort.DEFAULT)
+                SettingRow("推理强度", selected?.displayName.orEmpty(), section == Section.EFFORT) { toggle(Section.EFFORT) }
+                if (section == Section.EFFORT) {
+                    Note("所有连接共享偏好，快答优先低延迟。")
+                    Options(efforts, selected, !busy, ReasoningEffort::displayName) { effort -> reload { it.copy(effort = effort.wireValue) } }
                 }
-            } else Note("此连接没有可调节的推理档位")
-        }
-        if (id != null && current != null) {
+            }
             val tariff = options.prices[id]
-            Action(if (tariff == null) "设置本模型单价" else "本模型单价 · ¥${tariff.input} 入 / ¥${tariff.output} 出", section == Section.PRICE) { toggle(Section.PRICE) }
+            SettingRow("本模型单价", if (tariff == null) "未设置" else "¥${tariff.input} 入 / ¥${tariff.output} 出",
+                section == Section.PRICE) { toggle(Section.PRICE) }
             if (section == Section.PRICE) key(id) {
                 PriceEditor(tariff, busy) { rate ->
                     reload { it.copy(prices = if (rate == null) it.prices - id else it.prices + (id to rate)) }
                 }
             }
             if (options.privateModels.any { it.id == id }) key(id) {
-                var confirm by remember { mutableStateOf(false) }
-                if (!confirm) Action("移除此连接") { confirm = true }
+                if (section != Section.REMOVE) Action("移除此连接", enabled = !busy) { toggle(Section.REMOVE) }
                 else {
-                    Note("将同时删除本机保存的密钥。关联的定时任务需要重新授权。")
+                    Note("将移除 $modelName 并删除本机密钥。关联的定时任务需要重新授权。")
                     ModelActions {
-                        Action("取消") { confirm = false }
+                        Action("取消") { section = null }
                         Action("确认移除", enabled = !busy) {
                             engine.cancelAll()
                             reload { it.removeModel(id) }
@@ -360,6 +379,24 @@ internal fun MeanModelPanel(engine: MeanEngine, modifier: Modifier = Modifier) {
                     }
                 }
             }
+        }
+        PaperSection("用量与支出")
+        SettingRow("使用记录", "本月", section == Section.LEDGER) {
+            toggle(Section.LEDGER)
+            if (section == Section.LEDGER) reload(keep = true)
+        }
+        if (section == Section.LEDGER) {
+            if (busy) Note("正在读取用量…") else if (error == null) UsageHistory(catalog, state.charges)
+            Action("刷新", enabled = !busy) { reload(keep = true) }
+        }
+        SettingRow("参考资料与支出上限", "", section == Section.BUDGET) { toggle(Section.BUDGET) }
+        if (section == Section.BUDGET) {
+            BudgetEditor(options, busy) { limits, amount -> reload { it.copy(limits = limits, contextBudget = amount) } }
+        }
+        PaperSection("任务与工具")
+        SettingRow("任务额度", options.taskBudget.title, section == Section.TASK) { toggle(Section.TASK) }
+        if (section == Section.TASK) {
+            TaskBudgetChoices(options, busy) { selection -> reload { it.copy(taskBudget = selection.taskBudget) } }
         }
         SettingRow("工具权限与搜索深度", "", section == Section.PERMISSIONS) { toggle(Section.PERMISSIONS) }
         if (section == Section.PERMISSIONS) {
@@ -376,17 +413,9 @@ internal fun MeanModelPanel(engine: MeanEngine, modifier: Modifier = Modifier) {
                 }
             }
             Note("每次研究最多检索或打开网页的次数")
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf(0, 1, 2, 4, 6).forEach { depth ->
-                    ChoiceChip(if (depth == 0) "关" else depth.toString(), options.searchDepth == depth,
-                        onClick = { reload(keep = true) { it.copy(searchDepth = depth) } }, enabled = !busy)
-                }
+            Options(listOf(0, 1, 2, 4, 6), options.searchDepth, !busy, { if (it == 0) "关" else it.toString() }) { depth ->
+                reload(keep = true) { it.copy(searchDepth = depth) }
             }
-        }
-        TaskBudgetChoices(options, busy) { selection -> reload { it.copy(taskBudget = selection.taskBudget) } }
-        SettingRow("参考资料与支出上限", "", section == Section.BUDGET) { toggle(Section.BUDGET) }
-        if (section == Section.BUDGET) {
-            BudgetEditor(options, busy) { limits, amount -> reload { it.copy(limits = limits, contextBudget = amount) } }
         }
         error?.let { if (section != null) Note(it) }
     }
@@ -402,10 +431,9 @@ private fun LengthEditor(lengths: OutputLengths, busy: Boolean, save: (OutputLen
     listOf("快答与日常", "深研、工具与定时").forEachIndexed { index, label ->
         val selected = modes[index]
         Note(label + selected.cap?.let { "   ·   $it tokens" }.orEmpty())
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            LengthMode.entries.forEach { mode ->
-                ChoiceChip(mode.title, mode == selected, onClick = { modes[index] = mode; invalid = false }, enabled = !busy)
-            }
+        Options(LengthMode.entries, selected, !busy, LengthMode::title) { mode ->
+            modes[index] = mode
+            invalid = false
         }
         if (selected == LengthMode.CUSTOM) {
             SettingsTextField("输出上限，32 至 131072 tokens", values[index]) { values[index] = it; invalid = false }
@@ -432,11 +460,7 @@ private fun ConnectionForm(busy: Boolean, save: (PrivateModel) -> Unit) {
     var name by remember { mutableStateOf("") }
     var window by remember { mutableStateOf("") }
     var secret by remember { mutableStateOf("") }
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Wire.entries.forEach { item ->
-            ChoiceChip(item.label, wire == item, onClick = { wire = item }, enabled = !busy)
-        }
-    }
+    Options(Wire.entries, wire, !busy, Wire::label) { wire = it }
     Note("使用服务商提供的基础地址，保留版本路径。密钥仅存于本机加密库。")
     SettingsTextField("HTTPS 基础地址", url) { url = it }
     SettingsTextField("模型 ID", name) { name = it }
@@ -511,6 +535,9 @@ private fun BudgetEditor(options: EngineOptions, busy: Boolean, save: (Limits, I
 @Composable
 private fun UsageHistory(catalog: ModelCatalog, charges: List<Charge>) {
     val format = remember { DateTimeFormatter.ofPattern("MM-dd HH:mm").withZone(ZoneId.systemDefault()) }
+    val today = LocalDate.now().toString()
+    val tokens = remember(charges, today) { charges.filter { it.date == today }.sumOf { it.prompt + it.reply } }
+    Text("今日用量  $tokens tokens", fontWeight = FontWeight.Medium)
     val total = charges.sumOf { it.price ?: 0.0 }
     val known = charges.count { it.price != null }
     if (known > 0) Note("本月已定价部分约 ¥${String.format(Locale.ROOT, "%.5f", total)} · ${charges.size - known} 条费用未知")
