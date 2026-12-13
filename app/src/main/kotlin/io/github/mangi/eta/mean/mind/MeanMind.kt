@@ -355,6 +355,10 @@ internal fun inferMind(
     if (!hand && (policy.waitingForSummons(now) || !policy.enabled(paper))) return MindDecision(MindAction.SILENT, MindIntent.NOTE, false,
         "等待主动召唤", "", paperId = paper.id)
     val context = readContext(paper, instruction, symbol, hasFiles, manual, allowCommands, submitted, binding)
+    if (!hand && context.scene in policy.muted) {
+        return MindDecision(MindAction.SILENT, MindIntent.NOTE, false, "已关闭此类回应", "",
+            paperId = paper.id, scene = context.scene)
+    }
     if (context.listening) {
         // Listening has no provider request, learning sample or memory lookup.
         val result = chooseAction(context, policy, Prediction(), pauseMs, alreadyHandled = false)

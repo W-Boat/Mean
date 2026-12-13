@@ -103,8 +103,11 @@ class AnswerScopeTest {
     }
 
     @Test fun localMutationHasSpecificConfirmationAndIsNeverInferredFromQuote() {
-        val command = MindDecision(MindAction.ANSWER, MindIntent.REMEMBER, true, "", "", subject = "记住一段话")
+        val command = MindDecision(MindAction.ANSWER, MindIntent.REMEMBER, true, "", "", subject = "记住一段话",
+            approvedInstruction = true)
         val call = Call(Paper(book = "河流"), command, "记住一段话", submitted = true)
+        assertFalse(call.copy(decision = command.copy(approvedInstruction = false)).directCommand)
+        assertFalse(call.copy(submitted = false).directCommand)
         assertTrue(call.directCommand)
         assertTrue(requireNotNull(call.localApproval()).second.contains("河流"))
         assertFalse(call.copy(start = 0, end = 5).directCommand)

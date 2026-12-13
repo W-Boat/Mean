@@ -236,6 +236,7 @@ class PaperInputTest {
         val controller = EditorController()
         fun mount(paper: Paper): PaperInput {
             val view = PaperInput(RuntimeEnvironment.getApplication())
+            view.layoutParams = android.view.ViewGroup.LayoutParams(640, 800)
             controller.attach(view, paper)
             view.bind(paper, PaperStyle(reduceMotion = true))
             view.measure(MeasureSpec.makeMeasureSpec(640, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(800, MeasureSpec.EXACTLY))

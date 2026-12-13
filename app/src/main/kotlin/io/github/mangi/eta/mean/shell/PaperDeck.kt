@@ -121,10 +121,13 @@ internal fun Panel(desk: Desk, modifier: Modifier, panelState: SaveableStateHold
                 }
             }
         panelState.SaveableStateProvider("pages") {
-            HorizontalPager(state = pager, modifier = deck, beyondViewportPageCount = 1, key = { cards[it].name },
+            // The pager can observe a new count before its previous key lambda is replaced.
+            // Only the trailing reading slot varies. Both snapshots share the same slot identities.
+            HorizontalPager(state = pager, modifier = deck, beyondViewportPageCount = 1, key = { PaperCard.withReading[it].name },
                 contentPadding = PaddingValues(start = margin, end = margin, top = 3.dp, bottom = gap),
                 pageSpacing = 8.dp, verticalAlignment = Alignment.CenterVertically) { index ->
-                val card = cards[index]
+                val card = PaperCard.withReading[index]
+                if (card !in cards) return@HorizontalPager
                 val front = pager.currentPage == index
                 val active = pager.settledPage == index && !pager.isScrollInProgress && selected == card &&
                     desk.page == Page.WRITE && desk.height > 0f
