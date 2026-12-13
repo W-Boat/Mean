@@ -2,7 +2,6 @@ package io.github.mangi.eta.mean.shell
 
 import android.animation.ValueAnimator
 import android.view.View
-import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
@@ -38,7 +37,7 @@ import io.github.mangi.eta.mean.Paper
 import io.github.mangi.eta.mean.Reply
 import io.github.mangi.eta.mean.editor.Departure
 import io.github.mangi.eta.mean.editor.PaperStyle
-import io.github.mangi.eta.mean.editor.PaperSurface
+import io.github.mangi.eta.mean.editor.PaperInput
 import io.github.mangi.eta.mean.editor.ShortcutPreferences
 import io.github.mangi.eta.mean.library.LibraryTransfer
 import io.github.mangi.eta.mean.library.Publication
@@ -437,7 +436,7 @@ private fun MotionPreferences(desk: Desk) {
     }
 }
 
-/** A private, non-editable PaperSurface plays the same AnswerLayer paths as a real inline reply. */
+/** A non-editable PaperInput plays the same AnswerLayer paths as a real inline reply. */
 @Composable
 private fun MotionSample(p: PaperOptions, mood: String, choice: String, play: Int) {
     val colors = Ink.current
@@ -449,7 +448,7 @@ private fun MotionSample(p: PaperOptions, mood: String, choice: String, play: In
     }
     val style = PaperStyle(background = colors.sheet.toArgb(), ink = colors.ink.toArgb(), accent = colors.accent.toArgb(),
         partner = colors.partner.toArgb(), breathing = p.breathing, breathMillis = 1900 + tone, margin = 16f, shortcuts = false,
-        fontFamily = p.family, serif = p.serif, fontSize = p.font.coerceIn(15f, 20f), privateTyping = true,
+        fontFamily = p.family, serif = p.serif, fontSize = p.font.coerceIn(15f, 20f), privateTyping = true, motionSample = true,
         departure = Departure.entries.firstOrNull { it.name == choice } ?: Departure.DISSOLVE)
     val sample = remember {
         val text = "雨停了。"
@@ -468,17 +467,15 @@ private fun MotionSample(p: PaperOptions, mood: String, choice: String, play: In
     }
     val paper = if (removed) empty else sample
     AndroidView(factory = { context ->
-        PaperSurface(context).apply {
+        PaperInput(context).apply {
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-            input.isFocusable = false
-            input.isClickable = false
-            input.isLongClickable = false
-            input.showSoftInputOnFocus = false
-            input.isEnabled = false
-            // Keep the example passive even over the editor's custom reply touch targets.
-            addView(View(context).apply { isClickable = true }, MATCH_PARENT, MATCH_PARENT)
+            isFocusable = false
+            isClickable = false
+            isLongClickable = false
+            showSoftInputOnFocus = false
+            isCursorVisible = false
         }
-    }, modifier = Modifier.fillMaxWidth().height(124.dp * LocalDensity.current.fontScale.coerceAtLeast(1f))
+    }, modifier = Modifier.fillMaxWidth().height(138.dp * LocalDensity.current.fontScale.coerceAtLeast(1f))
         .testTag("mean_motion_preview").semantics { contentDescription = "动效示例。雨停了。屋檐还在滴水。" },
-        onReset = null, onRelease = { it.input.release() }, update = { it.input.bind(paper, style) })
+        onReset = null, onRelease = { it.release() }, update = { it.bind(paper, style) })
 }

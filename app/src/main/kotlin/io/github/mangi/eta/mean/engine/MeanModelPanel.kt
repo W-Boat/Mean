@@ -247,7 +247,7 @@ internal fun MeanModelPanel(
         val state = data
         if (state == null) {
             if (busy || error == null) Note("正在读取模型…") else Action("重新读取") { reload() }
-            if (onManage != null && error != null) PaperLink("管理模型与用量", go = onManage)
+            if (onManage != null) PaperLink("管理模型与用量", go = onManage)
             return@Column
         }
         val options = state.options

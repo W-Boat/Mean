@@ -216,7 +216,7 @@ internal class PaperInput(context: Context) : EditText(context) {
                 setText(paper.text, BufferType.EDITABLE)
                 source = paper.text
                 place(Caret(pos))
-                post { reveal(pos) }
+                if (!appearance.motionSample) post { reveal(pos) }
             } else if (external) {
                 activePairs.clear()
                 composingBatch = false
@@ -256,7 +256,11 @@ internal class PaperInput(context: Context) : EditText(context) {
         extraBottom = extra
         val inset = minOf(dp(style.margin.coerceIn(4f, 70f)).roundToInt(), if (viewportWidth > 0) viewportWidth / 5 else Int.MAX_VALUE)
         val top = if (style.typewriter) (viewportHeight * .35f).roundToInt() else minOf(dp(24f).roundToInt(), viewportHeight / 8)
-        val bottom = (if (style.typewriter) (viewportHeight * .57f).roundToInt() else dp(62f).roundToInt()) + extra
+        val bottom = when {
+            style.motionSample -> 0
+            style.typewriter -> (viewportHeight * .57f).roundToInt()
+            else -> dp(62f).roundToInt()
+        } + extra
         if (paddingLeft != inset || paddingTop != top || paddingBottom != bottom) setPadding(inset, top, inset, bottom)
     }
 
@@ -729,6 +733,11 @@ internal class PaperInput(context: Context) : EditText(context) {
         replies.pause()
     }
 
+    override fun scrollTo(x: Int, y: Int) {
+        // TextView can try to scroll to the caret as an inline reply changes the line height.
+        if (started && style.motionSample) super.scrollTo(0, 0) else super.scrollTo(x, y)
+    }
+
     override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
         super.onScrollChanged(l, t, oldl, oldt)
         if (started && !composing && t != oldt) queueStyle()
@@ -870,6 +879,7 @@ internal class PaperInput(context: Context) : EditText(context) {
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (style.motionSample) return false
         if (replies.handle(event)) return true
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             pressX = event.x; pressY = event.y

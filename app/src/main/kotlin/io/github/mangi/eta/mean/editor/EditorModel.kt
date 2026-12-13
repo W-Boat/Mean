@@ -44,6 +44,7 @@ internal data class PaperStyle(
     val hideShortcuts: Boolean = false,
     val partner: Int = 0xff356761.toInt(),
     val markdownPairs: Boolean = true,
+    val motionSample: Boolean = false,
 )
 
 internal data class Caret(val start: Int, val end: Int = start) {

@@ -50,6 +50,7 @@ fun ScaffoldPage(
     listState: LazyListState = rememberLazyListState(),
     scrollBehavior: ScrollBehavior = MiuixScrollBehavior(),
     compactTitle: Boolean = false,
+    navigationIcon: @Composable () -> Unit = { TopBarBackButton(onClick = onBack) },
     content: LazyListScope.() -> Unit,
 ) {
     val surfaceColor = MiuixTheme.colorScheme.surface
@@ -98,7 +99,7 @@ fun ScaffoldPage(
                 expandable = expandable,
                 scrollBehavior = scrollBehavior,
                 isContentScrolled = isContentScrolled,
-                navigationIcon = { TopBarBackButton(onClick = onBack) },
+                navigationIcon = navigationIcon,
                 actions = actions,
                 bottomContent = { topBarBottomContent(demandPageBackdrop) },
             )

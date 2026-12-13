@@ -348,16 +348,22 @@ private val ferry = listOf(
 private fun SampleCard(p: PaperOptions, preview: () -> Unit) {
     val colors = Ink.current
     val shape = RoundedCornerShape(19.dp)
-    Column(Modifier.fillMaxWidth().height(188.dp).clip(shape).background(colors.paper)
+    // Only show complete lines in the pinned swatch. The expanded preview keeps all paragraphs.
+    val line = with(LocalDensity.current) { p.font.sp.toDp() * maxOf(1.5f, p.spacing) }
+    val titleHeight = with(LocalDensity.current) { (p.font + 4f).sp.toDp() * 1.6f + 8.dp }
+    val pair = line * 2 + p.gap.dp
+    Column(Modifier.fillMaxWidth().height(maxOf(188.dp, line + 38.dp)).clip(shape).background(colors.paper)
         .border(1.dp, colors.line, shape).clickable(role = Role.Button, onClickLabel = "全屏预览", onClick = preview)
-        .padding(horizontal = p.margins.dp, vertical = 14.dp)) {
-        if (with(LocalDensity.current) { p.font.sp.toDp() } <= 21.dp) {
+        .padding(horizontal = p.margins.dp, vertical = 14.dp), verticalArrangement = Arrangement.Center) {
+        if (titleHeight + pair <= 150.dp) {
             SampleText("渡口", p, title = true, compact = true)
             Spacer(Modifier.height(8.dp))
         }
         SampleText(ferry[0], p, compact = true)
-        Spacer(Modifier.height(p.gap.dp))
-        SampleText(ferry[1], p, compact = true)
+        if (pair <= 150.dp) {
+            Spacer(Modifier.height(p.gap.dp))
+            SampleText("父亲站在栈桥尽头。", p, compact = true)
+        }
     }
 }
 
@@ -399,7 +405,13 @@ private fun SampleText(value: String, p: PaperOptions, title: Boolean = false, c
         }
     }
     AndroidView(
-        factory = { context -> TextView(context).apply { includeFontPadding = false } },
+        factory = { context -> TextView(context).apply {
+            includeFontPadding = false
+            if (compact) {
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            }
+        } },
         modifier = Modifier.fillMaxWidth(),
         update = { view ->
             view.gravity = if (title) android.view.Gravity.CENTER_HORIZONTAL else android.view.Gravity.START

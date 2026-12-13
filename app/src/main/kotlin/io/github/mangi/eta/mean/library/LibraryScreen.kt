@@ -96,6 +96,7 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.glass.GlassBottomSheet
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Bookmark
+import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
 import top.yukonga.miuix.kmp.icon.symbol.Ok
 import top.yukonga.miuix.kmp.icon.symbol.More
 import top.yukonga.miuix.kmp.icon.symbol.Search
@@ -124,7 +125,9 @@ internal fun CollectionPage(
         val compact = compactTitle || maxHeight < 480.dp
         MiuixTheme(colors = scheme) {
             CompositionLocalProvider(LocalIndication provides indication) {
-                ScaffoldPage(title, onBack, listState = listState, compactTitle = compact, actions = actions, content = content)
+                ScaffoldPage(title, onBack, listState = listState, compactTitle = compact, actions = actions,
+                    navigationIcon = { CollectionIcon(MiuixIcons.Symbol.ChevronBackward, "返回", onClick = onBack) },
+                    content = content)
             }
         }
     }

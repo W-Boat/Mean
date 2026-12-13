@@ -88,6 +88,18 @@ class NativePaperRenderTest {
                 val image = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
                 view.draw(Canvas(image))
                 path.outputStream().use { assertTrue(image.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+                if (name == "27-motion") {
+                    val bounds = node("mean_motion_preview").boundsInRoot
+                    val left = bounds.left.toInt() + 8
+                    val right = bounds.right.toInt() - 8
+                    val top = bounds.top.toInt() + 6
+                    val bottom = bounds.bottom.toInt() - 6
+                    // Ignore the rounded group corners. Verify the actual two lines of ink, not just a test tag.
+                    val rows = (top until bottom).filter { y ->
+                        (left until right).count { x -> android.graphics.Color.green(image.getPixel(x, y)) < 200 } >= 5
+                    }
+                    assertTrue("动效示例应显示原文和回答", rows.size > 16 && rows.last() - rows.first() > 64)
+                }
                 image.recycle()
             }
             advance(10)
@@ -138,11 +150,12 @@ class NativePaperRenderTest {
             advance(70)
             assertEquals(0, desk.pane)
             for (frame in 1..120) {
-                if (lookup("管理模型与用量") != null) break
+                if (lookup("正在读取模型…") == null) break
                 advance(2)
             }
+            assertTrue(node("管理模型与用量").boundsInRoot.height > 0f)
             capture("14-model")
-            desk.openModelSettings()
+            assertTrue(node("管理模型与用量").config[SemanticsActions.OnClick].action?.invoke() == true)
             advance(24)
             capture("15-manage")
             activity.onBackPressedDispatcher.onBackPressed()
