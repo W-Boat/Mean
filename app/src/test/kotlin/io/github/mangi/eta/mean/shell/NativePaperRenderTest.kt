@@ -208,16 +208,16 @@ class NativePaperRenderTest {
             desk.notice("已保存")
             assertNull(requireNotNull(desk.message).button)
             desk.message = null
-            desk.options = desk.options.copy(theme = 3, motion = false)
-            desk.paper = Paper(text = "# 南站\n\n## 迟来的信\n> 这是她第一次独自旅行。\n\n**末班车** 开走了。\n- 一张旧票\n- 一本 `日记`\n\n***\n\n天光微亮。", selection = 0).indexed()
+            val sample = "# 南站\n\n## 迟来的信\n> 这是她第一次独自旅行。\n\n**末班车** 开走了。\n- 一张旧票\n- 一本 `日记`\n\n***\n\n天光微亮。"
+            desk.applyRestored(desk.options.copy(theme = 3, motion = false),
+                Paper(text = sample, selection = sample.length), resume = true)
             advance(24)
             capture("20-night-markdown")
             desk.openTools()
             advance(18)
             capture("21-night-deck")
             desk.closeSheet()
-            desk.paper = Paper()
-            desk.options = desk.options.copy(theme = 1)
+            desk.applyRestored(desk.options.copy(theme = 1), Paper(), resume = true)
             advance(20)
             capture("22-blank")
             desk.openPage(Page.LIBRARY)
