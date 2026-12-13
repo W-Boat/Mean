@@ -61,6 +61,15 @@ internal class PaperInput(context: Context) : EditText(context) {
     private val markup = PaperMarkdown(this)
     private val history = EditHistory()
     private val brush = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val quotePath = android.graphics.Path()
+    private val quotePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    internal var quotedRange: IntRange? = null
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidate()
+            if (value != null) post { if (quotedRange == value && !composingNow()) reveal(value.last + 1) }
+        }
     private val light = CursorLight()
     private val current get() = Caret(selectionStart.coerceAtLeast(0), selectionEnd.coerceAtLeast(0))
     private var lastCaret = Caret(0)
@@ -570,6 +579,7 @@ internal class PaperInput(context: Context) : EditText(context) {
         if (!started) return
         adjustPadding(extraBottom)
         if (w != oldw) { markup.sourceChanged(); replies.resize() }
+        if (h < oldh && !composingNow()) quotedRange?.let { reveal(it.last + 1) }
         queueStyle()
         refreshInk()
     }
@@ -665,6 +675,18 @@ internal class PaperInput(context: Context) : EditText(context) {
     }
 
     override fun onDraw(canvas: Canvas) {
+        // After focus moves to the question, keep its origin visible without modifying the IME selection.
+        val span = quotedRange
+        val lines = layout
+        if (span != null && lines != null && !span.isEmpty() && span.first >= 0 && span.last < length() &&
+            (!isFocused || selectionStart == selectionEnd) && !composingNow()) {
+            val save = canvas.save()
+            canvas.translate(totalPaddingLeft.toFloat(), totalPaddingTop.toFloat())
+            lines.getSelectionPath(span.first, span.last + 1, quotePath)
+            quotePaint.color = style.accent.opacity(.11f)
+            canvas.drawPath(quotePath, quotePaint)
+            canvas.restoreToCount(save)
+        }
         super.onDraw(canvas)
         if (inkLayer == null) drawInk(canvas, 0, 0)
     }

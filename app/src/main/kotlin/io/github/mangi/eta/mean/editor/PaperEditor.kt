@@ -134,6 +134,7 @@ internal fun PaperEditor(
     onChat: () -> Unit = {},
     onWrite: () -> Unit = {},
     onTasks: () -> Unit = {},
+    quotedRange: IntRange? = null,
 ) {
     // Distinct documents never share the Editable, IME state, undo history or delayed callbacks.
     key(paper.id, controller) {
@@ -176,6 +177,7 @@ internal fun PaperEditor(
                         onSelection(a, b)
                     }
                     view.bind(paper, style)
+                    view.quotedRange = quotedRange
                     controller.selectionOwner = paper.id.takeIf { view.selectionStart != view.selectionEnd }
                     view.connect(attachments)
                 },

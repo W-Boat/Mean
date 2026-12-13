@@ -266,12 +266,15 @@ private fun PaperHome(desk: Desk) {
         LaunchedEffect(close) { if (close) haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
         val doc = desk.paper
         val temporary = desk.transient
-        val display = remember(doc, temporary) {
-            val inline = doc.replies.filterNot { it.folded }
-            doc.copy(replies = if (temporary == null) inline else inline + temporary)
-        }
         val open by remember { derivedStateOf { desired() > .003f || desk.height > 0f } }
         val preview by remember { derivedStateOf { desired() <= .18f } }
+        val expanded = open && !preview && !desk.toolsHome && desk.pane == 1
+        val inPanel = if (expanded && desk.quote == null) desk.active?.takeUnless { it.waiting } else null
+        val source = (desk.quote ?: inPanel)?.takeIf { open && !it.accepted && it.matchesOriginal(doc) }
+        val display = remember(doc, temporary, inPanel?.id) {
+            val inline = doc.replies.filterNot { it.folded || it.id == inPanel?.id }
+            doc.copy(replies = if (temporary == null || temporary.id == inPanel?.id) inline else inline + temporary)
+        }
         val keyboard = WindowInsets.isImeVisible
         val toolbar = if (prefs.shortcuts && keyboard && usable >= 144.dp) 48.dp else 0.dp
         val stops = remember(usable, toolbar) { PaperStops(usable, toolbar) }
@@ -314,6 +317,7 @@ private fun PaperHome(desk: Desk) {
             PaperEditor(paper = display, onEdit = desk::edit, onReply = desk::gesture, onAsk = desk::selectionAction,
                 modifier = Modifier.align(Alignment.TopCenter).widthIn(max = 800.dp).fillMaxSize(), style = design.copy(hideShortcuts = true), autoFocus = prefs.autoFocus && desk.height == 0f,
                 onSelection = desk::selection, controller = desk.editor, attachments = desk.files,
+                quotedRange = source?.let { it.start until it.end },
                 onPickImage = { if (desk.chooseImage()) photo.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) },
                 onInsertLink = { if (desk.draft == null) insertingLink = true else desk.notice("请先结束指令输入") },
                 onChat = { desk.quickEntry(QuickEntry.CHAT) }, onWrite = { desk.quickEntry(QuickEntry.WRITE) },
@@ -443,8 +447,10 @@ private fun PaperHome(desk: Desk) {
                             insertLink = { if (desk.draft == null) insertingLink = true else desk.notice("请先结束指令输入") },
                             onClassic = { question.value = desk.mobileDraft })
                     }
-                } else Panel(desk, area, panelState, question, motion, preview, ::history) {
-                    if (desk.draft == null) insertingLink = true else desk.notice("请先结束指令输入")
+                } else CompositionLocalProvider(Ink provides colors.copy(partner = Color(design.partner))) {
+                    Panel(desk, area, panelState, question, motion, preview, ::history) {
+                        if (desk.draft == null) insertingLink = true else desk.notice("请先结束指令输入")
+                    }
                 }
             }
         }
