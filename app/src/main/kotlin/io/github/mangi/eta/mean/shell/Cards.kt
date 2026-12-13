@@ -112,11 +112,18 @@ internal fun AnswerBody(id: String, text: String, streaming: Boolean, motion: Bo
         if (streaming) Label(answer.intro, size = 16)
         else StaticMarkdown(answer.intro, MarkdownTone.Answer)
     }
-    answer.card?.let { card -> key(id, card) {
+    val card = answer.card
+    if (card != null) key(id, card) {
         if (card.kind == "dialogue") {
             StorySurface(id, card, streaming, motion && ValueAnimator.areAnimatorsEnabled(), insert)
-            return@key
-        }
+        } else StandardCard(id, card, insert)
+    }
+    if (answer.fallback.isNotBlank()) Label(answer.fallback, size = 16)
+    if (answer.rest.isNotBlank()) StaticMarkdown(answer.rest, MarkdownTone.Answer)
+}
+
+@Composable
+private fun StandardCard(id: String, card: ResponseCard, insert: (String) -> Unit) {
         val colors = Ink.current
         var entries by rememberSaveable(id) { mutableStateOf<List<String>>(List(card.rows.size) { "" }) }
         var marked by rememberSaveable(id) { mutableStateOf<List<Int>>(emptyList()) }
@@ -171,7 +178,4 @@ internal fun AnswerBody(id: String, text: String, streaming: Boolean, motion: Bo
                 insert((listOf(card.title) + content).joinToString("\n"))
             }
         }
-    } }
-    if (answer.fallback.isNotBlank()) Label(answer.fallback, size = 16)
-    if (answer.rest.isNotBlank()) StaticMarkdown(answer.rest, MarkdownTone.Answer)
 }

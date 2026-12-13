@@ -150,7 +150,7 @@ internal fun AnswerComposer(
                 scaleX = .94f + strength * .06f
                 scaleY = scaleX
             }.drawBehind {
-                drawCircle(colors.ink.copy(alpha = .075f + .925f * strength))
+                drawCircle(colors.accent.copy(alpha = .075f + .925f * strength))
                 if (!waiting) {
                     val stroke = 1.85.dp.toPx()
                     val point = center.copy(y = center.y - 7.dp.toPx())

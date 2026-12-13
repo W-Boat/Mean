@@ -1,5 +1,6 @@
 package io.github.mangi.eta.mean.shell
 
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.mean.Origin
 import io.github.mangi.eta.mean.Paper
@@ -9,6 +10,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NativePaperTest {
+    @Test fun controlsStayMonochromeWhenThePaperAndSecondPenChange() {
+        for (theme in 0..7) for (night in listOf(true, false)) {
+            val palette = inks(theme, night)
+            assertEquals(if (palette.dark) Color.White else Color.Black, palette.accent)
+            assertNotEquals(palette.partner, palette.accent)
+        }
+    }
+
     @Test fun oldDataHasNativeDefaultsAndNoAutomaticNetworkConsent() {
         val prefs = Json.decodeFromString<PaperOptions>("{}")
         assertEquals(1, prefs.theme)

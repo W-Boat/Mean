@@ -159,13 +159,13 @@ private fun WaitingPen(motion: Boolean, label: String) {
         Box(Modifier.width(2.dp).height(21.dp).graphicsLayer {
             alpha = opacity?.value ?: 1f
             scaleY = .86f + .14f * alpha
-        }.background(Ink.current.accent, CircleShape))
+        }.background(Ink.current.partner, CircleShape))
     }
 }
 
 @Composable
 private fun Passage(text: String) {
-    val tint = Ink.current.accent
+    val tint = Ink.current.partner
     SelectionContainer {
         BasicText(text, Modifier.fillMaxWidth().padding(vertical = 14.dp).drawBehind {
             val x = 1.2.dp.toPx()
@@ -180,7 +180,7 @@ private fun PrimaryAction(text: String, modifier: Modifier = Modifier, onClick: 
     val colors = Ink.current
     Box(modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp))
         .clickable(role = Role.Button, onClick = onClick).padding(vertical = 4.dp)
-        .background(colors.ink, RoundedCornerShape(22.dp)).padding(horizontal = 22.dp, vertical = 8.dp),
+        .background(colors.accent, RoundedCornerShape(22.dp)).padding(horizontal = 22.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center) {
         Label(text, color = colors.paper, size = 15)
     }
@@ -291,7 +291,7 @@ private fun ReplyProse(text: String, writing: Boolean, motion: Boolean) {
                 val x = (cursor.left + 1.dp.toPx()).coerceAtMost(size.width - 1.dp.toPx())
                 val dy = cursor.height * .32f
                 val y = cursor.center.y
-                drawLine(colors.accent, Offset(x, y - dy), Offset(x, y + dy), 2.dp.toPx(), StrokeCap.Round)
+                drawLine(colors.partner, Offset(x, y - dy), Offset(x, y + dy), 2.dp.toPx(), StrokeCap.Round)
             }
         }, style = TextStyle(fontFamily = FontFamily.Serif, fontSize = 17.sp, lineHeight = 30.sp, color = colors.ink),
             onTextLayout = { result -> tail = if (writing) result.getCursorRect(result.layoutInput.text.length) else null })

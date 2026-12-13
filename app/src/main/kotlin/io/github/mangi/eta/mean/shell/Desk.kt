@@ -160,13 +160,7 @@ internal class Desk(val app: Application) : AndroidViewModel(app) {
             }
             try {
                 val (prefs, saved) = result.await()
-                failure = false
-                options = prefs
-                if (id != null && saved != null) {
-                    paper = saved.indexed()
-                    savedRevision = saved.revision
-                } else previous = saved?.id
-                ready = true
+                applyRestored(prefs, saved, resume = id != null)
             } catch (err: Exception) {
                 if (err is CancellationException) throw err
                 failure = true
@@ -174,6 +168,16 @@ internal class Desk(val app: Application) : AndroidViewModel(app) {
             }
         }
         viewModelScope.launch(Dispatchers.IO) { runCatching { MeanTime.restore(app) } }
+    }
+
+    internal fun applyRestored(prefs: PaperOptions, saved: Paper?, resume: Boolean) {
+        failure = false
+        options = prefs
+        if (resume && saved != null) {
+            paper = saved.indexed()
+            savedRevision = saved.revision
+        } else previous = saved?.id
+        ready = true
     }
 
     fun configure(value: PaperOptions) {

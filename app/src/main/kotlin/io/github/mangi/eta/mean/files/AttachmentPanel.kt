@@ -107,7 +107,7 @@ private fun IconAction(label: String, icon: Glyph, enabled: Boolean = true, clic
     Box(Modifier.size(48.dp).clip(CircleShape).semantics { contentDescription = label }
         .clickable(enabled = enabled, role = Role.Button, onClick = click), contentAlignment = Alignment.Center) {
         if (send) {
-            Box(Modifier.size(34.dp).background(colors.onSurface.copy(alpha = if (enabled) 1f else .1f), CircleShape),
+            Box(Modifier.size(34.dp).background(colors.primary.copy(alpha = if (enabled) 1f else .1f), CircleShape),
                 contentAlignment = Alignment.Center) {
                 Symbol(icon, if (enabled) colors.surface else colors.onSurfaceSecondary)
             }
@@ -471,7 +471,7 @@ private fun FileExchange(reply: Reply, files: List<Attachment>, onInsert: (Strin
                 modifier = Modifier.semantics { stateDescription = "我说" })
         }
         val answer = reply.error.ifBlank { reply.text }
-        val accent = if (reply.error.isBlank()) colors.primary else colors.onSurfaceSecondary
+        val accent = if (reply.error.isBlank()) io.github.mangi.eta.mean.shell.Ink.current.partner else colors.onSurfaceSecondary
         // Only paint the live cursor. Selecting the answer never copies a cursor character.
         var cursor by remember(reply.id) { mutableStateOf<Rect?>(null) }
         SelectionContainer {

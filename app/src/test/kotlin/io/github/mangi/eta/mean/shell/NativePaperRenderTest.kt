@@ -48,10 +48,10 @@ class NativePaperRenderTest {
         val recomposer = Recomposer(scope.coroutineContext)
         val activity = controller.get()
         val desk = ViewModelProvider(activity)[Desk::class.java]
-        val text = "屋檐下的雨\n\n站台上已经没有人了。\n从这里看去，河面上只剩一盏灯。\n\n她把车票放回了口袋。"
+        val text = "# 屋檐下的雨\n站台上已经没有人了。\n从这里看去，河面上只剩一盏灯。\n她把车票放回了口袋。"
         try {
-            desk.switch(Paper(text = text, title = "屋檐下的雨", selection = text.length))
-            desk.ready = true
+            desk.applyRestored(PaperOptions(discovered = true),
+                Paper(text = text, title = "屋檐下的雨", selection = text.length), resume = true)
             scope.launch { recomposer.runRecomposeAndApplyChanges() }
             val view = ComposeView(activity).apply {
                 setParentCompositionContext(recomposer)
@@ -97,6 +97,7 @@ class NativePaperRenderTest {
             desk.closeSheet()
             advance(48)
             val start = text.indexOf("她把")
+            desk.editor.target?.setSelection(start, text.length)
             desk.selectionAction("询问", start, text.length)
             advance(48)
             assertEquals(text.substring(start), desk.quote?.question)

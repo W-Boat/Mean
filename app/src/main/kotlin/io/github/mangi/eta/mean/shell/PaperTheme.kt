@@ -60,8 +60,10 @@ import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.symbol.VariableSymbol
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 
-internal data class Inks(val paper: Color, val sheet: Color, val ink: Color, val accent: Color, val dark: Boolean) {
-    val muted = if (dark) ink.copy(alpha = .76f) else Color(0xff60676a)
+internal data class Inks(val paper: Color, val sheet: Color, val ink: Color, val partner: Color, val dark: Boolean) {
+    // Controls use monochrome ink. The second pen alone carries the companion's colour.
+    val accent = if (dark) Color.White else Color.Black
+    val muted = if (dark) ink.copy(alpha = .76f) else Color(0xff646464)
     val line = ink.copy(alpha = if (dark) .16f else .12f)
     val field = ink.copy(alpha = if (dark) .085f else .05f)
     val tint = accent.copy(alpha = if (dark) .14f else .085f)
@@ -74,7 +76,7 @@ internal fun inks(theme: Int, dark: Boolean): Inks = when (if (theme == 0) if (d
     5 -> Inks(Color(0xff332923), Color(0xff40342d), Color(0xffedeae3), Color(0xffe7b98a), true)
     6 -> Inks(Color(0xffe4ebe2), Color(0xfff4f8f2), Color(0xff222d29), Color(0xff345f54), false)
     7 -> Inks(Color(0xfffcf8ef), Color(0xfffffcf6), Color(0xff272829), Color(0xff356761), false)
-    else -> Inks(Color.White, Color(0xfffbfcfc), Color(0xff272829), Color(0xff356761), false)
+    else -> Inks(Color.White, Color(0xfffcfcfc), Color(0xff272829), Color(0xff356761), false)
 }
 
 internal val Ink = staticCompositionLocalOf { inks(1, false) }

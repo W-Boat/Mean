@@ -227,8 +227,8 @@ internal class AnswerLayer(private val view: PaperInput) {
             color = when {
                 reply.stale -> palette.ink.opacity(.65f)
                 reply.error.isNotBlank() -> palette.ink.opacity(.78f)
-                reply.suggestion -> palette.accent.opacity(.79f)
-                else -> palette.accent
+                reply.suggestion -> palette.partner.opacity(.79f)
+                else -> palette.partner
             }
         }
         row.layoutWidth = view.availableWidth
@@ -326,7 +326,7 @@ internal class AnswerLayer(private val view: PaperInput) {
         val active = animate && style.breathing
         val y = row.rect.top + row.inset
         if (row.left > 0f) {
-            pen.color = style.accent
+            pen.color = style.partner
             val h = min(body.height.toFloat(), body.paint.textSize * 1.18f)
             c.drawRoundRect(0f, y, dp * 2.4f, y + h, dp * 1.2f, dp * 1.2f, pen)
         }
@@ -346,7 +346,7 @@ internal class AnswerLayer(private val view: PaperInput) {
                 val base = body.getLineBaseline(body.getLineForOffset(offset)) + body.paint.textSize * .15f
                 val x = body.getPrimaryHorizontal(offset).coerceAtMost(body.width.toFloat()) + 2 * dp
                 c.drawBreathingCaret(pen, x, base - body.paint.textSize * (.54f + .55f * fade), base,
-                    style.accent, dp, fade, active, companion = true, opacity = fade)
+                    style.partner, dp, fade, active, companion = true, opacity = fade)
                 view.nextInkFrame()
             }
             c.restoreToCount(save)
@@ -363,7 +363,7 @@ internal class AnswerLayer(private val view: PaperInput) {
             else {
                 val fade = if (animate) smoothStep((age - 1100L) / 380f) else 1f
                 if (fade < 1f) view.nextInkFrame()
-                pen.color = style.accent.opacity((.035f + .033f * breath) * fade)
+                pen.color = style.partner.opacity((.035f + .033f * breath) * fade)
                 for (i in 0..1) {
                     val top = body.paint.textSize * (.36f + i * 1.39f)
                     c.drawRoundRect(10 * dp, top, body.width * if (i == 0) .62f else .38f, top + body.paint.textSize * .43f, dp * 4, dp * 4, pen)
@@ -393,11 +393,11 @@ internal class AnswerLayer(private val view: PaperInput) {
             view.nextInkFrame()
         }
         if (paused) {
-            pen.color = style.accent.opacity(.76f)
+            pen.color = style.partner.opacity(.76f)
             c.drawRoundRect(x - dp, top, x + dp, bottom, dp, dp, pen)
             c.drawRoundRect(x + dp * 2, top, x + dp * 4, bottom, dp, dp, pen)
         } else if (arrival > 0f) {
-            c.drawBreathingCaret(pen, x, top, bottom, style.accent, if (reply.waiting) dp * .8f else dp,
+            c.drawBreathingCaret(pen, x, top, bottom, style.partner, if (reply.waiting) dp * .8f else dp,
                 breath, active, companion = true, opacity = arrival)
         }
         c.restoreToCount(save)
@@ -482,7 +482,7 @@ internal class AnswerLayer(private val view: PaperInput) {
             val fade = 1f - smoothStep(t)
             val base = body.getLineBaseline(0) + body.paint.textSize * .15f
             c.drawBreathingCaret(pen, 2 * dp, base - body.paint.textSize * 1.15f * fade, base,
-                style.accent, .8f * dp, fade, style.breathing, companion = true, opacity = fade)
+                style.partner, .8f * dp, fade, style.breathing, companion = true, opacity = fade)
             c.restoreToCount(save)
             return true
         }
@@ -501,7 +501,7 @@ internal class AnswerLayer(private val view: PaperInput) {
                 drawPrefix(c, body, offset)
                 val x = body.getPrimaryHorizontal(offset) + 2 * dp
                 val base = body.getLineBaseline(body.getLineForOffset(offset)) + body.paint.textSize * .15f
-                c.drawBreathingCaret(pen, x, base - body.paint.textSize, base, style.accent, dp, 1f - t,
+                c.drawBreathingCaret(pen, x, base - body.paint.textSize, base, style.partner, dp, 1f - t,
                     style.breathing, companion = true, opacity = 1f - t)
             }
             Departure.REWIND -> {
@@ -511,7 +511,7 @@ internal class AnswerLayer(private val view: PaperInput) {
                 val top = body.getLineTop(line).toFloat()
                 val bottom = body.getLineBottom(line).toFloat()
                 drawPrefix(c, body, end)
-                pen.color = style.accent.opacity(1f - t)
+                pen.color = style.partner.opacity(1f - t)
                 c.drawRect(x, top, x + dp * 2, bottom, pen)
             }
             Departure.SHATTER, Departure.DUST -> {

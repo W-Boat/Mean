@@ -26,6 +26,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.LocalTextSelectionColors
+import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.SaveableStateHolder
@@ -91,10 +93,13 @@ internal fun MeanRoot(desk: Desk, bars: (Boolean) -> Unit) {
     val colors = inks(desk.options.theme, isSystemInDarkTheme())
     val base = rememberAppearanceThemeColors(LocalAppearanceSettings.current, colors.dark)
     val scheme = remember(base, colors) { base.copy(background = colors.paper, surface = colors.sheet,
-        onBackground = colors.ink, onSurface = colors.ink, primary = colors.accent) }
+        onBackground = colors.ink, onSurface = colors.ink, primary = colors.accent,
+        onPrimary = if (colors.dark) Color.Black else Color.White, primaryContainer = colors.tint) }
+    val selection = remember(colors.dark) { TextSelectionColors(colors.accent, colors.accent.copy(alpha = .18f)) }
     LaunchedEffect(colors.dark) { bars(colors.dark) }
     MiuixTheme(colors = scheme) {
-        CompositionLocalProvider(Ink provides colors, LocalContentColor provides colors.ink, LocalResolvedDarkMode provides colors.dark) {
+        CompositionLocalProvider(Ink provides colors, LocalTextSelectionColors provides selection,
+            LocalContentColor provides colors.ink, LocalResolvedDarkMode provides colors.dark) {
             // safeDrawing is the union of system bars, cutouts and IME. Consume it only here.
             Box(Modifier.fillMaxSize().background(colors.paper).safeDrawingPadding()) {
                 if (!desk.ready) {
@@ -222,9 +227,9 @@ private fun PaperHome(desk: Desk) {
         else -> 0
     }
     val design = PaperStyle(background = colors.paper.toArgb(), ink = colors.ink.toArgb(),
-        accent = when {
+        accent = colors.accent.toArgb(), partner = when {
             !prefs.fixedColor && desk.listening -> (if (colors.dark) 0xffe0ad96 else 0xff8d5548).toInt()
-            tone == 0 -> colors.accent.toArgb()
+            tone == 0 -> colors.partner.toArgb()
             tone < 0 -> (if (colors.dark) 0xffacc6e9 else 0xff43638e).toInt()
             else -> (if (colors.dark) 0xffe0ad96 else 0xff8d5548).toInt()
         },
@@ -409,14 +414,17 @@ private fun PaperHome(desk: Desk) {
                     if (close) Label("松开独写", size = 13, color = colors.accent)
                     else {
                         val awake = temporary?.waiting == true || desk.active?.streaming == true
-                        Box(Modifier.width(if (prefs.quiet) 24.dp else 40.dp).height(3.5.dp).graphicsLayer {
+                        Box(Modifier.fillMaxSize().drawBehind {
                             val p = (desired() / .31f).coerceIn(0f, 1f)
                             val crest = if (motion) sin(p * PI).toFloat() else 0f
                             val tension = if (dragging && motion) (pulled / reach).coerceIn(0f, 1f) else 0f
-                            scaleX = 1f + crest * .62f - p * .14f - tension * .38f
-                            translationY = (-7f * crest - 9f * p + tension * 6f).dp.toPx()
-                            alpha = if (prefs.quiet) .4f else if (awake) .92f else .68f - .25f*p
-                        }.background(if (awake) colors.accent else colors.ink, RoundedCornerShape(3.dp)))
+                            val width = (if (prefs.quiet) 24.dp else 40.dp).toPx() * (1f + crest * .62f - p * .14f - tension * .38f)
+                            val y = center.y + (-7f * crest - 9f * p + tension * 6f).dp.toPx()
+                            val alpha = if (prefs.quiet) .4f else if (awake) .92f else .68f - .25f*p
+                            val radius = 1.75.dp.toPx()
+                            drawRoundRect(if (awake) colors.accent else colors.ink,
+                                Offset(center.x - width / 2, y - radius), Size(width, radius * 2), CornerRadius(radius), alpha = alpha)
+                        })
                         val side = when { desk.draft != null -> "取消指令"; prefs.quiet -> "独写"; else -> "" }
                         if (!open && side.isNotEmpty()) Label(side, Modifier.align(Alignment.CenterEnd).padding(end = 24.dp), 12, colors.muted)
                     }

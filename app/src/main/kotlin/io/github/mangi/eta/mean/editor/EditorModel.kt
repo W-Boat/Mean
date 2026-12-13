@@ -21,7 +21,7 @@ internal enum class Departure { DISSOLVE, REWIND, DUST, SHATTER, INK }
 internal data class PaperStyle(
     val background: Int = 0xffffffff.toInt(),
     val ink: Int = 0xff252527.toInt(),
-    val accent: Int = 0xff356761.toInt(),
+    val accent: Int = 0xff000000.toInt(),
     val fontSize: Float = 18f,
     val lineHeight: Float = 1.75f,
     val margin: Float = 24f,
@@ -42,6 +42,7 @@ internal data class PaperStyle(
     val dialogueEnter: Boolean = true,
     val privateTyping: Boolean = false,
     val hideShortcuts: Boolean = false,
+    val partner: Int = 0xff356761.toInt(),
 )
 
 internal data class Caret(val start: Int, val end: Int = start) {

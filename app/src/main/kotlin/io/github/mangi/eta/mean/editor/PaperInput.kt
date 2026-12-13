@@ -173,6 +173,12 @@ internal class PaperInput(context: Context) : EditText(context) {
                 setBackgroundColor(style.background)
                 setTextColor(style.ink)
                 highlightColor = style.accent.opacity(.20f)
+                if (first || appearance.accent != lastHandleTint) {
+                    textSelectHandle?.mutate()?.let { it.setTint(appearance.accent); setTextSelectHandle(it) }
+                    textSelectHandleLeft?.mutate()?.let { it.setTint(appearance.accent); setTextSelectHandleLeft(it) }
+                    textSelectHandleRight?.mutate()?.let { it.setTint(appearance.accent); setTextSelectHandleRight(it) }
+                    lastHandleTint = appearance.accent
+                }
                 val font = resolvePaperTypeface(style.fontFamily, style.serif)
                 if (typeface != font) typeface = font
                 setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, style.fontSize.coerceIn(11f, 48f))
@@ -212,14 +218,24 @@ internal class PaperInput(context: Context) : EditText(context) {
         if (first || external || restyled || cursorMoved) refreshInk()
     }
 
+    private var lastHandleTint: Int? = null
     internal fun connect(attachments: AttachmentStore?) { markup.connect(attachments) }
 
-    internal fun adjustPadding(extra: Int) {
+    internal fun adjustPadding(extra: Int, viewportWidth: Int = width, viewportHeight: Int = height) {
         extraBottom = extra
-        val inset = minOf(dp(style.margin.coerceIn(4f, 70f)).roundToInt(), if (width > 0) width / 5 else Int.MAX_VALUE)
-        val top = if (style.typewriter) (height * .35f).roundToInt() else minOf(dp(24f).roundToInt(), height / 8)
-        val bottom = (if (style.typewriter) (height * .57f).roundToInt() else dp(62f).roundToInt()) + extra
+        val inset = minOf(dp(style.margin.coerceIn(4f, 70f)).roundToInt(), if (viewportWidth > 0) viewportWidth / 5 else Int.MAX_VALUE)
+        val top = if (style.typewriter) (viewportHeight * .35f).roundToInt() else minOf(dp(24f).roundToInt(), viewportHeight / 8)
+        val bottom = (if (style.typewriter) (viewportHeight * .57f).roundToInt() else dp(62f).roundToInt()) + extra
         if (paddingLeft != inset || paddingTop != top || paddingBottom != bottom) setPadding(inset, top, inset, bottom)
+    }
+
+    // Changing padding after TextView measures clears its Layout, including during IME motion.
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        if (started && MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.EXACTLY &&
+            MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.EXACTLY) {
+            adjustPadding(extraBottom, MeasureSpec.getSize(widthMeasureSpec), MeasureSpec.getSize(heightMeasureSpec))
+        }
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 
     private inline fun silent(block: () -> Unit) {
@@ -699,13 +715,13 @@ internal class PaperInput(context: Context) : EditText(context) {
                 brush.typeface = typeface
                 brush.textSize = textSize
                 val thin = smoothStep(t / .66f)
-                brush.color = style.accent.opacity(1f - thin)
+                brush.color = style.partner.opacity(1f - thin)
                 val layer = canvas.save()
                 canvas.scale(1f - thin * .95f, 1f, x, y)
                 canvas.drawText(m.symbol, x, y, brush)
                 canvas.restoreToCount(layer)
                 val half = dp(.95f)
-                brush.color = style.accent.opacity(thin * (1f - smoothStep((t - .76f) / .24f)))
+                brush.color = style.partner.opacity(thin * (1f - smoothStep((t - .76f) / .24f)))
                 canvas.drawRoundRect(x - half, y - textSize * (.74f + .18f * along), x + half, y + textSize * .16f, half, half, brush)
                 nextInkFrame()
             }
