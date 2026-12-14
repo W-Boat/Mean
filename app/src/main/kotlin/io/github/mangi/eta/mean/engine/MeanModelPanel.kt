@@ -8,16 +8,17 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -35,9 +36,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -50,10 +48,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import io.github.mangi.eta.data.model.ReasoningEffort
-import io.github.mangi.eta.mean.shell.Chevron
+import io.github.mangi.eta.mean.mind.Presence
+import io.github.mangi.eta.mean.shell.Desk
+import io.github.mangi.eta.mean.shell.Entry
 import io.github.mangi.eta.mean.shell.Ink
-import io.github.mangi.eta.mean.shell.PaperLink
-import io.github.mangi.eta.mean.shell.PaperSection
+import io.github.mangi.eta.mean.shell.LeafButton
+import io.github.mangi.eta.mean.shell.LeafGroup
+import io.github.mangi.eta.mean.shell.LeafIcon
+import io.github.mangi.eta.mean.shell.LeafMenu
+import io.github.mangi.eta.mean.shell.LeafSwitch
+import io.github.mangi.eta.mean.shell.NativeTasks
+import io.github.mangi.eta.mean.shell.Page
+import io.github.mangi.eta.mean.shell.Setting
 import io.github.mangi.eta.ui.components.ModelPickerSheetContent
 import io.github.mangi.eta.ui.components.SettingsTextField
 import io.github.mangi.eta.ui.model.AgentModelPickerProjector
@@ -103,11 +109,12 @@ internal fun MeanToolApprovals(engine: MeanEngine) {
                 Text("允许这一次调用？", Modifier.semantics { heading() })
                 Text(pending.title.visibleArgument())
                 Note("请核对地址、命令和文件范围。返回的文字将发给 ${pending.destination.visibleArgument()}，继续回答可能产生模型费用。")
-                Text(pending.arguments.visibleArgument())
+                Text(pending.arguments.visibleArgument(), Modifier.fillMaxWidth()
+                    .background(Ink.current.field, RoundedCornerShape(18.dp)).padding(16.dp))
                 Note("拒绝或 90 秒内未确认，本轮将停止调用工具。")
                 ModelActions {
-                    Action("拒绝") { pending.decision.complete(false) }
-                    Action("仅允许这次", active = true) { pending.decision.complete(true) }
+                    LeafButton("拒绝", soft = true) { pending.decision.complete(false) }
+                    LeafButton("仅允许这次") { pending.decision.complete(true) }
                 }
             }
         }
@@ -117,7 +124,8 @@ internal fun MeanToolApprovals(engine: MeanEngine) {
 private val invisibleDirection = Regex("[\\u202A-\\u202E\\u2066-\\u2069]")
 private fun String.visibleArgument() = replace(invisibleDirection, "�")
 
-internal data class ModelPanelData(val options: EngineOptions, val catalog: ModelCatalog, val charges: List<Charge>) {
+internal data class ModelPanelData(val options: EngineOptions, val catalog: ModelCatalog, val charges: List<Charge>,
+                                 val ledgerUnavailable: Boolean = false) {
     override fun toString() = "ModelPanelData(${catalog.providers.size} providers, ${charges.size} records)"
 }
 
@@ -126,21 +134,124 @@ internal val LocalModelPanelData = staticCompositionLocalOf<ModelPanelData?> { n
 
 private suspend fun MeanEngine.panelData(ledger: Boolean, edit: ((EngineOptions) -> EngineOptions)?): ModelPanelData = withContext(Dispatchers.IO) {
     val options = if (edit != null) MeanSettings.change(vault, edit) else MeanSettings.read(vault)
-    val charges = if (ledger) MeanLedger.read(vault).map { it.repriceIfUnknown(options.prices) } else emptyList()
-    ModelPanelData(options, availableModels(options), charges)
+    val charges = if (ledger) try {
+        MeanLedger.read(vault).map { it.repriceIfUnknown(options.prices) }
+    } catch (e: CancellationException) { throw e } catch (_: Exception) { null } else emptyList()
+    ModelPanelData(options, availableModels(options), charges.orEmpty(), ledgerUnavailable = charges == null)
 }
 
-private enum class Section { PICK, LENGTH, CONNECT, PERMISSIONS, PRICE, BUDGET, LEDGER, TASK, EFFORT, REMOVE }
+private enum class Section { PICK, ROUTES, LENGTH, CONNECT, PERMISSIONS, PRICE, BUDGET, LEDGER, TASK, EFFORT, REMOVE }
 
 @Composable
-private fun Mark(checked: Boolean) {
-    val tint = Ink.current.accent
-    Box(Modifier.size(22.dp).drawBehind {
-        if (checked) {
-            val join = Offset(size.width * .40f, size.height * .73f)
-            drawLine(tint, Offset(size.width * .16f, center.y), join, 2.dp.toPx(), StrokeCap.Round)
-            drawLine(tint, join, Offset(size.width * .84f, size.height * .27f), 2.dp.toPx(), StrokeCap.Round)
+private fun SearchModels(catalog: ModelCatalog, lane: Lane, id: String?, enabled: Boolean,
+                         choose: (String) -> Unit, browse: () -> Unit) {
+    var query by remember { mutableStateOf("") }
+    val colors = Ink.current
+    Entry(query, "查找模型", Modifier.fillMaxWidth()) { query = it.take(120).replace('\n', ' ') }
+    val matches = remember(catalog, query, id) {
+        val term = query.trim()
+        catalog.providers.filter { it.isEnabled }.flatMap { provider ->
+            provider.models.filter { model -> model.isEnabled && (model.modelId.contains(term, true) ||
+                model.displayName.contains(term, true) || provider.name.contains(term, true)) }.map { provider.name to it }
+        }.sortedByDescending { it.second.id == id }
+    }
+    if (matches.isEmpty()) Note(if (query.isBlank()) "尚未连接模型。可从右上角添加，继续写作无需联网。" else "没有找到这个模型。")
+    else LeafGroup(Modifier.selectableGroup()) {
+        matches.take(5).forEach { (provider, model) ->
+            val selected = model.id == id
+            Row(Modifier.fillMaxWidth().heightIn(min = 53.dp).selectable(selected, enabled = enabled, role = Role.RadioButton) {
+                if (!selected) choose(model.id)
+            }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(model.displayName.ifBlank { model.modelId }.visibleArgument(), fontSize = 16.sp,
+                        color = if (selected) colors.blue else colors.ink, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    Note(provider.visibleArgument() + if (selected) " · ${lane.label}" else "")
+                }
+                if (selected) LeafIcon("yes", color = colors.blue)
+            }
         }
+        if (matches.size > 5) LeafMenu("全部模型", "search", "按服务商选择") { if (enabled) browse() }
+    }
+}
+
+@Composable
+private fun <T> Segments(items: List<T>, selected: T?, enabled: Boolean, label: (T) -> String, choose: (T) -> Unit) {
+    val colors = Ink.current
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val compact = maxWidth.value / LocalDensity.current.fontScale < items.size * 78
+        if (compact || items.size > 4) Options(items, selected, enabled, label, choose)
+        else Row(Modifier.fillMaxWidth().selectableGroup().background(colors.field, RoundedCornerShape(17.dp))
+            .padding(4.dp), horizontalArrangement = Arrangement.spacedBy(1.dp)) {
+            items.forEach { item ->
+                val chosen = item == selected
+                Box(Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(13.dp))
+                    .background(if (chosen) colors.paper else Color.Transparent)
+                    .selectable(chosen, enabled = enabled, role = Role.RadioButton) { if (!chosen) choose(item) }
+                    .padding(4.dp), contentAlignment = Alignment.Center) {
+                    Text(label(item), color = if (chosen) colors.ink else colors.muted,
+                        fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Normal, fontSize = 14.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ModelColumns(models: @Composable () -> Unit, preferences: @Composable () -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        if (maxWidth.value / LocalDensity.current.fontScale >= 570f) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(23.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) { models() }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) { preferences() }
+            }
+        } else Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            models()
+            preferences()
+        }
+    }
+}
+
+@Composable
+private fun CompanionPreferences(desk: Desk, active: Boolean) {
+    val state by desk.mind.state.collectAsState()
+    val chosen = if (desk.options.quiet) null else state.presence
+    LeafMenu("我的伙伴", "moon", if (state.ready) chosen?.label ?: "独处" else "查看陪伴设置") { desk.openCompanion() }
+    val modes = listOf(null, Presence.PARTNER, Presence.ACTIVE)
+    if (state.ready) Segments(if (chosen in modes) modes else modes + chosen, chosen, active && !state.saving,
+        { it?.label ?: "独处" }) { next ->
+        if (next != null) desk.mind.update { it.copy(presence = next) }
+        if (desk.options.quiet != (next == null)) desk.configure(desk.options.copy(quiet = next == null))
+    }
+}
+
+@Composable
+private fun UsageSummary(state: ModelPanelData) {
+    val charges = state.charges
+    val total = remember(charges) { charges.sumOf { it.prompt + it.reply } }
+    val amount = remember(charges) { charges.sumOf { it.price ?: 0.0 } }
+    val known = !state.ledgerUnavailable && remember(charges) { charges.all { it.price != null } }
+    val cap = state.options.limits.monthly
+    val colors = Ink.current
+    Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+        listOf("本月用量" to if (state.ledgerUnavailable) "未知" else total.toString(),
+            "估算" to if (known) String.format(Locale.ROOT, "¥%.2f", amount) else "未知",
+            "实际" to "未知").forEach { (label, value) ->
+            Column(Modifier.weight(1f)) {
+                Note(label)
+                Text(value, color = colors.ink, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+    if (cap != null && cap > 0 && known) {
+        Box(Modifier.fillMaxWidth().height(9.dp).clip(RoundedCornerShape(10.dp)).background(colors.field)) {
+            Spacer(Modifier.fillMaxWidth((amount / cap).coerceIn(0.0, 1.0).toFloat()).height(9.dp).background(colors.blue))
+        }
+    }
+    Note(when {
+        state.ledgerUnavailable -> "无法读取本月用量。请打开请求摘要重试。"
+        !known -> "有未定价请求，费用未知。实际以服务商账单为准。"
+        else -> "用量按 Token 统计，含预留。实际金额以服务商账单为准。"
     })
 }
 
@@ -169,7 +280,7 @@ private fun SettingRow(label: String, summary: String, open: Boolean, onClick: (
         .semantics { stateDescription = if (open) "已展开" else "已收起" }
         .clickable(role = Role.Button, onClick = onClick).padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        val ink = Ink.current.accent
+        val ink = if (open) Ink.current.blue else Ink.current.ink
         if (summary.isEmpty()) {
             Text(label, Modifier.weight(1f), color = ink, style = MiuixTheme.textStyles.body1.copy(fontSize = 16.sp))
         } else if (summary.length > 8 || LocalDensity.current.fontScale > 1.2f) {
@@ -184,14 +295,7 @@ private fun SettingRow(label: String, summary: String, open: Boolean, onClick: (
                 color = MiuixTheme.colorScheme.onSurfaceSecondary, style = MiuixTheme.textStyles.footnote1,
                 textAlign = androidx.compose.ui.text.style.TextAlign.End)
         }
-        Box(Modifier.size(16.dp).drawBehind {
-            val d = 4.dp.toPx()
-            val tip = if (open) center + Offset(0f, d / 2) else center + Offset(d / 2, 0f)
-            val from = if (open) center + Offset(-d, -d / 2) else center + Offset(-d / 2, -d)
-            val to = if (open) center + Offset(d, -d / 2) else center + Offset(-d / 2, d)
-            drawLine(muted, from, tip, 1.4.dp.toPx(), StrokeCap.Round)
-            drawLine(muted, tip, to, 1.4.dp.toPx(), StrokeCap.Round)
-        })
+        LeafIcon(if (open) "down" else "next", color = muted, size = 16.dp)
     }
 }
 
@@ -202,6 +306,7 @@ internal fun MeanModelPanel(
     modifier: Modifier = Modifier,
     active: Boolean = true,
     onManage: (() -> Unit)? = null,
+    desk: Desk? = null,
 ) {
     val scope = rememberCoroutineScope()
     val snapshot = LocalModelPanelData.current
@@ -212,16 +317,21 @@ internal fun MeanModelPanel(
     val busy = operation != null
     var section by rememberSaveable { mutableStateOf<Section?>(null) }
     var route by rememberSaveable { mutableStateOf(Lane.PRIMARY) }
+    if (onManage == null && desk != null && desk.addModelRequested) LaunchedEffect(desk) {
+        route = Lane.PRIMARY
+        section = Section.CONNECT
+        desk.addModelRequested = false
+    }
     fun reload(keep: Boolean = false, change: ((EngineOptions) -> EngineOptions)? = null): Job? {
         if (operation != null || !active || snapshot != null) return null
         error = null
-        val ledger = keep && section == Section.LEDGER
+        val ledger = onManage == null
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 val loaded = engine.panelData(ledger, change)
                 if (operation !== coroutineContext[Job]) return@launch
                 data = loaded
-                if (!keep) section = null
+                if (!keep && change != null) section = null
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 if (operation === coroutineContext[Job]) error = (e as? MeanFailure)?.hint ?: "未能读写模型设置，请检查可用存储"
@@ -257,13 +367,10 @@ internal fun MeanModelPanel(
                 error = "读取模型超时，请检查本机存储后重试。"
             }
         }
-        BackHandler(section != null && section != Section.PICK) { section = null; error = null }
+        BackHandler(section != null && section != Section.PICK && section != Section.CONNECT) { section = null; error = null }
     }
     Column(modifier.fillMaxWidth().padding(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (!active && data == null) {
-            Text("模型与服务", modifier = Modifier.padding(vertical = 16.dp))
-            return@Column
-        }
+        if (!active && data == null) return@Column
         if (offline) Note("完全离线，联网回答已暂停。仍可调整模型设置。")
         error?.let {
             Note(it)
@@ -272,7 +379,7 @@ internal fun MeanModelPanel(
         val state = data
         if (state == null) {
             if (busy || error == null) Note("正在读取模型…") else Action("重新读取") { reload() }
-            if (onManage != null) PaperLink("管理模型与用量", go = onManage)
+            if (onManage != null) LeafGroup { LeafMenu("模型分工与预算", "layers", click = onManage) }
             return@Column
         }
         val options = state.options
@@ -288,63 +395,87 @@ internal fun MeanModelPanel(
         val modelName = current?.second?.let { it.displayName.ifBlank { it.modelId } }
         val config = remember(catalog, id) { current?.let { runCatching { catalog.config(id) }.getOrNull() } }
         val selectable = catalog.providers.any { provider -> provider.isEnabled && provider.models.any { it.isEnabled } }
-        if (onManage != null) {
-            Text(modelName ?: if (selectable) "尚未选择${lane.label}模型" else "尚未连接模型",
-                modifier = Modifier.padding(vertical = 8.dp).semantics { heading() },
-                style = MiuixTheme.textStyles.body1.copy(fontSize = 21.sp, lineHeight = 30.sp, fontWeight = FontWeight.SemiBold))
-            Note(when {
-                !selectable -> "添加服务商和密钥后即可提问。现在仍可写作。"
-                current == null -> "原连接不可用，请重新选择。"
-                config == null -> "配置无法读取，请检查服务地址和密钥。"
-                else -> "${current.first.name} · ${lane.label} · 已配置" + if (config.supportsImageInput) " · 可读图" else " · 仅文字"
-            })
-            if (!selectable) {
-                PaperLink("管理模型与用量", "添加模型", go = onManage)
-                return@Column
+        val efforts = config?.reasoningCapabilities?.selectableEfforts.orEmpty()
+        val preferred = config?.reasoningCapabilities?.normalize(ReasoningEffort.fromWireValue(options.effort) ?: ReasoningEffort.DEFAULT)
+        if (onManage != null) ModelColumns(models = {
+            SearchModels(catalog, lane, id, active && !busy, choose = { model ->
+                reload { it.copy(routes = it.routes + (lane to model)) }
+            }, browse = { route = lane; toggle(Section.PICK) })
+            if (selectable && current == null) Note("原连接不可用，请重新选择。")
+            else if (current != null && config == null) Note("请检查服务地址和密钥。")
+            else if (config != null) Note(if (config.supportsImageInput) "可读图" else "仅文字，可用本机识别结果提问。")
+            if (primary != null) Segments(listOf(false, true), options.forceResearch, active && !busy,
+                { if (it) "深度思考" else "日常" }) { deep ->
+                if (deep && catalog.find(catalog.idFor(options, Lane.RESEARCH)) == null) {
+                    route = Lane.RESEARCH
+                    toggle(Section.PICK)
+                } else reload { it.copy(forceResearch = deep) }
             }
-        }
-        if (onManage != null && primary != null) {
-            Row(Modifier.fillMaxWidth().selectableGroup().background(Ink.current.field, RoundedCornerShape(15.dp))
-                .padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                listOf(false, true).forEach { deep ->
-                    val selected = deep == options.forceResearch
-                    Box(Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
-                        .background(if (selected) Ink.current.accent else Color.Transparent)
-                        .selectable(selected, enabled = active && !busy, role = Role.RadioButton) {
-                            if (!selected) {
-                                if (deep && catalog.find(catalog.idFor(options, Lane.RESEARCH)) == null) {
-                                    route = Lane.RESEARCH
-                                    toggle(Section.PICK)
-                                } else reload { it.copy(forceResearch = deep) }
+            if (desk != null) NativeTasks(desk)
+        }, preferences = {
+            if (desk != null) CompanionPreferences(desk, active)
+            if (efforts.isNotEmpty()) {
+                Note("思考强度")
+                Segments(efforts, preferred, active && !busy, ReasoningEffort::displayName) { effort ->
+                    reload { it.copy(effort = effort.wireValue) }
+                }
+            }
+            Note("搜索深度")
+            Segments(listOf(0, 2, 6), options.searchDepth, active && !busy,
+                { when (it) { 0 -> "不搜索"; 2 -> "快速"; else -> "深研" } }) { depth ->
+                if (depth == 0 && snapshot == null) engine.cancelAll()
+                reload { it.copy(searchDepth = depth) }
+            }
+            if (options.searchDepth !in setOf(0, 2, 6)) Note("自定 · 最多 ${options.searchDepth} 次")
+            if (PermissionGroup.WEB !in options.permissions) Note("网页工具已关闭，调整深度不会授予权限。")
+            LeafGroup {
+                if (desk != null) LeafMenu("人格与记忆", "person") {
+                    desk.writingSettingsRequested = Setting.PERSONA.name
+                    desk.openPage(Page.APPEARANCE)
+                }
+                LeafMenu("模型分工与预算", "layers") { if (active && !busy) onManage() }
+                if (desk != null) LeafMenu("工具与权限", "shield") {
+                    desk.writingSettingsRequested = Setting.TOOLS.name
+                    desk.openPage(Page.APPEARANCE)
+                }
+                SettingRow("回答长度", options.lengths.label, section == Section.LENGTH) { toggle(Section.LENGTH) }
+            }
+        }) else {
+            UsageSummary(state)
+            LeafGroup {
+                SettingRow("每月上限与预算", options.limits.monthly?.let { "¥$it" } ?: "未设上限", section == Section.BUDGET) { toggle(Section.BUDGET) }
+                SettingRow("请求摘要", "本月用量", section == Section.LEDGER) {
+                    toggle(Section.LEDGER)
+                    if (section == Section.LEDGER) reload(keep = true)
+                }
+                SettingRow("分配模型", lane.label, section == Section.ROUTES) { toggle(Section.ROUTES) }
+                LeafMenu("添加模型", "add", "分配到${lane.label}") { toggle(Section.CONNECT) }
+                SettingRow("回答长度", options.lengths.label, section == Section.LENGTH) { toggle(Section.LENGTH) }
+            }
+            when (section) {
+                Section.BUDGET -> BudgetEditor(options, busy) { limits, amount -> reload { it.copy(limits = limits, contextBudget = amount) } }
+                Section.LEDGER -> {
+                    if (busy) Note("正在读取用量…") else if (!state.ledgerUnavailable && error == null) UsageHistory(catalog, state.charges)
+                    Action("刷新", enabled = !busy) { reload(keep = true) }
+                }
+                Section.ROUTES -> {
+                    Note("图片由日常模型处理。未单独分配的用途跟随日常模型。")
+                    LeafGroup {
+                        Lane.entries.forEach { target ->
+                            val item = catalog.find(catalog.idFor(options, target))?.second
+                            LeafMenu(target.label, detail = item?.displayName?.ifBlank { item.modelId } ?: "未配置") {
+                                route = target
+                                toggle(if (selectable) Section.PICK else Section.CONNECT)
                             }
-                        }.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-                        Text(if (deep) "深度思考" else "日常", fontSize = 15.sp, fontWeight = FontWeight.Medium,
-                            color = if (selected) MiuixTheme.colorScheme.onPrimary else Ink.current.muted)
+                        }
                     }
                 }
+                else -> Unit
             }
-        } else if (onManage == null) {
-            Text("按用途选模型", modifier = Modifier.padding(vertical = 6.dp).semantics { heading() },
-                fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-            Options(Lane.entries, route, !busy, Lane::label) { route = it; section = null; error = null }
+            if (selectable) LeafMenu("${lane.label}模型", "layers", modelName ?: "重新选择") { toggle(Section.PICK) }
+            else Note("未找到已启用的模型。请添加连接，或在服务商设置中启用已有模型。")
         }
         if (selectable) {
-            val follow = lane != Lane.PRIMARY && options.routes[lane] == null
-            Row(Modifier.fillMaxWidth().heightIn(min = 58.dp).clip(RoundedCornerShape(12.dp))
-                .clickable(enabled = active && !busy, role = Role.Button, onClickLabel = "选择${lane.label}模型") {
-                    route = lane
-                    toggle(Section.PICK)
-                }
-                .padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(if (onManage != null && modelName != null) "更换${lane.label}模型" else modelName ?: "选择${lane.label}模型", maxLines = 2, overflow = TextOverflow.Ellipsis,
-                        color = Ink.current.accent, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                    if (current != null && onManage == null) Text((if (follow) "跟随日常模型  " else "") + current.first.name,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis, color = Ink.current.muted, fontSize = 13.sp)
-                }
-                Chevron()
-            }
             if (active && section == Section.PICK) key(lane) {
                 Dialog(onDismissRequest = { section = null }) {
                     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Ink.current.sheet)) {
@@ -363,28 +494,33 @@ internal fun MeanModelPanel(
                     }
                 }
             }
-        } else Note("未找到已启用的模型。请添加连接，或在服务商设置中启用已有模型。")
-        Box(Modifier.fillMaxWidth().heightIn(min = 1.dp).background(Ink.current.line))
-        SettingRow("回答长度", options.lengths.label, section == Section.LENGTH) { toggle(Section.LENGTH) }
+        }
         if (section == Section.LENGTH) {
             LengthEditor(options.lengths, busy || !active) { lengths -> reload { it.copy(lengths = lengths) } }
         }
-        if (onManage != null) {
-            PaperLink("管理模型与用量", "密钥、用途与权限") { if (active && !busy) onManage() }
-            return@Column
-        }
+        if (onManage != null) return@Column
         if (lane != Lane.PRIMARY && options.routes[lane] != null) {
             Action("改为跟随日常模型", enabled = !busy && primary != null) { reload { it.copy(routes = it.routes - lane) } }
         }
-        SettingRow("添加模型", "使用 API 密钥", section == Section.CONNECT) { toggle(Section.CONNECT) }
         if (section == Section.CONNECT) {
-            ConnectionForm(busy) { model ->
-                reload { old ->
-                    model.provider()
-                    val assignments = if (old.routes[Lane.PRIMARY] == null && catalog.find(catalog.defaultId) == null) {
-                        old.routes + (Lane.PRIMARY to model.id)
-                    } else old.routes
-                    old.copy(privateModels = old.privateModels + model, routes = assignments + (lane to model.id))
+            Dialog(onDismissRequest = { if (!busy) { section = null; error = null } }) {
+                Column(Modifier.fillMaxWidth().background(Ink.current.paper, RoundedCornerShape(22.dp))
+                    .verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("添加模型", Modifier.weight(1f).semantics { heading() }, fontWeight = FontWeight.SemiBold)
+                        Action("取消", enabled = !busy) { section = null; error = null }
+                    }
+                    Note("保存后用于${lane.label}。如尚未选择日常模型，将同时用作日常模型。")
+                    ConnectionForm(busy) { model ->
+                        reload { old ->
+                            model.provider()
+                            val assignments = if (old.routes[Lane.PRIMARY] == null && catalog.find(catalog.defaultId) == null) {
+                                old.routes + (Lane.PRIMARY to model.id)
+                            } else old.routes
+                            old.copy(privateModels = old.privateModels + model, routes = assignments + (lane to model.id))
+                        }
+                    }
+                    error?.let { Note(it) }
                 }
             }
         }
@@ -392,13 +528,11 @@ internal fun MeanModelPanel(
             if (config == null) Note("连接配置不可用，请检查服务地址和密钥。")
             else Note("${config.baseUrl.toHttpUrlOrNull()?.host.orEmpty()} · 窗口 ${config.knownContextWindow?.toString() ?: "未知"} · " +
                 if (config.supportsImageInput) "可读图" else "仅文字，可用本机识别的文字提问")
-            val efforts = config?.reasoningCapabilities?.selectableEfforts.orEmpty()
             if (efforts.isNotEmpty()) {
-                val selected = config?.reasoningCapabilities?.normalize(ReasoningEffort.fromWireValue(options.effort) ?: ReasoningEffort.DEFAULT)
-                SettingRow("推理强度", selected?.displayName.orEmpty(), section == Section.EFFORT) { toggle(Section.EFFORT) }
+                SettingRow("思考强度", preferred?.displayName.orEmpty(), section == Section.EFFORT) { toggle(Section.EFFORT) }
                 if (section == Section.EFFORT) {
                     Note("所有连接共享偏好，快答优先低延迟。")
-                    Options(efforts, selected, !busy, ReasoningEffort::displayName) { effort -> reload { it.copy(effort = effort.wireValue) } }
+                    Segments(efforts, preferred, !busy, ReasoningEffort::displayName) { effort -> reload { it.copy(effort = effort.wireValue) } }
                 }
             } else if (config != null) Note("此模型未提供可调整的推理强度。")
             val tariff = options.prices[id]
@@ -423,40 +557,26 @@ internal fun MeanModelPanel(
                 }
             }
         }
-        PaperSection("用量与支出")
-        SettingRow("使用记录", "本月", section == Section.LEDGER) {
-            toggle(Section.LEDGER)
-            if (section == Section.LEDGER) reload(keep = true)
+        LeafGroup {
+            SettingRow("任务额度", options.taskBudget.title, section == Section.TASK) { toggle(Section.TASK) }
+            SettingRow("工具权限与搜索深度", "", section == Section.PERMISSIONS) { toggle(Section.PERMISSIONS) }
         }
-        if (section == Section.LEDGER) {
-            if (busy) Note("正在读取用量…") else if (error == null) UsageHistory(catalog, state.charges)
-            Action("刷新", enabled = !busy) { reload(keep = true) }
-        }
-        SettingRow("参考资料与支出上限", "", section == Section.BUDGET) { toggle(Section.BUDGET) }
-        if (section == Section.BUDGET) {
-            BudgetEditor(options, busy) { limits, amount -> reload { it.copy(limits = limits, contextBudget = amount) } }
-        }
-        PaperSection("任务与工具")
-        SettingRow("任务额度", options.taskBudget.title, section == Section.TASK) { toggle(Section.TASK) }
         if (section == Section.TASK) {
             TaskBudgetChoices(options, busy) { selection -> reload { it.copy(taskBudget = selection.taskBudget) } }
         }
-        SettingRow("工具权限与搜索深度", "", section == Section.PERMISSIONS) { toggle(Section.PERMISSIONS) }
         if (section == Section.PERMISSIONS) {
             Note("仅在明确授权的 Agent 请求中提供工具。每次调用再次核对参数。定时检索只发送安排时授权的固定关键词。")
-            PermissionGroup.entries.forEach { item ->
-                val allowed = item in options.permissions
-                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                    .toggleable(allowed, enabled = !busy, role = Role.Checkbox) { next ->
+            LeafGroup {
+                PermissionGroup.entries.forEach { item ->
+                    LeafSwitch(item.label, item in options.permissions, enabled = !busy) { next ->
                         if (!next && snapshot == null) engine.cancelAll()
                         reload(keep = true) { it.copy(permissions = if (next) it.permissions + item else it.permissions - item) }
-                    }, verticalAlignment = Alignment.CenterVertically) {
-                    Text(item.label, Modifier.weight(1f))
-                    Mark(allowed)
+                    }
                 }
             }
             Note("每次研究最多检索或打开网页的次数")
             Options(listOf(0, 1, 2, 4, 6), options.searchDepth, !busy, { if (it == 0) "关" else it.toString() }) { depth ->
+                if (depth == 0 && snapshot == null) engine.cancelAll()
                 reload(keep = true) { it.copy(searchDepth = depth) }
             }
         }
@@ -505,11 +625,11 @@ private fun ConnectionForm(busy: Boolean, save: (PrivateModel) -> Unit) {
     var secret by remember { mutableStateOf("") }
     Options(Wire.entries, wire, !busy, Wire::label) { wire = it }
     Note("使用服务商提供的基础地址，保留版本路径。密钥仅存于本机加密库。")
-    SettingsTextField("HTTPS 基础地址", url) { url = it }
-    SettingsTextField("模型 ID", name) { name = it }
-    SettingsTextField("API Key", secret, secret = true) { secret = it }
-    SettingsTextField("上下文窗口，可留空", window) { window = it }
-    Action("保存并选择", active = true, enabled = !busy) {
+    SettingsTextField("模型 ID", name, enabled = !busy) { name = it }
+    SettingsTextField("服务地址 · HTTPS", url, enabled = !busy) { url = it }
+    SettingsTextField("API 密钥", secret, secret = true, enabled = !busy) { secret = it }
+    SettingsTextField("上下文窗口，可留空", window, enabled = !busy) { window = it }
+    LeafButton("保存并选择", Modifier.fillMaxWidth(), enabled = !busy && name.isNotBlank() && url.isNotBlank() && secret.isNotBlank()) {
         save(PrivateModel(url = url.trim(), name = name.trim(), secret = secret.trim(), wire = wire,
             window = if (window.isBlank()) null else window.toIntOrNull() ?: -1))
     }

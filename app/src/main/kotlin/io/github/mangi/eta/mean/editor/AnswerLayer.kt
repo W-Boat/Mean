@@ -1,6 +1,8 @@
 package io.github.mangi.eta.mean.editor
 
+import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PointF
@@ -11,16 +13,17 @@ import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.view.HapticFeedbackConstants
+import android.view.KeyEvent
 import android.view.MotionEvent
-import android.view.ViewConfiguration
+import android.view.accessibility.AccessibilityEvent
 import android.widget.OverScroller
 import io.github.mangi.eta.mean.Reply
+import io.github.mangi.eta.mean.shell.answerChoices
 import io.github.mangi.eta.mean.shell.answerPreview
 import io.github.mangi.eta.mean.shell.editCandidate
 import kotlin.math.abs
-import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
 private fun Reply.replacement(): String? = if (waiting || stale || accepted || folded) null else editCandidate()
 internal fun Reply.canReplace() = replacement() != null
@@ -38,6 +41,7 @@ internal fun Reply.paperPhrase(): String? {
     if (chat || accepted || folded || stale || error.isNotBlank()) return null
     if (waiting) return ""
     if (start >= 0 && streaming) return ""
+    if (!streaming && inkChoice >= 0) return answerChoices().getOrNull(inkChoice)
     if (start < 0 && text.length > 144) return null
     val raw = if (start >= 0) replacement() ?: return null else text.trim()
     if (raw.length > 144 || '\n' in raw || '\r' in raw || "```" in raw || "[替换原句]" in raw ||
@@ -52,23 +56,48 @@ internal fun Reply.paperPhrase(): String? {
     return raw.substring(0, end + 1)
 }
 
+/** Only a reading aid. The caller must never offer adoption for a summary. */
+internal fun Reply.inkSummary(): String? {
+    if (chat || waiting || accepted || folded || stale || error.isNotBlank() || start >= 0 || inkChoice >= 0) return null
+    if (streaming) return ""
+    val prose = text.take(1024).trimStart()
+    if (prose.startsWith('{') || prose.startsWith('[') || prose.startsWith('#') ||
+        "```" in prose || "[替换原句]" in prose) return null
+    return prose.substringBefore('\n').substringBefore('\r').trimEnd().takeUnless { it.isEmpty() }?.let {
+        if (it.length < text.trim().length) "$it…" else it
+    }
+}
+
 internal class AnswerLayer(private val view: PaperInput) {
     private val pen = Paint(Paint.ANTI_ALIAS_FLAG)
     private val prefix = Path()
     private val chars by lazy(LazyThreadSafetyMode.NONE) { BreakIterator.getCharacterInstance() }
     private val dp get() = view.densityPx
     private val style get() = view.style
-    private val slots = linkedMapOf<String, Slot>()
+    private val slots = ArrayList<Slot>()
     private val visibleRows = ArrayList<Slot>()
     private var positionedIn: Layout? = null
     private val gone = mutableListOf<Exit>()
     private val planned = mutableMapOf<String, Departure>()
     private val fling = OverScroller(view.context)
-    private val slop = ViewConfiguration.get(view.context).scaledTouchSlop
+    private val slop get() = 6f * dp
+    private val pace get() = inkPace(style.speed)
+    private val soften by lazy(LazyThreadSafetyMode.NONE) { Array(5) { n ->
+        if (n == 0) null else BlurMaskFilter(dp * 2.1f * n / 4, BlurMaskFilter.Blur.NORMAL)
+    } }
+    private val feather by lazy(LazyThreadSafetyMode.NONE) { BlurMaskFilter(7f * dp, BlurMaskFilter.Blur.NORMAL) }
+    private var owner: String? = null
+    private var choice = 0
+    private var hoverAmount = 0f
+    private var hoverFrom = 0f
+    private var hoverAt = 0L
+    private var held = false
+    private var moved = false
+    private var pointer = -1
+    private var consumeUntilUp = false
     private var active: Slot? = null
     private var pressReply: Reply? = null
     private var scrolling = false
-    private var dragging = false
     private var downX = 0f
     private var downY = 0f
     private var lastY = 0f
@@ -76,152 +105,201 @@ internal class AnswerLayer(private val view: PaperInput) {
     private var lastTime = 0L
     private var shiftX = 0f
     private var shiftY = 0f
-    private var previousTap: Slot? = null
     private var docs: List<Reply> = emptyList()
-    private var dirty = true
-    private val open = Runnable {
-        val row = previousTap
-        previousTap = null
-        if (row != null && !view.busy && visibleRows.singleOrNull() === row) view.replyListener(row.reply, ReplyGesture.OPEN)
-    }
     private val lift = Runnable {
-        if (active != null && !scrolling && abs(shiftX) < slop) {
-            dragging = true
-            view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-            view.refreshInk()
-        }
+        val row = active ?: return@Runnable
+        if (held || moved || view.busy || row !in visibleRows || row.reply != pressReply || row.reply.streaming) return@Runnable
+        held = true
+        if (style.haptic) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        deliver(row, if (row.reply.waiting) ReplyGesture.QUIET_END else ReplyGesture.FOLLOW)
     }
 
-    private class Slot(var reply: Reply) {
+    private class Slot(var reply: Reply, val pick: Int) {
         val rect = RectF()
         var body: StaticLayout? = null
-        var height = 0
+        var height = 0f
         var started = SystemClock.uptimeMillis()
         var layoutWidth = 0
         var label = ""
         var painted = false
-        val reveal = InkReveal(conversational = true)
+        val reveal = InkReveal()
         var stops = intArrayOf(0)
+        var groups = intArrayOf(0)
+        var baseline = floatArrayOf()
+        var edge = floatArrayOf()
+        var masks = emptyArray<Path>()
         var arrived = false
-        var left = 0f
         var inset = 0f
-        var contact = 0f
-        var settledAt = 0L
         var directWake = false
+        var slide = 0f
+        var releaseAt = 0L
+        var releaseFrom = 0f
+        var selectedAt = 0L
+        var firstGroup = 0
+        var totalGroups = 0
+        var penHandoff = Long.MAX_VALUE
+        var adoption = false
+        var summary = false
+        val shown get() = if (pick < 0) reply else reply.copy(inkChoice = pick)
     }
-    private class Exit(val slot: Slot, val effect: Departure, val typing: Boolean, val at: Long = SystemClock.uptimeMillis())
+    private class Exit(val slot: Slot, val effect: Departure, val typing: Boolean, val blend: Boolean, val at: Long)
 
-    fun nearest(offset: Int): Reply? = slots.values.minByOrNull { abs(it.reply.anchor - offset) }?.reply
-    fun accessible(): Reply? = visibleRows.singleOrNull()?.reply
+    fun nearest(offset: Int): Reply? = slots.getOrNull(choice)?.shown ?: slots.minByOrNull { abs(it.reply.anchor - offset) }?.shown
+    val hasChoices get() = visibleRows.size > 1
+    fun cycleChoice(): Boolean {
+        if (!hasChoices || view.busy) return false
+        choose(visibleRows[(choice + 1) % visibleRows.size])
+        return true
+    }
+    private fun choose(row: Slot) {
+        if (row.pick < 0 || row.pick == choice) return
+        choice = row.pick
+        row.selectedAt = SystemClock.uptimeMillis()
+        view.sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+        view.refreshInk()
+    }
+    fun accessible(): Reply? = visibleRows.getOrNull(choice)?.shown
+    fun visibleLabel(): String = visibleRows.getOrNull(choice)?.label.orEmpty()
     internal fun candidateBounds(): RectF? {
-        val row = visibleRows.singleOrNull()?.takeIf { it.painted && !it.reply.waiting && !it.reply.streaming && !it.reveal.pending } ?: return null
+        val row = visibleRows.getOrNull(choice)?.takeIf { it.painted && !it.summary && !it.reply.waiting && !it.reply.streaming && !it.reveal.pending } ?: return null
         return RectF(row.rect).apply { offset((view.totalPaddingLeft - view.scrollX).toFloat(), (view.totalPaddingTop - view.scrollY).toFloat()) }
     }
     fun wakeTarget(anchor: Int, out: PointF) {
-        val row = slots.values.lastOrNull { it.painted && it.reply.anchor == anchor && (it.reply.streaming || it.reply.waiting) } ?: return
+        val row = slots.lastOrNull { it.painted && it.reply.anchor == anchor && (it.reply.streaming || it.reply.waiting) } ?: return
         val body = row.body ?: return
-        out.set(row.left + 2f * dp + body.getPrimaryHorizontal(0), row.rect.top + row.inset + body.getLineBaseline(0))
+        out.set(dp + body.getPrimaryHorizontal(0), row.rect.top + row.inset + body.getLineBaseline(0))
     }
     fun prepare(id: String, effect: Departure) {
-        // The shell also supplies a default when performing the actual delete. Preserve a fling's choice.
-        if (id in slots) planned.putIfAbsent(id, if (style.departure == Departure.DISSOLVE) Departure.DISSOLVE else effect)
+        if (slots.any { it.reply.id == id }) planned.putIfAbsent(id, effect)
     }
     fun sourceChanged() {
-        dirty = true
         if (active != null) resetTouch()
-        view.removeCallbacks(open)
-        previousTap = null
+        // Disarm before notifying the shell, even if another IME batch delays the next bind.
+        if (visibleRows.isNotEmpty() && view.canAnimate && view.motion && !view.promptActive) {
+            gone.clear()
+            val now = SystemClock.uptimeMillis()
+            for (row in visibleRows) gone += Exit(row, Departure.DISSOLVE, typing = true, blend = false, at = now)
+        }
+        docs = emptyList()
+        slots.clear()
+        planned.clear()
         visibleRows.clear()
+        hoverFrom = 0f
+        hoverAmount = 0f
     }
     fun invalidatePositions() { positionedIn = null }
     fun resize() { bind(docs, true) }
 
     fun bind(incoming: List<Reply>, force: Boolean) {
-        if (!force && !dirty && docs == incoming) return
-        val typing = dirty && !force
-        val newest = incoming.lastOrNull { !it.chat && !it.accepted && !it.folded }
-        if (newest != null && !force && !typing) {
-            val previous = slots[newest.id]?.reply
-            if (previous != null && previous.baseRevision == newest.baseRevision && previous.sequence > newest.sequence &&
-                newest.streaming && !newest.stale) return
+        if (owner != view.idOfPaper) {
+            dispose()
+            owner = view.idOfPaper
         }
-        dirty = false
+        if (!force && docs == incoming) return
+        val newest = incoming.lastOrNull { !it.chat && !it.accepted && !it.folded }?.takeIf {
+            !it.stale && it.error.isEmpty() && it.anchor in 0..view.length()
+        }
+        val previous = slots.firstOrNull()?.reply
+        if (!force && previous != null && newest != null && newest.id == previous.id &&
+            previous.baseRevision == newest.baseRevision && previous.sequence > newest.sequence && newest.streaming) return
         docs = incoming
-        val phrase = newest?.paperPhrase()
-        val next = newest?.takeIf { phrase != null && it.anchor in 0..view.length() }
-        if (next != null) gone.clear()
-        val priorListener = slots.values.lastOrNull { it.reply.waiting }
-        for (id in slots.keys.toList()) {
-            if (id == next?.id) continue
-            val row = slots.remove(id) ?: continue
-            if (row === active) resetTouch()
-            val plan = planned.remove(id)
-            val effect = when {
-                style.motionSample -> style.departure ?: Departure.DISSOLVE
-                typing -> Departure.INK
-                else -> plan ?: Departure.DISSOLVE
-            }
-            if (next == null && (style.motionSample || typing || plan != null) && row.painted &&
-                (row.reveal.offset > 0 || row.reply.waiting) && view.canAnimate && view.motion && style.showReplies) {
-                gone.clear()
-                gone += Exit(row, effect, typing)
-            }
+        val options = newest?.takeUnless { it.streaming || it.waiting }?.answerChoices().orEmpty()
+        val phrase = if (options.isEmpty()) newest?.paperPhrase() else null
+        // A card is always available for longer choices. Never expose a swipe on truncated text.
+        val labels = when {
+            options.isEmpty() -> listOfNotNull(phrase ?: newest?.inkSummary())
+            else -> options
         }
-        if (!style.showReplies || !view.motion) gone.clear()
-        if (next != null && phrase != null) {
-            val reply = next
-            val row = slots.getOrPut(reply.id) {
-                Slot(reply).apply {
-                    directWake = view.landingAt(reply.anchor)
-                    if (reply.waiting && priorListener != null && !directWake) {
-                        started = priorListener.started
-                        arrived = priorListener.arrived
-                        directWake = priorListener.directWake
-                    }
+        val now = SystemClock.uptimeMillis()
+        val changed = newest == null || previous == null || newest.id != previous.id || labels.size != slots.size ||
+            previous.baseRevision != newest.baseRevision || options.isNotEmpty() && previous.text != newest.text ||
+            slots.isNotEmpty() && slots[0].label.isEmpty() != labels[0].isEmpty()
+        val animate = style.showReplies && view.motion && view.canAnimate
+        if (!animate || force && slots.isEmpty() || view.promptActive) gone.clear()
+        if (changed && previous != null) {
+            val plan = planned.remove(previous.id)
+            if (animate && !view.promptActive) {
+                gone.clear()
+                val effect = if (style.motionSample) style.departure ?: Departure.DISSOLVE else plan ?: Departure.DISSOLVE
+                for (row in slots) if (row.painted) {
+                    row.adoption = row.adoption || incoming.any { it.id == previous.id && it.accepted }
+                    gone += Exit(row, effect, false, newest != null && plan == null && !style.motionSample, now)
                 }
             }
-            if (force || row.body == null || row.reply != reply || row.layoutWidth != view.availableWidth) {
-                val previous = row.reply
-                if (!previous.streaming && reply.streaming) row.started = SystemClock.uptimeMillis()
-                row.reply = reply
-                measure(row, previous, force, phrase)
+            if (active != null) resetTouch()
+            slots.clear()
+            hoverAmount = 0f
+            hoverFrom = 0f
+        }
+        if (newest != null && labels.isNotEmpty()) {
+            if (changed || previous?.inkChoice != newest.inkChoice) choice = newest.inkChoice.coerceIn(labels.indices)
+            for ((i, label) in labels.withIndex()) {
+                val row = slots.getOrNull(i) ?: Slot(newest, if (options.isEmpty()) -1 else i).also {
+                    it.directWake = view.landingAt(newest.anchor)
+                    it.selectedAt = now
+                    slots += it
+                }
+                if (row.reply != newest && row === active) resetTouch()
+                row.reply = newest
+                row.summary = options.isEmpty() && phrase == null
+                if (label != row.label) {
+                    val stops = chars.boundaries(label)
+                    row.label = if (stops.lastIndex > 82) label.substring(0, stops[80]) + "…" else label
+                    row.stops = if (row.label === label) stops else chars.boundaries(row.label)
+                    row.groups = inkGroups(row.label, row.stops)
+                }
+                if (row.label != label || row.stops.lastIndex > 44) row.summary = true
+            }
+            var start = now + (45 * pace).roundToLong()
+            val count = slots.sumOf { it.groups.lastIndex }
+            var first = 0
+            for (row in slots) {
+                row.firstGroup = first
+                row.totalGroups = count
+                first += row.groups.lastIndex
+                if (force || row.body?.text != row.label || row.layoutWidth != view.availableWidth ||
+                    previous?.suggestion != newest.suggestion) measure(row, now, start, count, animate)
+                start = row.reveal.tail + (80 * pace).roundToLong()
+                row.penHandoff = if (first == count) Long.MAX_VALUE else start - (53 * pace).roundToLong()
             }
         }
         visibleRows.clear()
         view.refreshInk()
     }
 
-    private fun measure(row: Slot, previous: Reply, force: Boolean, next: String) {
-        val reply = row.reply
-        // Token accounting, tool events and updates past the preview do not invalidate its layout.
-        if (!force && row.body != null && row.layoutWidth == view.availableWidth && row.label == next &&
-            previous.streaming == reply.streaming && previous.waiting == reply.waiting &&
-            previous.suggestion == reply.suggestion && previous.stale == reply.stale && previous.favorite == reply.favorite &&
-            previous.error == reply.error && previous.start == reply.start && previous.end == reply.end) return
-        if (next != row.label) {
-            row.label = next
-            row.stops = chars.boundaries(next)
-        }
+    private fun measure(row: Slot, now: Long, start: Long, count: Int, animate: Boolean) {
         val size = view.textSize
-        val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            textSize = size
-            typeface = view.typeface
-            color = this@AnswerLayer.style.partner
+        val paint = TextPaint(view.paint).apply {
+            letterSpacing = .036f
+            val ink = this@AnswerLayer.style
+            color = if (row.reply.suggestion) Color.valueOf(ink.partner).let { p ->
+                val paper = Color.valueOf(ink.background)
+                Color.rgb(.7f * p.red() + .3f * paper.red(), .7f * p.green() + .3f * paper.green(), .7f * p.blue() + .3f * paper.blue())
+            } else ink.partner
         }
         row.layoutWidth = view.availableWidth
-        row.left = 0f
-        row.inset = 8 * dp
-        val width = (row.layoutWidth - row.left - 4 * dp).roundToInt().coerceAtLeast(1)
+        val width = (row.layoutWidth - 2 * dp).roundToInt().coerceAtLeast(1)
         val body = StaticLayout.Builder.obtain(row.label, 0, row.label.length, paint, width)
-            .setIncludePad(false).setMaxLines(3)
+            .setIncludePad(false).setMaxLines(7)
             .setLineSpacing((size * style.lineHeight - paint.fontSpacing).coerceAtLeast(0f), 1f)
             .setBreakStrategy(android.graphics.text.LineBreaker.BREAK_STRATEGY_SIMPLE).build()
         row.body = body
-        val animate = view.motion && view.canAnimate &&
-            (reply.streaming || previous.streaming || row.reveal.pending)
-        row.reveal.update(next, row.stops, next.length, animate, SystemClock.uptimeMillis())
-        row.height = max(body.height + 2 * row.inset, 48 * dp).roundToInt()
-        if (previous.streaming && !reply.streaming) row.settledAt = SystemClock.uptimeMillis()
+        row.height = maxOf(body.height.toFloat(), size * style.lineHeight * body.lineCount, 48f * dp)
+        row.inset = (row.height - body.height) * .5f
+        if (body.lineCount > 6) return
+        val n = row.groups.lastIndex
+        row.baseline = FloatArray(n)
+        row.edge = FloatArray(n)
+        row.masks = Array(n) { i ->
+            val end = row.groups[i + 1]
+            val line = body.getLineForOffset(end - 1)
+            row.baseline[i] = body.getLineBaseline(line).toFloat()
+            row.edge[i] = (if (body.getLineForOffset(end) != line) {
+                if (body.getParagraphDirection(line) > 0) body.getLineRight(line) else body.getLineLeft(line)
+            } else body.getPrimaryHorizontal(end)) + dp * body.getParagraphDirection(line)
+            Path().also { body.getSelectionPath(row.groups[i], end, it) }
+        }
+        row.reveal.update(row.label, row.groups, row.label.length, animate, now, start, pace, count, body::getLineForOffset)
     }
 
     fun advanceScroll() {
@@ -232,32 +310,39 @@ internal class AnswerLayer(private val view: PaperInput) {
     private fun positionRows(lines: Layout, screenTop: Float) {
         positionedIn = lines
         visibleRows.clear()
-        val row = slots.values.singleOrNull() ?: return
-        row.painted = false
-        val body = row.body ?: return
-        if (dirty || view.busy || body.lineCount > 2 || row.stops.size > 45 || view.availableWidth < 48 * dp) return
+        val row = slots.firstOrNull() ?: return
+        for (slot in slots) slot.painted = false
+        if (view.busy || view.availableWidth < 48 * dp || slots.any { (it.body?.lineCount ?: 7) > 6 }) return
         val line = lines.getLineForOffset(row.reply.anchor.coerceIn(0, view.length()))
         // Never insert line-height spans or extra padding. The card remains the fallback for
         // a mid-document answer, large type, an obscured anchor or insufficient vertical room.
         if (line != lines.lineCount - 1 || lines.getLineBaseline(line) < screenTop) return
         val selected = view.selectionStart != view.selectionEnd
-        if (selected && (row.reply.start != min(view.selectionStart, view.selectionEnd) ||
-                row.reply.end != max(view.selectionStart, view.selectionEnd))) return
-        val top = lines.getLineBottom(line) + if (selected) 30 * dp else 0f
-        if (top + row.height > screenTop + view.height) return
-        val width = (0 until body.lineCount).maxOf { body.getLineRight(it) }.plus(dp * 16)
-            .coerceAtLeast(dp * 48).coerceAtMost(view.availableWidth.toFloat())
-        row.rect.set(0f, top, width, top + row.height)
-        row.painted = true
-        visibleRows.add(row)
+        if (selected && (row.reply.start != minOf(view.selectionStart, view.selectionEnd) ||
+                row.reply.end != maxOf(view.selectionStart, view.selectionEnd))) return
+        var top = lines.getLineBottom(line) + if (selected) 30 * dp else 0f
+        for (slot in slots) {
+            if (top + slot.height > screenTop + view.height) return
+            val body = slot.body ?: return
+            val width = when {
+                slot.label.isEmpty() -> 48 * dp
+                slots.size == 1 -> view.availableWidth.toFloat()
+                else -> (0 until body.lineCount).maxOf { body.getLineRight(it) }.coerceAtLeast(48 * dp)
+            }
+            slot.rect.set(0f, top, width, top + slot.height)
+            top += slot.height + view.textSize * .32f
+        }
+        for (slot in slots) { slot.painted = true; visibleRows.add(slot) }
     }
 
     fun draw(canvas: Canvas, lines: Layout, now: Long) {
         if (!fling.isFinished) view.nextInkFrame()
         val screenTop = (view.scrollY - view.totalPaddingTop).toFloat()
         if (positionedIn !== lines) positionRows(lines, screenTop)
-        if (visibleRows.isEmpty() && gone.isEmpty() && !dragging) return
+        if (visibleRows.isEmpty() && gone.isEmpty()) return
         val animate = view.canAnimate && view.motion
+        val proximity = if (animate) hoverAt(now) else 0f
+        if (animate && proximity != hoverAmount) view.nextInkFrame()
         for (i in visibleRows.indices) {
             val row = visibleRows[i]
             if (!animate) {
@@ -265,18 +350,23 @@ internal class AnswerLayer(private val view: PaperInput) {
                 row.arrived = true
             }
             val save = canvas.save()
-            if (row === active && !scrolling) {
-                canvas.translate(shiftX, if (dragging) shiftY else 0f)
-                if (dragging) {
-                    if (animate) canvas.scale(1.025f, 1.025f, row.rect.centerX(), row.rect.centerY())
-                    pen.color = style.background.opacity(.95f)
-                    canvas.drawRoundRect(row.rect, dp * 10, dp * 10, pen)
-                }
+            if (row.releaseAt > 0L) {
+                val t = if (animate) inkEase((now - row.releaseAt) / (238f * pace)) else 1f
+                row.slide = row.releaseFrom * (1f - t)
+                if (t < 1f) view.nextInkFrame() else row.releaseAt = 0L
             }
-            paintRow(canvas, row, now, animate)
+            canvas.translate(row.slide * .66f - 9f * dp * proximity, 0f)
+            val alpha = (1f - .22f * proximity) * (1f - abs(row.slide) / (235f * dp)).coerceAtLeast(.25f)
+            if (hasChoices && (choice == i || row.slide > 48f * dp)) {
+                val t = if (animate) inkEase((now - row.selectedAt) / (300 * pace), .22f, .87f, .17f) else 1f
+                pen.color = style.accent.opacity(.095f * t * alpha)
+                canvas.drawRoundRect(-4f * dp, row.rect.top + .12f * row.height,
+                    (row.rect.width() + 8f * dp) * t - 4f * dp, row.rect.bottom - .09f * row.height, 6f * dp, 6f * dp, pen)
+                if (t < 1f) view.nextInkFrame()
+            }
+            paintRow(canvas, row, now, animate, alpha)
             canvas.restoreToCount(save)
         }
-        if (dragging) drawTray(canvas, screenTop)
         if (!animate) gone.clear()
         if (gone.isEmpty()) return
         val iter = gone.iterator()
@@ -287,68 +377,91 @@ internal class AnswerLayer(private val view: PaperInput) {
         }
     }
 
-    private fun paintRow(c: Canvas, row: Slot, now: Long, animate: Boolean) {
+    private fun paintRow(c: Canvas, row: Slot, now: Long, animate: Boolean, alpha: Float) {
         val body = row.body ?: return
-        val reply = row.reply
-        val age = (now - row.started).coerceAtLeast(0L)
-        val active = animate && style.breathing
-        val y = row.rect.top + row.inset
-        val save = c.save()
-        c.translate(row.left, y)
-        val reveal = row.reveal
-        val wasPending = reveal.pending
-        reveal.advance(now)
-        if (wasPending && !reveal.pending) row.settledAt = now
-        if (reveal.pending) view.nextInkFrame(reveal.nextAt)
-        val offset = reveal.offset
-        if (reveal.pending) drawPrefix(c, body, offset) else body.draw(c)
-        val paused = reply.streaming && !reveal.pending && offset > 0 && offset == row.label.length
-        if (!reply.streaming && !reply.waiting && !reveal.pending && !paused) {
-            if (animate && row.settledAt > 0L && now - row.settledAt < 540L) {
-                val fade = 1f - smoothStep((now - row.settledAt) / 540f)
-                val base = body.getLineBaseline(body.getLineForOffset(offset)) + body.paint.textSize * .15f
-                val x = body.getPrimaryHorizontal(offset).coerceAtMost(body.width.toFloat()) + 2 * dp
-                c.drawBreathingCaret(pen, x, base - body.paint.textSize * (.54f + .55f * fade), base,
-                    style.partner, dp, fade, active, companion = true, opacity = fade)
-                view.nextInkFrame()
+        c.translate(0f, row.rect.top + row.inset)
+        if (row.label.isEmpty()) {
+            val age = (now - row.started).coerceAtLeast(0)
+            val waiting = row.reply.streaming
+            val pulse = if (animate && style.breathing) partnerPulse(age, waiting) else 0f
+            val enter = when {
+                row.arrived || waiting -> 1f
+                row.directWake -> inkEase((age / pace - 108f) / 76f)
+                else -> inkEase(age / (410f * pace))
             }
-            c.restoreToCount(save)
+            row.arrived = enter >= 1f
+            val bottom = body.getLineBaseline(0) + body.paint.textSize * .15f
+            val length = body.paint.textSize * 1.08f * (if (waiting) 1f - .46f * pulse else 1f)
+            val x = if (row.directWake) 0f else -12f * dp * (1f - enter)
+            pen.color = style.accent.opacity(alpha * enter * (1f - (if (waiting) .64f else .68f) * pulse))
+            c.drawRoundRect(x, bottom - length, x + 2f * dp, bottom, dp, dp, pen)
+            if (row.reply.waiting && row.reply.preview == "好。" && age < 1700L) {
+                pen.color = style.partner.opacity(alpha * enter)
+                pen.typeface = body.paint.typeface
+                pen.textSize = body.paint.textSize
+                c.drawText("好。", x + 8f * dp, body.getLineBaseline(0).toFloat(), pen)
+                view.nextInkFrame(row.started + 1700L)
+            }
+            if (animate && (!row.arrived || style.breathing)) view.nextInkFrame()
             return
         }
-        val line = body.getLineForOffset(offset)
-        val xAt = body.getPrimaryHorizontal(offset)
-        val looking = reply.streaming && row.label.isEmpty() && !reply.waiting
-        val period = (style.breathMillis * when { reply.waiting -> 1.78f; looking -> .65f; else -> 1.39f }).roundToInt()
-        val breath = breathAt(age, period, active && !paused && (looking || reply.waiting || !reveal.pending))
-        val direction = body.getParagraphDirection(line)
-        val x = min(xAt + 2f * dp * direction, body.width - dp * 1.5f).coerceAtLeast(dp)
-        val base = body.getLineBaseline(line)
-        val size = body.paint.textSize
-        val arrival = when {
-            row.arrived || offset > 0 -> 1f
-            row.directWake -> smoothStep((age - 108L) / 72f)
-            reply.waiting -> smoothStep(age / 680f)
-            else -> smoothStep(age / 180f)
+        val reveal = row.reveal
+        reveal.advance(now)
+        val entry = if (row.firstGroup == 0) 45f * pace else 25f * pace
+        val original = body.paint.alpha
+        body.paint.alpha = (original * alpha).roundToInt()
+        if (!reveal.pending) body.draw(c) else {
+            drawPrefix(c, body, reveal.offset)
+            for (i in reveal.settled until reveal.size) {
+                if (reveal.onset(i) >= now) break
+                val opacity = reveal.opacity(i, now)
+                group(c, row, body, i, alpha * opacity, 1f - opacity)
+            }
+            view.nextInkFrame(maxOf(now, reveal.onset(reveal.settled) - entry.roundToLong()))
         }
-        row.arrived = arrival == 1f
-        val bottom = base + size * .15f - (if (looking && active) 3 * dp * breath else 0f)
-        val length = when {
-            paused -> .43f
-            reply.waiting -> 1.15f
-            looking -> .48f + .62f * breath
-            else -> 1.16f
+        body.paint.alpha = original
+        val penEnd = minOf(row.penHandoff, reveal.penEnd)
+        if (!animate || now >= penEnd || now < reveal.onset(0) - entry.roundToLong()) return
+        var i = reveal.settled
+        while (i < reveal.size && reveal.onset(i) <= now) i++
+        val k = (i - 1).coerceAtLeast(0)
+        var base = row.baseline[k]
+        var x = row.edge[k]
+        val light = when {
+            i == 0 -> (1f - (reveal.onset(0) - now) / entry).coerceIn(0f, 1f).also { x *= it }
+            i == reveal.size -> (penEnd - now).toFloat() / (penEnd - reveal.onset(k))
+            else -> {
+                val span = (reveal.onset(i) - reveal.onset(k)).toFloat().coerceAtLeast(1f)
+                val remaining = (reveal.onset(i) - now) / pace
+                when {
+                    row.baseline[i] == base -> {
+                        x += (row.edge[i] - x) * ((now - reveal.onset(k)) / span)
+                        1f
+                    }
+                    remaining > 53f -> (remaining - 53f) / (span / pace - 53f).coerceAtLeast(1f)
+                    remaining > 25f -> 0f
+                    else -> {
+                        base = row.baseline[i]
+                        x = dp + (row.edge[i] - dp) * (1f - remaining / 25f)
+                        1f - remaining / 25f
+                    }
+                }
+            }
         }
-        val top = bottom - size * length * arrival
-        if ((!row.arrived || active && !paused && !reveal.pending) && !c.quickReject(x - 4 * dp, bottom - size * 1.16f, x + 4 * dp, bottom)) {
-            view.nextInkFrame()
-        }
-        if (paused) {
-            pen.color = style.partner.opacity(.76f)
-            c.drawRoundRect(x - dp, top, x + dp, bottom, dp, dp, pen)
-            c.drawRoundRect(x + dp * 2, top, x + dp * 4, bottom, dp, dp, pen)
-        } else if (arrival > 0f) {
-            c.drawBreathingCaret(pen, x, top, bottom, style.partner, if (reply.waiting) dp * .8f else dp,
-                breath, active, companion = true, opacity = arrival)
+        val bottom = base + body.paint.textSize * .15f
+        pen.color = style.accent.opacity(alpha * .86f * light)
+        c.drawRoundRect(x, bottom - body.paint.textSize, x + 2 * dp, bottom, dp, dp, pen)
+        view.nextInkFrame()
+    }
+
+    private fun group(c: Canvas, row: Slot, body: StaticLayout, i: Int, opacity: Float, blur: Float) {
+        if (opacity <= 0f) return
+        val save = c.save()
+        if (c.clipPath(row.masks[i])) {
+            body.paint.alpha = (255f * opacity.coerceIn(0f, 1f)).roundToInt()
+            body.paint.maskFilter = soften[(blur.coerceIn(0f, 1f) * 4f).roundToInt()]
+            body.draw(c)
+            body.paint.maskFilter = null
         }
         c.restoreToCount(save)
     }
@@ -362,81 +475,80 @@ internal class AnswerLayer(private val view: PaperInput) {
         c.restoreToCount(save)
     }
 
-    private fun drawTray(c: Canvas, screenTop: Float) {
-        val labels = listOf(when {
-            active?.reply?.canReplace() == true -> "替换"
-            active?.reply?.streaming == true -> "展开"
-            else -> "采纳"
-        }, "收藏", "删除")
-        val h = 56 * dp
-        val top = screenTop + view.height - h - dp * 8
-        val step = view.availableWidth / 3f
-        pen.color = style.background
-        c.drawRoundRect(0f, top, step * 3, top + h, dp * 18, dp * 18, pen)
-        pen.textSize = min(view.textSize * .8f, step * .4f)
-        labels.forEachIndexed { i, text ->
-            val chosen = (downX + shiftX - view.paddingLeft) in (i * step)..((i + 1) * step) && downY + shiftY > view.height - 80 * dp
-            pen.color = if (chosen) style.accent else style.ink.opacity(.77f)
-            c.drawText(text, step * (i + .5f) - pen.measureText(text) / 2, top + h * .6f, pen)
-        }
-    }
-
     private fun exiting(c: Canvas, exit: Exit, now: Long): Boolean {
         val row = exit.slot
         val body = row.body ?: return false
         val bounds = row.rect
-        val duration = if (exit.typing) 185f else when (exit.effect) {
-            Departure.REWIND -> 590f
-            Departure.SHATTER, Departure.DUST -> 510f
-            Departure.INK -> if (row.reply.waiting) 190f else 360f
-            Departure.DISSOLVE -> if (row.reply.waiting) 190f else 300f
+        val duration = when {
+            row.adoption -> 165f
+            exit.typing -> 295f
+            exit.blend -> 144f
+            exit.effect == Departure.REWIND -> 310f
+            else -> 325f
         }
-        val t = ((now - exit.at) / duration).coerceAtLeast(0f)
-        if (t >= 1f) return false
+        val elapsed = (now - exit.at).coerceAtLeast(0L) / pace
+        val t = elapsed / duration
+        val light = exit.typing && row.firstGroup == 0 && elapsed < duration + 55f
+        if (t >= 1f && !light) return false
         val save = c.save()
         // Reflow and multi-line commits can cover the entire former candidate.
         view.layout?.let { c.clipOutRect(-view.paddingLeft.toFloat(), 0f, view.width.toFloat(), it.height.toFloat()) }
-        c.translate(row.left, bounds.top + row.inset)
-        if (row.reply.waiting) {
-            val fade = 1f - smoothStep(t)
+        if (light) {
+            val phase = inkEase(elapsed / (duration + 55f))
+            val x = maxOf(4f * dp - view.totalPaddingLeft, -12f * dp) + (9f - 14f * phase) * dp
+            val y = bounds.top + .36f * bounds.height()
+            val w = 7f * dp * (1f - .64f * phase)
+            val h = 1.3f * body.paint.textSize * (1f - .64f * phase)
+            pen.color = style.accent.opacity(.45f * (if (phase <= .51f) phase / .51f else (1f - phase) / .49f))
+            pen.maskFilter = feather
+            c.drawOval(x, y, x + w, y + h, pen)
+            pen.maskFilter = null
+            if (t >= 1f) {
+                c.restoreToCount(save)
+                return true
+            }
+        }
+        val drift = inkExitEase(t)
+        val dx = when {
+            row.adoption -> 0f
+            exit.typing -> -(view.totalPaddingLeft - 5f * dp).coerceIn(12f * dp, 30f * dp)
+            exit.effect == Departure.INK -> -10f * dp
+            else -> -3f * dp
+        }
+        val dy = when { row.adoption -> -3f; exit.typing -> 5f; exit.effect == Departure.INK -> 0f; else -> 4f }
+        c.translate(row.slide * .66f * (1f - drift) + dx * drift, bounds.top + row.inset + dy * dp * drift)
+        val mid = if (exit.typing) .68f else .95f
+        val fadeOut = if (drift < .37f) 1f - (1f - mid) * drift / .37f else mid * (1f - drift) / .63f
+        if (row.label.isEmpty()) {
             val base = body.getLineBaseline(0) + body.paint.textSize * .15f
-            c.drawBreathingCaret(pen, (2 - 12 * t) * dp, base - body.paint.textSize * 1.15f * fade, base,
-                style.partner, .8f * dp, fade, style.breathing, companion = true, opacity = fade)
+            val shrink = ((drift - .65f) / .35f).coerceAtLeast(0f)
+            pen.color = style.accent.opacity(fadeOut * (if (drift < .65f) .92f - .57f * drift / .65f else .35f * (1f - shrink)))
+            val x = -8f * shrink * dp
+            c.drawRoundRect(x, base - body.paint.textSize * 1.08f * (1f - .82f * shrink), x + 2f * dp, base, dp, dp, pen)
             c.restoreToCount(save)
             return true
         }
         val original = body.paint.alpha
-        body.paint.alpha = (original * (1f - smoothStep(t))).roundToInt()
-        val clipped = row.reveal.pending && exit.effect != Departure.REWIND
-        if (clipped) body.getSelectionPath(0, row.reveal.offset, prefix)
-        fun drawSnapshot() {
-            // Apply the mask in local coordinates after the fragment's transform.
-            if (!clipped || c.clipPath(prefix)) body.draw(c)
-        }
-        when (exit.effect) {
-            Departure.DISSOLVE -> {
-                val x = row.contact.coerceIn(0f, bounds.width())
-                val radius = max(x, bounds.width() - x) * smoothStep(t)
-                c.clipOutRect(x - radius, 0f, x + radius, body.height.toFloat())
-                drawSnapshot()
+        val opacity = (1f - abs(row.slide) / (235f * dp)).coerceAtLeast(.25f) * fadeOut
+        body.paint.alpha = (original * opacity).roundToInt()
+        when (if (exit.typing || row.adoption) Departure.DISSOLVE else exit.effect) {
+            Departure.DISSOLVE, Departure.REWIND -> {
+                val reveal = row.reveal
+                for (i in 0 until reveal.size) {
+                    if (reveal.onset(i) > exit.at && i >= reveal.settled) break
+                    val pos = (row.firstGroup + i).toFloat() / (row.totalGroups - 1).coerceAtLeast(1)
+                    val delay = (if (exit.effect == Departure.REWIND) 1f - pos else pos) * .42f
+                    val fade = inkExitEase((t - delay) / .57f)
+                    group(c, row, body, i, opacity * reveal.opacity(i, exit.at) * (1f - fade), if (row.adoption) .214f * fade else fade)
+                }
             }
             Departure.INK -> {
                 val offset = row.reveal.rewind(smoothStep(t))
                 drawPrefix(c, body, offset)
                 val x = body.getPrimaryHorizontal(offset) + (2 - 12 * smoothStep(t)) * dp
                 val base = body.getLineBaseline(body.getLineForOffset(offset)) + body.paint.textSize * .15f
-                c.drawBreathingCaret(pen, x, base - body.paint.textSize, base, style.partner, dp, 1f - t,
-                    style.breathing, companion = true, opacity = 1f - t)
-            }
-            Departure.REWIND -> {
-                val end = row.reveal.rewind(smoothStep(t))
-                val line = body.getLineForOffset(end)
-                val x = body.getPrimaryHorizontal(end)
-                val top = body.getLineTop(line).toFloat()
-                val bottom = body.getLineBottom(line).toFloat()
-                drawPrefix(c, body, end)
-                pen.color = style.partner.opacity(1f - t)
-                c.drawRect(x, top, x + dp * 2, bottom, pen)
+                pen.color = style.accent.opacity(1f - drift)
+                c.drawRoundRect(x, base - body.paint.textSize, x + dp * 2, base, dp, dp, pen)
             }
             Departure.SHATTER, Departure.DUST -> {
                 val dust = exit.effect == Departure.DUST
@@ -444,6 +556,7 @@ internal class AnswerLayer(private val view: PaperInput) {
                 val rows = if (dust) 4 else 3
                 val w = body.width.toFloat() / cols
                 val h = body.height.toFloat() / rows
+                if (row.reveal.pending) body.getSelectionPath(0, row.reveal.offset, prefix)
                 for (i in 0 until cols * rows) {
                     val x = (i % cols) * w
                     val y = (i / cols) * h
@@ -452,7 +565,7 @@ internal class AnswerLayer(private val view: PaperInput) {
                     c.translate((seed - .5f) * t * dp * 70, if (dust) -seed * t * dp * 45 else dp * (130 * t * t - seed * 48 * t))
                     c.rotate((seed - .5f) * t * 85, x + w / 2, y + h / 2)
                     if (dust) c.scale(1f - t, 1f - t, x + w / 2, y + h / 2)
-                    if (c.clipRect(x, y, x + w, y + h)) drawSnapshot()
+                    if (c.clipRect(x, y, x + w, y + h) && (!row.reveal.pending || c.clipPath(prefix))) body.draw(c)
                     c.restoreToCount(clip)
                 }
             }
@@ -462,89 +575,121 @@ internal class AnswerLayer(private val view: PaperInput) {
         return true
     }
 
+    private fun hoverAt(now: Long): Float {
+        if (now - hoverAt >= 220L) return hoverAmount
+        val t = inkEase((now - hoverAt) / 220f, .25f, .1f, .25f)
+        return hoverFrom + (hoverAmount - hoverFrom) * t
+    }
+
+    fun hover(event: MotionEvent) {
+        if (event.getToolType(0) != MotionEvent.TOOL_TYPE_MOUSE || !view.motion) return
+        val row = visibleRows.firstOrNull() ?: return
+        val dist = row.rect.top + view.totalPaddingTop - view.scrollY - event.y
+        val target = if (event.actionMasked == MotionEvent.ACTION_HOVER_EXIT || row.reply.streaming || dist < 0f) 0f
+            else (1f - dist / (42f * dp)).coerceIn(0f, 1f)
+        if (target == hoverAmount) return
+        val now = SystemClock.uptimeMillis()
+        hoverFrom = hoverAt(now)
+        hoverAt = now
+        hoverAmount = target
+        view.refreshInk()
+    }
+
+    fun shortcut(keyCode: Int): Boolean {
+        val row = visibleRows.getOrNull(choice) ?: return false
+        if (view.busy || row.reply.waiting || row.reply.streaming) return false
+        val gesture = when (keyCode) {
+            KeyEvent.KEYCODE_DPAD_LEFT -> ReplyGesture.RETRY
+            KeyEvent.KEYCODE_DPAD_RIGHT -> ReplyGesture.ACCEPT
+            KeyEvent.KEYCODE_DPAD_DOWN -> ReplyGesture.SKIP
+            KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> ReplyGesture.FOLLOW
+            else -> return false
+        }
+        deliver(row, gesture)
+        return true
+    }
+
+    private fun deliver(row: Slot, action: ReplyGesture) {
+        if (view.busy || row !in visibleRows || row.reply !in docs || !row.painted) return
+        val gesture = when {
+            action == ReplyGesture.ACCEPT && (row.reveal.pending || row.reply.streaming || row.summary) -> ReplyGesture.OPEN
+            action == ReplyGesture.ACCEPT && row.reply.canReplace() -> ReplyGesture.REPLACE
+            else -> action
+        }
+        when (gesture) {
+            ReplyGesture.ACCEPT, ReplyGesture.REPLACE -> row.adoption = true
+            ReplyGesture.RETRY -> prepare(row.reply.id, Departure.REWIND)
+            ReplyGesture.SKIP -> prepare(row.reply.id, style.departure ?: Departure.DISSOLVE)
+            ReplyGesture.QUIET_END -> prepare(row.reply.id, Departure.INK)
+            else -> Unit
+        }
+        choose(row)
+        view.replyListener(row.shown, gesture)
+    }
+
     fun handle(e: MotionEvent): Boolean {
         if (e.actionMasked == MotionEvent.ACTION_DOWN) {
+            consumeUntilUp = false
             fling.abortAnimation()
-            if (view.busy || e.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS || e.getToolType(0) == MotionEvent.TOOL_TYPE_ERASER) return false
+            if (active != null) resetTouch()
+            if (view.busy || e.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS || e.getToolType(0) == MotionEvent.TOOL_TYPE_ERASER ||
+                e.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE && !e.isButtonPressed(MotionEvent.BUTTON_PRIMARY)) return false
             val hit = visibleRows.firstOrNull { it.painted && it.rect.contains(e.x + view.scrollX - view.totalPaddingLeft, e.y + view.scrollY - view.totalPaddingTop) }
                 ?: return false
             active = hit
+            pointer = e.getPointerId(0)
+            consumeUntilUp = true
+            hit.slide = 0f
+            hit.releaseAt = 0L
+            hit.adoption = false
             pressReply = hit.reply
-            hit.contact = e.x + view.scrollX - view.totalPaddingLeft
             downX = e.x; downY = e.y; lastY = e.y; lastTime = e.eventTime
             velocity = 0f
-            if (previousTap !== hit) {
-                view.removeCallbacks(open)
-                previousTap = null
-            }
-            view.postDelayed(lift, ViewConfiguration.getLongPressTimeout().toLong())
+            if (!hit.reply.streaming) view.postDelayed(lift, 515L)
             return true
         }
-        val row = active ?: return false
+        val consume = consumeUntilUp
+        if (e.actionMasked == MotionEvent.ACTION_CANCEL || e.actionMasked == MotionEvent.ACTION_UP) consumeUntilUp = false
+        val row = active ?: return consume
+        if (e.pointerCount != 1 || e.getPointerId(0) != pointer || view.busy || row.reply != pressReply) {
+            resetTouch()
+            return true
+        }
         when (e.actionMasked) {
             MotionEvent.ACTION_MOVE -> {
+                if (held) return true
                 shiftX = e.x - downX
                 shiftY = e.y - downY
-                if (!dragging && max(abs(shiftX), abs(shiftY)) > slop) {
+                if (maxOf(abs(shiftX), abs(shiftY)) >= slop) {
+                    moved = true
                     view.removeCallbacks(lift)
-                    if (abs(shiftY) > abs(shiftX)) scrolling = true
+                    if (abs(shiftY) > abs(shiftX) * 1.4f) scrolling = true
                 }
                 if (scrolling) {
+                    row.slide = 0f
                     view.scrollTo(0, (view.scrollY + lastY - e.y).roundToInt().coerceIn(0, scrollLimit()))
-                    velocity = .6f * velocity + .4f * (lastY - e.y) * 1000 / max(1L, e.eventTime - lastTime)
+                    velocity = .6f * velocity + .4f * (lastY - e.y) * 1000 / maxOf(1L, e.eventTime - lastTime)
                     lastTime = e.eventTime
                     lastY = e.y
-                }
+                } else if (moved && !row.reply.waiting && !row.reply.streaming) row.slide = shiftX
                 view.refreshInk()
             }
             MotionEvent.ACTION_UP -> {
                 shiftX = e.x - downX
                 shiftY = e.y - downY
                 val reply = row.reply
-                val distance = view.availableWidth
-                val adopt = when {
-                    pressReply?.text != reply.text || pressReply?.streaming == true -> ReplyGesture.OPEN
-                    reply.waiting || reply.streaming || row.reveal.pending -> ReplyGesture.OPEN
-                    reply.canReplace() -> ReplyGesture.REPLACE
-                    else -> ReplyGesture.ACCEPT
-                }
-                val chosen = when {
-                    scrolling || view.busy -> null
-                    dragging && max(abs(shiftX), abs(shiftY)) > slop && e.y > view.height - dp * 80 -> when (((e.x - view.paddingLeft) * 3 / distance).toInt().coerceIn(0, 2)) {
-                        0 -> adopt
-                        1 -> ReplyGesture.COLLECT
-                        else -> ReplyGesture.DELETE
-                    }
-                    dragging -> ReplyGesture.MENU
-                    abs(shiftY) > abs(shiftX) && abs(shiftY) > slop -> null
-                    shiftX < -distance * .52f -> ReplyGesture.DELETE
-                    shiftX < -dp * 56 -> ReplyGesture.RETRY
-                    shiftX > dp * 56 -> adopt
-                    abs(shiftX) >= slop || abs(shiftY) >= slop -> null
-                    row.reveal.pending || reply.streaming -> ReplyGesture.OPEN
-                    previousTap === row -> ReplyGesture.LIKE
-                    else -> null
-                }
+                val swipe = inkSwipe(shiftX / dp, shiftY / dp)
                 if (scrolling) {
                     fling.fling(0, view.scrollY, 0, velocity.roundToInt(), 0, 0, 0, scrollLimit())
-                } else if (chosen != null) {
-                    view.removeCallbacks(open)
-                    previousTap = null
-                    if (chosen == ReplyGesture.DELETE || chosen == ReplyGesture.RETRY) {
-                        val effect = when {
-                            chosen == ReplyGesture.RETRY -> Departure.REWIND
-                            dragging -> Departure.DUST
-                            e.eventTime - e.downTime < 350 -> Departure.SHATTER
-                            else -> Departure.DISSOLVE
-                        }
-                        prepare(reply.id, effect)
-                        view.performHapticFeedback(HapticFeedbackConstants.GESTURE_END)
+                } else if (moved && !held && swipe != null && !reply.waiting && !reply.streaming) {
+                    if (style.haptic) view.performHapticFeedback(HapticFeedbackConstants.GESTURE_END)
+                    deliver(row, swipe)
+                } else if (!held && !moved && abs(shiftX) < slop && abs(shiftY) < slop) {
+                    when {
+                        reply.streaming && row.label.isEmpty() -> deliver(row, ReplyGesture.STOP)
+                        hasChoices && row.pick != choice -> choose(row)
+                        else -> deliver(row, ReplyGesture.OPEN)
                     }
-                    view.replyListener(reply, chosen)
-                } else if (!view.busy && abs(shiftX) < slop && abs(shiftY) < slop) {
-                    view.removeCallbacks(open)
-                    previousTap = row
-                    view.postDelayed(open, ViewConfiguration.getDoubleTapTimeout().toLong())
                 }
                 resetTouch()
             }
@@ -556,9 +701,17 @@ internal class AnswerLayer(private val view: PaperInput) {
     private fun scrollLimit(): Int = ((view.layout?.height ?: 0) + view.paddingTop + view.paddingBottom - view.height).coerceAtLeast(0)
     private fun resetTouch() {
         view.removeCallbacks(lift)
+        active?.let { row ->
+            if (row.slide != 0f) {
+                row.releaseFrom = row.slide
+                row.releaseAt = SystemClock.uptimeMillis()
+            }
+        }
         active = null
         pressReply = null
-        dragging = false
+        held = false
+        moved = false
+        pointer = -1
         scrolling = false
         shiftX = 0f; shiftY = 0f
         view.refreshInk()
@@ -566,17 +719,20 @@ internal class AnswerLayer(private val view: PaperInput) {
 
     fun pause() {
         if (active != null) resetTouch()
-        previousTap = null
-        view.removeCallbacks(open)
+        consumeUntilUp = false
+        hoverFrom = 0f
+        hoverAmount = 0f
         fling.abortAnimation()
         gone.clear()
-        slots.values.forEach { it.reveal.finish(); it.arrived = true }
+        slots.forEach { it.reveal.finish(); it.arrived = true; it.slide = 0f; it.releaseAt = 0L }
     }
 
     fun dispose() {
         pause()
         positionedIn = null
         visibleRows.clear()
+        docs = emptyList()
+        choice = 0
         slots.clear(); planned.clear()
     }
 }

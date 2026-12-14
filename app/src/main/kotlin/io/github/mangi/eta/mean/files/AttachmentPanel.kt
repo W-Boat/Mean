@@ -10,6 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -21,11 +22,12 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -44,6 +46,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -63,6 +66,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -70,7 +74,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
@@ -81,21 +84,22 @@ import io.github.mangi.eta.mean.Reply
 import io.github.mangi.eta.mean.engine.inlineCaption
 import io.github.mangi.eta.mean.shell.AnswerBody
 import io.github.mangi.eta.mean.shell.Ink
+import io.github.mangi.eta.mean.shell.LeafButton
+import io.github.mangi.eta.mean.shell.LeafGroup
+import io.github.mangi.eta.mean.shell.LeafMenu
+import io.github.mangi.eta.mean.shell.LeafMenuRow
+import io.github.mangi.eta.mean.shell.LeafSwitch
 import io.github.mangi.eta.mean.shell.presentAnswer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.Json
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 // Outlines use the same 24-unit grid as the paper toolbar. Their labels belong to the touch targets.
 private enum class Glyph(val path: String) {
-    IMAGE("M6 3.5H18Q21 3.5 21 6.5V17.5Q21 20.5 18 20.5H6Q3 20.5 3 17.5V6.5Q3 3.5 6 3.5ZM3 16L8 11L13 16L16.5 12.5L21 17M16 7A1.3 1.3 0 1 1 15.99 7"),
-    FILE("M6 3H14L20 9V19Q20 21 18 21H6Q4 21 4 19V5Q4 3 6 3ZM14 3V9H20M8 13H16M8 17H13"),
-    LINK("M9 15L15 9M10 6L12 4A5.7 5.7 0 0 1 20 12L18 14M14 18L12 20A5.7 5.7 0 0 1 4 12L6 10"),
-    NEXT("M9 5L16 12L9 19"), CLOSE("M5 5L19 19M19 5L5 19"),
-    UP("M12 20V4M5 11L12 4L19 11"), CHECK("M4 12L9.5 17.5L20 6.5"),
-    MORE("M4 12L4.5 12M12 12L12.5 12M20 12L20.5 12"),
+    CLOSE("M5 5L19 19M19 5L5 19"), CHECK("M4 12L9.5 17.5L20 6.5"),
     INSERT("M6 16V5Q6 3 8 3H16Q18 3 18 5V16M3 15V19Q3 21 5 21H19Q21 21 21 19V15M9 8H15M9 12H13"),
     STOP("M5 5H19V19H5Z"),
 }
@@ -104,7 +108,7 @@ private enum class Glyph(val path: String) {
 private fun Symbol(icon: Glyph, tint: Color, side: Int = 21) {
     Spacer(Modifier.size(side.dp).drawWithCache {
         val path = PathParser().parsePathString(icon.path).toPath()
-        val outline = Stroke(width = if (icon == Glyph.MORE) 3f else 1.8f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val outline = Stroke(width = 1.8f, cap = StrokeCap.Round, join = StrokeJoin.Round)
         onDrawBehind {
             scale(size.minDimension / 24f, pivot = Offset.Zero) { drawPath(path, tint, style = outline) }
         }
@@ -113,41 +117,20 @@ private fun Symbol(icon: Glyph, tint: Color, side: Int = 21) {
 
 @Composable
 private fun IconAction(label: String, icon: Glyph, enabled: Boolean = true, click: () -> Unit) {
-    val colors = MiuixTheme.colorScheme
-    val send = icon == Glyph.UP
     Box(Modifier.size(48.dp).clip(CircleShape).semantics { contentDescription = label }
         .clickable(enabled = enabled, role = Role.Button, onClick = click), contentAlignment = Alignment.Center) {
-        if (send) {
-            Box(Modifier.size(34.dp).background(colors.primary.copy(alpha = if (enabled) 1f else .1f), CircleShape),
-                contentAlignment = Alignment.Center) {
-                Symbol(icon, if (enabled) colors.onPrimary else colors.onSurfaceSecondary)
-            }
-        } else Symbol(icon, colors.onSurface)
-    }
-}
-
-@Composable
-private fun SourceRow(icon: Glyph, title: String, detail: String, pick: () -> Unit) {
-    val colors = MiuixTheme.colorScheme
-    Row(Modifier.fillMaxWidth().heightIn(min = 62.dp).clip(RoundedCornerShape(12.dp))
-        .clickable(role = Role.Button, onClick = pick).padding(vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Symbol(icon, colors.onSurface)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(title, color = colors.onSurface,
-                style = MiuixTheme.textStyles.body1.copy(fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.Medium))
-            Label(detail)
-        }
-        Symbol(Glyph.NEXT, colors.onSurfaceSecondary, 16)
+        Symbol(icon, if (enabled) Ink.current.ink else Ink.current.muted)
     }
 }
 
 @Composable
 private fun Sources(onPhotos: () -> Unit, onFiles: () -> Unit, onLink: (() -> Unit)?) {
-    SourceRow(Glyph.IMAGE, "图片", "从相册选择，可只引用文字", onPhotos)
-    SourceRow(Glyph.FILE, "文件", "从本机或云盘选择文档、音频或视频", onFiles)
-    if (onLink != null) SourceRow(Glyph.LINK, "插入链接", "可同时读取网页并保存摘录", onLink)
-    Label("图片和文件先存到本机。允许引用后，纸面提问和共读会共用这些资料。", Modifier.padding(vertical = 10.dp))
+    LeafGroup {
+        LeafMenu("图片", "image", "从相册选择，可只引用文字", click = onPhotos)
+        LeafMenu("选择文件", "paper", "本机或云盘中的文档、音频和视频", click = onFiles)
+        if (onLink != null) LeafMenu("粘贴链接", "layers", "只存地址，或授权读取网页摘录", click = onLink)
+    }
+    Label("附件先存到本机。打开预览后，可逐份允许引用。")
 }
 
 /** Keep the last frame during a drag without leaving a collector running on another page. */
@@ -175,6 +158,8 @@ internal fun AttachmentPanel(
     onStop: ((String) -> Unit)? = null,
     onAskChecked: ((String) -> Boolean)? = null,
     onInsertReply: ((String, String) -> Unit)? = null,
+    addCommand: Int = 0,
+    consumed: () -> Unit = {},
 ) {
     var question by draft
     val all = store.items.whileReading(active)
@@ -187,7 +172,6 @@ internal fun AttachmentPanel(
     val files = remember(all, paperId) { all.filter { it.paperId == paperId } }
     val chats = remember(replies) { replies.filter { it.chat } }
     val colors = MiuixTheme.colorScheme
-    val context = LocalContext.current
     // The picker can return after a document change. Never bind its result to the new paper.
     var pickerPaper by rememberSaveable { mutableStateOf<String?>(null) }
     fun accept(uris: List<android.net.Uri>) {
@@ -239,6 +223,14 @@ internal fun AttachmentPanel(
         }
         val addLink = onLink?.let { open -> { adding = false; open() } }
         var preview by rememberSaveable(paperId) { mutableStateOf<Pair<String, Int>?>(null) }
+        val acknowledge by rememberUpdatedState(consumed)
+        LaunchedEffect(paperId, active, addCommand) {
+            if (active && addCommand > 0) {
+                preview = null
+                adding = true
+                acknowledge()
+            }
+        }
         val list = rememberLazyListState()
         var previousCount by rememberSaveable { mutableStateOf(files.size) }
         var lastChat by rememberSaveable { mutableStateOf<String?>(null) }
@@ -268,40 +260,34 @@ internal fun AttachmentPanel(
         }
         Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (focused != null) {
-                key(focused.id, preview?.second) { AttachmentPreview(store, focused, preview?.second ?: 0, onInsert, Modifier.weight(1f), active) { preview = null } }
+                key(focused.id, preview?.second) {
+                    AttachmentPreview(store, focused, preview?.second ?: -1, onInsert, Modifier.weight(1f), active,
+                        notice = notice, dismissNotice = { if (pickerError != null) pickerError = null else store.dismissNotice(paperId) },
+                        maySelect = enabled && !privateEdits, denied = denied == focused.id,
+                        onReselect = { preview = null; addFiles() }, onTranscribe = {
+                            if (permission != null && transcribing == null) {
+                                denied = null
+                                transcribing = focused.id
+                                try { permission.launch(android.Manifest.permission.RECORD_AUDIO) }
+                                catch (_: SecurityException) { transcribing = null; denied = focused.id }
+                                catch (_: android.content.ActivityNotFoundException) { transcribing = null; denied = focused.id }
+                            }
+                        }) { preview = null }
+                }
                 return@Column
             }
             if (adding) {
                 if (active) BackHandler { adding = false }
                 Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Label("添加资料", Modifier.weight(1f).semantics { heading() }, strong = true)
-                        IconAction("回到共读", Glyph.CLOSE) { adding = false }
+                        Label("添加附件", Modifier.weight(1f).semantics { heading() }, strong = true)
+                        IconAction("返回讨论", Glyph.CLOSE) { adding = false }
                     }
                     Sources(addPhotos, addFiles, addLink)
                 }
                 return@Column
             }
-            val empty = files.isEmpty() && chats.isEmpty()
-            if (!empty) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Label(if (files.isEmpty()) "共读记录" else "已选 ${selected.size} / ${files.size} 份",
-                    Modifier.weight(1f).semantics { heading() }, strong = true)
-                Action("添加资料") { adding = true }
-            }
-            val offset = if (notice == null) 0 else 1
-            if (active) LaunchedEffect(chats.lastOrNull()?.id, files.size, notice) {
-                val lastId = chats.lastOrNull()?.id
-                when {
-                    notice != null -> list.scrollToItem(0)
-                    files.size > previousCount -> list.scrollToItem(previousCount)
-                    files.isNotEmpty() && selected.isEmpty() && lastChat == null && lastId != null -> list.scrollToItem(0)
-                    lastId != null && lastId != lastChat && quote == null -> list.scrollToItem(files.size + chats.lastIndex)
-                }
-                previousCount = files.size
-                lastChat = lastId
-            }
-            LazyColumn(state = list, modifier = Modifier.weight(1f).fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            val documents: LazyListScope.() -> Unit = {
                 if (notice != null) item(key = "notice", contentType = "notice") {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Label(notice, Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite })
@@ -309,20 +295,38 @@ internal fun AttachmentPanel(
                     }
                 }
                 items(files, key = { "file-${it.id}" }, contentType = { "file" }) { attachment ->
-                    val size = remember(context, attachment.size) { android.text.format.Formatter.formatShortFileSize(context, attachment.size) }
-                    AttachmentRow(attachment, store, size, enabled && !privateEdits, denied == attachment.id, addFiles,
-                        onTranscribe = {
-                            if (permission != null && transcribing == null) {
-                                denied = null
-                                transcribing = attachment.id
-                                try { permission.launch(android.Manifest.permission.RECORD_AUDIO) }
-                                catch (_: SecurityException) { transcribing = null; denied = attachment.id }
-                                catch (_: android.content.ActivityNotFoundException) { transcribing = null; denied = attachment.id }
-                            }
-                        }, onPreview = { preview = attachment.id to 0 })
+                    val top = if (files.first().id == attachment.id) 20.dp else 0.dp
+                    val bottom = if (files.last().id == attachment.id) 20.dp else 0.dp
+                    val kind = if (attachment.picture) "image" else "paper"
+                    Column(Modifier.fillMaxWidth().background(Ink.current.mist, RoundedCornerShape(top, top, bottom, bottom))
+                        .padding(horizontal = 12.dp)) {
+                        LeafMenuRow(attachment.name, kind, attachment.label, if (attachment.selected) "可引用" else "",
+                            Modifier) { preview = attachment.id to -1 }
+                        if (bottom == 0.dp) Spacer(Modifier.fillMaxWidth().height(1.dp).background(Ink.current.stroke))
+                    }
                 }
-                if (empty) item(key = "empty", contentType = "empty") {
-                    Column(Modifier.fillMaxWidth()) { Sources(addPhotos, addFiles, addLink) }
+                item(key = "fileActions", contentType = "fileActions") {
+                    Column(Modifier.fillMaxWidth()) {
+                        if (files.isEmpty()) LeafMenu("选择文件", "pin", click = addFiles)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (files.isEmpty()) Action("图片", onClick = addPhotos)
+                            else Label("允许引用 ${selected.size} / ${files.size} 份", Modifier.weight(1f))
+                            if (addLink != null) Action("粘贴链接", onClick = addLink)
+                        }
+                        if (files.isEmpty()) Label("添加后可预览，逐份选择是否允许引用。")
+                    }
+                }
+            }
+            val discussion: LazyListScope.() -> Unit = {
+                item(key = "discussion", contentType = "discussion") {
+                    Column(Modifier.fillMaxWidth()) {
+                        Row(Modifier.padding(top = 15.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("围绕资料讨论", Modifier.weight(1f).semantics { heading() }, color = Ink.current.ink,
+                                fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+                            Label("独立对话")
+                        }
+                        if (chats.isEmpty()) Label("与纸面共用已授权的资料。这里的对话不会自动加入正文。")
+                    }
                 }
                 items(chats, key = { "reply-${it.id}" }, contentType = { "chat" }) { reply ->
                     FileExchange(reply, files, onInsert = { part ->
@@ -346,15 +350,38 @@ internal fun AttachmentPanel(
                     }
                 }
             }
-            if (active && quote != null) LaunchedEffect(quote) {
-                list.scrollToItem(offset + files.size + chats.size)
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                val split = maxWidth.value / LocalDensity.current.fontScale >= 570f
+                val thread = if (split) rememberLazyListState() else list
+                val firstReply = if (split) 1 else files.size + 2 + (if (notice == null) 0 else 1)
+                if (active) LaunchedEffect(chats.lastOrNull()?.id, files.size, notice, split) {
+                    val lastId = chats.lastOrNull()?.id
+                    when {
+                        notice != null -> list.scrollToItem(0)
+                        files.size > previousCount -> list.scrollToItem(previousCount)
+                        files.isNotEmpty() && selected.isEmpty() && lastChat == null && lastId != null -> list.scrollToItem(0)
+                        lastId != null && lastId != lastChat && quote == null -> thread.scrollToItem(firstReply + chats.lastIndex)
+                    }
+                    previousCount = files.size
+                    lastChat = lastId
+                }
+                if (active && quote != null) LaunchedEffect(quote, split) {
+                    thread.scrollToItem(firstReply + chats.size)
+                }
+                if (split) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(23.dp)) {
+                    LazyColumn(Modifier.weight(1f), state = list, content = documents)
+                    LazyColumn(Modifier.weight(1f), state = thread, content = discussion)
+                } else LazyColumn(Modifier.fillMaxWidth(), state = list) {
+                    documents()
+                    discussion()
+                }
             }
             if (files.isNotEmpty()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Label(when {
                         privateEdits -> "本稿含独处期间的内容，只在本机阅读资料。"
                         !enabled -> "已暂停回应，仍可在本机阅读。"
-                        selected.isEmpty() -> "勾选后，纸面与共读提问会发送图片或摘录。重启后需重选。"
+                        selected.isEmpty() -> "点开附件允许引用后，提问会发送图片或摘录。重启后需重选。"
                         imageCount > 4 -> "每次最多发送 4 张图片。请取消部分引用，或改为只发文字。"
                         selected.any { it.busy } -> "正在解析资料，完成后即可提问。"
                         imageCount > 0 -> "提问会附 $imageCount 张压缩图片及摘录。"
@@ -367,13 +394,11 @@ internal fun AttachmentPanel(
                     }, !previewing) { if (quote != null) quote = null else previewing = true }
                 }
             }
-            Spacer(Modifier.fillMaxWidth().height(1.dp).background(colors.onSurface.copy(alpha = .13f)))
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val prompt = when {
                     !enabled || privateEdits && files.isNotEmpty() -> "已暂停回应"
                     chats.isNotEmpty() -> "接着说…"
-                    files.isEmpty() -> "想说点什么…"
-                    else -> "想一起读哪一段…"
+                    else -> "问一问这份资料"
                 }
                 BasicTextField(value = value, onValueChange = { updated ->
                     val safe = updated.text.prefixSafely(8000)
@@ -381,17 +406,18 @@ internal fun AttachmentPanel(
                     question = safe
                 },
                     enabled = active && enabled && (!privateEdits || files.isEmpty()),
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics { contentDescription = "共读对话" }, maxLines = 4,
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).background(Ink.current.mist, RoundedCornerShape(15.dp))
+                        .semantics { contentDescription = "共读对话" }, maxLines = 4,
                     textStyle = MiuixTheme.textStyles.body1.copy(color = colors.onSurface, fontSize = 16.sp),
                     cursorBrush = SolidColor(colors.primary),
                     decorationBox = { field ->
-                        Box(Modifier.fillMaxWidth().padding(vertical = 10.dp), contentAlignment = Alignment.CenterStart) {
+                        Box(Modifier.fillMaxWidth().padding(vertical = 10.dp, horizontal = 14.dp), contentAlignment = Alignment.CenterStart) {
                             if (question.isEmpty()) Label(prompt)
                             field()
                         }
                     })
                 if (running != null && onStop != null) IconAction("停止共读回答", Glyph.STOP, active) { onStop(running.id) }
-                else IconAction("发送", Glyph.UP, active && canSend && !previewing) {
+                else LeafButton("发送", enabled = active && canSend && !previewing) {
                     if (question.isNotBlank() && value.text == question && store.items.value.filter { it.paperId == paperId } == files) {
                         val message = question.trim()
                         val accepted = onAskChecked?.invoke(message) ?: run { onAsk(message); true }
@@ -408,93 +434,66 @@ internal fun AttachmentPanel(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AttachmentRow(
+private fun AttachmentActions(
     file: Attachment,
     store: AttachmentStore,
-    size: String,
     maySelect: Boolean,
     denied: Boolean,
     onReselect: () -> Unit,
     onTranscribe: () -> Unit,
-    onPreview: () -> Unit,
+    onBack: () -> Unit,
 ) {
     var confirm by remember(file.id) { mutableStateOf(false) }
     var voice by remember(file.id) { mutableStateOf(false) }
-    var details by remember(file.id) { mutableStateOf(false) }
-    val color = MiuixTheme.colorScheme
-    val canOpen = file.usable || file.state == AttachmentState.STORED
+    val context = LocalContext.current
+    val size = remember(context, file.size) { android.text.format.Formatter.formatShortFileSize(context, file.size) }
     Column(Modifier.fillMaxWidth()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f).heightIn(min = 58.dp).clip(RoundedCornerShape(12.dp)).clickable(enabled = canOpen,
-                role = Role.Button, onClickLabel = "预览原文", onClick = onPreview),
-                horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Symbol(if (file.picture) Glyph.IMAGE else Glyph.FILE, if (file.selected) color.primary else color.onSurfaceSecondary)
-                Column(Modifier.weight(1f)) {
-                    Text(text = file.name, maxLines = if (details) 6 else 2, overflow = TextOverflow.Ellipsis,
-                        color = color.onSurface, style = MiuixTheme.textStyles.body1.copy(fontSize = 15.sp))
-                    Label(if (file.size > 0) "${file.label} · $size" else file.label)
-                }
-            }
-            IconAction(if (details) "收起${file.name}的操作" else "管理${file.name}", Glyph.MORE) {
-                details = !details
-                confirm = false
-                voice = false
-            }
-        }
-        if (file.note.isNotBlank() && (details || file.state != AttachmentState.READY)) Label(file.note)
+        Text(file.name, Modifier.semantics { heading() }, color = Ink.current.ink, fontSize = 17.sp,
+            fontWeight = FontWeight.SemiBold)
+        Label(listOf(file.mime, if (file.size > 0) size else "", file.label).filter { it.isNotBlank() }.joinToString(" · "))
+        if (file.note.isNotBlank()) Label(file.note)
         if (file.state == AttachmentState.FAILED && file.fingerprint.isEmpty()) Action("重新选择文件", onClick = onReselect)
         if (file.state == AttachmentState.INDEXING) Action("停止解析，保留原件") { store.cancelParsing(file.id) }
         if ((file.usable && maySelect) || file.selected) {
-            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                val label = when {
-                    !maySelect -> "取消引用"
-                    file.vision -> "允许引用图片"
-                    else -> "允许引用文字"
-                }
-                Row(Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
-                    .semantics { contentDescription = "$label，${file.name}" }
-                    .toggleable(file.selected, role = Role.Checkbox) { store.select(file.id, it) }
-                    .padding(horizontal = 6.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val line = Ink.current.muted
-                    Box(Modifier.size(19.dp).drawBehind {
-                        if (file.selected) drawCircle(color.primary) else drawCircle(line, style = Stroke(1.4.dp.toPx()))
-                    }, contentAlignment = Alignment.Center) {
-                        if (file.selected) Symbol(Glyph.CHECK, color.onPrimary, 15)
-                    }
-                    Text(label, color = color.primary, fontSize = 14.sp)
-                }
+            LeafGroup {
+                LeafSwitch("允许引用", file.selected, when {
+                    !maySelect -> "当前只能取消引用。"
+                    file.vision -> "提问会发送压缩图片和文字摘录。"
+                    else -> "本篇提问与讨论会发送相关文字摘录。"
+                }) { store.select(file.id, it) }
                 if (file.picture && !file.busy && maySelect) {
-                    Action(if (file.ocrOnly) "改发图片" else "只发文字") { store.setOcrOnly(file.id, !file.ocrOnly) }
+                    LeafSwitch("只发文字", file.ocrOnly) { store.setOcrOnly(file.id, it) }
                 }
             }
-        }
+        } else if (!maySelect) Label("已暂停引用，仍可在本机阅读。")
+        else if (!file.busy) Label("这份附件没有可供引用的内容。")
         if (denied) Label("未获麦克风权限，已保留原件。如需听写，可在系统设置中授权。")
         if (voice) Label("使用系统本机语音识别处理开头最多 90 秒。该服务需要麦克风权限，部分设备可能打开麦克风。仅接受读取了音轨的结果。")
         if (confirm) Label("移除本机副本和索引，原文件及已保存的回答不受影响。")
-        if (details) FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (voice) {
                 Action("取消") { voice = false }
                 Action("允许本机听写") { voice = false; onTranscribe() }
             } else if (confirm) {
                 Action("保留") { confirm = false }
-                Action("确认移除") { store.remove(file.id) }
+                LeafButton("确认移除", danger = true) { store.remove(file.id); onBack() }
             } else {
                 if (file.media && !file.busy && file.fingerprint.isNotBlank()) Action("听写") { voice = true }
                 if (file.fingerprint.isNotBlank() && !file.busy && file.state != AttachmentState.READY) {
                     Action(if (file.usable) "深入解析" else "重试") { store.retry(file.id) }
                 }
-                Action(if (file.state == AttachmentState.COPYING) "取消导入" else "移除") { confirm = true }
+                Action(if (file.state == AttachmentState.COPYING) "取消导入" else "移除附件") { confirm = true }
             }
         }
-        Spacer(Modifier.fillMaxWidth().height(1.dp).background(color.onSurface.copy(alpha = .10f)))
     }
 }
 
 @Composable
 private fun AttachmentPreview(
     store: AttachmentStore, file: Attachment, target: Int, onInsert: (String) -> Unit,
-    modifier: Modifier, active: Boolean, onBack: () -> Unit,
+    modifier: Modifier, active: Boolean, maySelect: Boolean, denied: Boolean,
+    notice: String?, dismissNotice: () -> Unit,
+    onReselect: () -> Unit, onTranscribe: () -> Unit, onBack: () -> Unit,
 ) {
     if (active) BackHandler(onBack = onBack)
     val saveCopy = if (active) rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { destination ->
@@ -504,26 +503,31 @@ private fun AttachmentPreview(
         }
     } else null
     var exportError by remember(file.id) { mutableStateOf(false) }
-    val state = rememberLazyListState(initialFirstVisibleItemIndex = target.coerceIn(0, (file.count - 1).coerceAtLeast(0)))
+    val state = rememberLazyListState()
+    var positioned by rememberSaveable(file.id, target) { mutableStateOf(false) }
     var parts by remember(file.id, file.state, file.indexVersion, target) { mutableStateOf<List<Passage>?>(null) }
     var page by remember(file.id, file.indexVersion) { mutableStateOf<Int?>(null) }
     var image by remember(file.id, file.state, file.indexVersion, page) { mutableStateOf<ImageBitmap?>(null) }
     if (active) LaunchedEffect(file.id, file.state, file.indexVersion, target) {
         if (parts != null) return@LaunchedEffect
-        val loaded = try { store.preview(file.id) }
+        val loaded = if (!file.usable) emptyList() else try { store.preview(file.id) }
             catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() }
         parts = loaded
-        page = loaded.getOrNull(target)?.pageNumber()
+        page = loaded.getOrNull(target.coerceAtLeast(0))?.pageNumber()
     }
-    if (active && (page != null || file.picture)) LaunchedEffect(file.id, file.state, file.indexVersion, page) {
+    if (active && !positioned && target in parts.orEmpty().indices) LaunchedEffect(file.id, target) {
+        snapshotFlow { state.layoutInfo.totalItemsCount }.first { it > target + 1 }
+        state.scrollToItem(target + 1)
+        positioned = true
+    }
+    if (active && !file.busy && (page != null || file.picture)) LaunchedEffect(file.id, file.state, file.indexVersion, page) {
         if (image == null) image = store.imagePreview(file.id, page)?.asImageBitmap()
     }
     Column(modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Action("返回") { onBack() }
-            Text(text = file.name, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
-                color = MiuixTheme.colorScheme.onSurface)
-            Action("另存", active) {
+            Action("返回讨论") { onBack() }
+            Spacer(Modifier.weight(1f))
+            Action("另存原件", active && !file.busy && file.fingerprint.isNotEmpty()) {
                 exportError = false
                 try { saveCopy?.launch(displayName(file.name)) }
                 catch (_: android.content.ActivityNotFoundException) { exportError = true }
@@ -531,6 +535,10 @@ private fun AttachmentPreview(
             }
         }
         if (exportError) Label("无法打开另存位置，请检查系统文件选择器。")
+        if (notice != null) Row(verticalAlignment = Alignment.CenterVertically) {
+            Label(notice, Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite })
+            Action("知道了", onClick = dismissNotice)
+        }
         if (page != null && image != null) Action("收起原页") { page = null }
         if (page == null && image != null && file.picture) {
             Action("插入图片") {
@@ -543,13 +551,18 @@ private fun AttachmentPreview(
                 modifier = Modifier.fillMaxWidth().weight(1f))
         }
         val loaded = parts
-        if (loaded == null) Label("正在读取…")
-        else if (loaded.isEmpty()) Label(file.note.ifBlank { "没有可预览的文字" })
-        else LazyColumn(state = state, modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        LazyColumn(state = state, modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            item(key = "actions", contentType = "actions") {
+                AttachmentActions(file, store, maySelect, denied, onReselect, onTranscribe, onBack)
+                if (loaded == null) Label("正在读取…")
+                else if (loaded.isEmpty() && file.usable) Label("没有可预览的文字")
+            }
+            if (loaded == null) return@LazyColumn
             val reference = file.referenceId
             items(loaded.size, key = { "$reference-$it" }, contentType = { "passage" }) { index ->
                 val part = loaded[index]
-                Column(Modifier.fillMaxWidth()) {
+                Column(Modifier.fillMaxWidth().background(Ink.current.mist, RoundedCornerShape(18.dp))
+                    .padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Label(part.location, Modifier.weight(1f), strong = index == target)
                         part.pageNumber()?.let { n -> Action("原页") { page = n } }
@@ -569,41 +582,38 @@ private fun Passage.pageNumber() = pagePattern.find(location)?.groupValues?.get(
 @Composable
 private fun FileExchange(reply: Reply, files: List<Attachment>, onInsert: (String) -> Unit, retry: (() -> Unit)?, onPreview: (String, Int) -> Unit) {
     val colors = MiuixTheme.colorScheme
-    val type = MiuixTheme.textStyles.body1.copy(fontSize = 17.sp, lineHeight = 29.sp, fontFamily = FontFamily.Serif)
+    val type = MiuixTheme.textStyles.body1.copy(fontSize = 16.sp, lineHeight = 25.sp)
     Column(Modifier.fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        SelectionContainer {
+        SelectionContainer(Modifier.align(Alignment.End).fillMaxWidth(.86f)) {
             Text(text = reply.question, color = colors.onSurface, style = type,
-                modifier = Modifier.semantics { stateDescription = "我说" })
+                modifier = Modifier.fillMaxWidth().wrapContentWidth(Alignment.End)
+                    .background(Ink.current.tint, RoundedCornerShape(18.dp, 18.dp, 5.dp, 18.dp))
+                    .padding(horizontal = 15.dp, vertical = 11.dp).semantics { stateDescription = "我说" })
         }
         val presentation = remember(reply.text, reply.streaming) { presentAnswer(reply.text, reply.streaming) }
         val answer = remember(presentation) { presentation.readable }
         val interactive = presentation.card != null && reply.error.isBlank() && !reply.stale && !reply.accepted
-        val accent = if (reply.error.isBlank()) io.github.mangi.eta.mean.shell.Ink.current.partner else colors.onSurfaceSecondary
+        val accent = Ink.current.partner
         // Only paint the live cursor. Selecting the answer never copies a cursor character.
         var cursor by remember(reply.id) { mutableStateOf<Rect?>(null) }
         if (interactive) AnswerBody(reply.id, reply.text, reply.streaming, motion = false, insert = onInsert)
-        else if (answer.isNotBlank() || reply.streaming) SelectionContainer {
+        else if (answer.isNotBlank() || reply.streaming) SelectionContainer(Modifier.fillMaxWidth(.86f)) {
             BasicText(text = answer, onTextLayout = { layout ->
                 if (reply.streaming) cursor = layout.getCursorRect(layout.layoutInput.text.length)
             },
-                modifier = Modifier.fillMaxWidth().semantics {
+                modifier = Modifier.background(Ink.current.mist, RoundedCornerShape(18.dp, 18.dp, 18.dp, 5.dp)).semantics {
                     stateDescription = when {
                         reply.error.isNotBlank() -> "未能回应"
                         reply.streaming -> "正在回应"
                         else -> "伙伴回应"
                     }
-                }.drawBehind {
-                    val stroke = 2.dp.toPx()
-                    if (!reply.streaming) {
-                        drawLine(accent, Offset(stroke / 2, 6.sp.toPx()), Offset(stroke / 2, 22.sp.toPx()), stroke, StrokeCap.Round)
-                    }
-                }.padding(start = 11.dp).drawBehind {
+                }.padding(horizontal = 15.dp, vertical = 11.dp).drawBehind {
                     if (reply.streaming) cursor?.let { rect ->
                         val x = rect.left.coerceAtMost(size.width - 1.dp.toPx())
                         val half = 8.sp.toPx()
                         drawLine(accent, Offset(x, rect.center.y - half), Offset(x, rect.center.y + half), 2.dp.toPx(), StrokeCap.Round)
                     }
-                }, style = type.copy(color = accent))
+                }, style = type.copy(color = Ink.current.ink))
         }
         if (reply.error.isNotBlank()) {
             Label(reply.error, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
@@ -627,7 +637,8 @@ private fun FileExchange(reply: Reply, files: List<Attachment>, onInsert: (Strin
             val sentences = remember(answer) { readingSentences(answer) }
             var choosing by rememberSaveable(reply.id) { mutableStateOf(false) }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                ReadingInsert(answer, "整段写进正文", onInsert)
+                Action("放回纸面") { onInsert(answer) }
+                ReadingInsert(answer, "长按拖入正文", onInsert)
                 if (sentences.size > 1) Action(if (choosing) "收起" else "挑一句") { choosing = !choosing }
             }
             if (choosing) {

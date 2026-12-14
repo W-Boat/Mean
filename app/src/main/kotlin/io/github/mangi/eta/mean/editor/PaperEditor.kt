@@ -62,6 +62,8 @@ internal class EditorController {
         view.openChat = {}
         view.openWrite = {}
         view.openTasks = {}
+        view.openToolbox = {}
+        view.hardwareTools = {}
     }
     fun savedPosition(id: String): EditorPosition? {
         val input = target
@@ -82,10 +84,11 @@ internal class EditorController {
                 selectionOwner = id.takeIf { view.selectionStart != view.selectionEnd }
                 writingOwner = id.takeIf { view.isFocused && view.length() > 0 }
                 if (!view.isFocused || view.length() == 0) keyboardOwner = null
-                if (view.length() == 0 && tools.owner == id) dismissTools()
+                if (view.length() == 0 && tools.owner == id && !tools.openedFromMenu) dismissTools()
             }
         }
         view.hardwareTools = ::openToolsForKeyboard
+        view.openToolbox = { if (target === view) openToolbox(id) }
     }
     internal fun detach(view: PaperInput) {
         val id = view.idOfPaper ?: return

@@ -28,7 +28,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 
-internal enum class Page { WRITE, LIBRARY, TASKS, PERSONALITY, APPEARANCE, FEEDBACK, REPLACE, PERMISSION, ECHOES, SETUP, DESKTOP }
+internal enum class Page { WRITE, LIBRARY, TASKS, PERSONALITY, APPEARANCE, FEEDBACK, REPLACE, PERMISSION, ECHOES, SETUP, DESKTOP,
+    UTILITIES, EXAMPLES, TYPING, GESTURES, ABOUT, READER, ANSWER_MENU }
 
 @Serializable
 internal data class PaperOptions(
@@ -44,7 +45,7 @@ internal data class PaperOptions(
     val margins: Float = 24f,
     val serif: Boolean = true,
     val indent: Int = 0,
-    val gap: Float = 12f,
+    val gap: Float = 0f,
     val focus: Boolean = false,
     val typewriter: Boolean = false,
     val markdown: Boolean = true,
@@ -65,11 +66,17 @@ internal data class PaperOptions(
     val webPanel: Boolean = false,
     val markdownPairs: Boolean = true,
     val paperHeader: Boolean = false,
+    val speed: Int = 1,
+    val pauseSeconds: Int = 3,
+    val haptic: Boolean = true,
+    val glass: Boolean = true,
+    val literal: Boolean = false,
+    @kotlinx.serialization.Transient val fullPaper: Boolean = false,
 )
 
-internal data class ReferenceScope(val local: Boolean, val history: Boolean, val book: Boolean) {
-    constructor(p: PaperOptions) : this(p.contextLocal, p.contextHistory, p.contextBook)
-    fun applyTo(p: PaperOptions) = p.copy(contextLocal = local, contextHistory = history, contextBook = book)
+internal data class ReferenceScope(val local: Boolean, val history: Boolean, val book: Boolean, val fullPaper: Boolean = false) {
+    constructor(p: PaperOptions) : this(p.contextLocal, p.contextHistory, p.contextBook, p.fullPaper)
+    fun applyTo(p: PaperOptions) = p.copy(contextLocal = local, contextHistory = history, contextBook = book, fullPaper = fullPaper)
 }
 
 internal data class SelectedSource(val id: String, val version: Int, val fingerprint: String, val vision: Boolean)
@@ -126,6 +133,56 @@ internal class Desk @JvmOverloads constructor(val app: Application, val mind: Me
     var page by mutableStateOf(Page.WRITE)
     private val parents = ArrayDeque<Page>()
     var modelSettingsRequested by mutableStateOf(false)
+    var addModelRequested by mutableStateOf(false)
+    var showCleanup by mutableStateOf(false)
+    var toolboxPending by mutableStateOf(false)
+    var answerRoute by mutableStateOf("")
+    val answerDraftMode = AnswerDraftMode()
+    val rootPage: Page get() = parents.firstOrNull { it != Page.WRITE } ?: page
+    fun openAnswerMenu(route: String) { answerRoute = route; openPage(Page.ANSWER_MENU) }
+    fun openUtilities() = openPage(Page.UTILITIES)
+    fun openCompanion() = openPage(Page.PERSONALITY)
+    fun openGestures() = openPage(Page.GESTURES)
+    fun openExamples() = openPage(Page.EXAMPLES)
+    fun openTyping() = openPage(Page.TYPING)
+    fun openReader() = openPage(Page.READER)
+    fun openAbout() = openPage(Page.ABOUT)
+    fun openCleanup() { showCleanup = true }
+    fun closePages() {
+        taskId = null
+        taskDraft = ""
+        writingSettingsRequested = ""
+        modelSettingsRequested = false
+        addModelRequested = false
+        pending = null
+        openPage(Page.WRITE)
+        closeSheet()
+    }
+    fun setPaperPrivate(value: Boolean) {
+        if (paper.privateEdits == value) return
+        debounce?.cancel()
+        bookJob?.cancel()
+        pending = null
+        stopAll()
+        discardTransient()
+        resetScope()
+        paper = paper.copy(privateEdits = value, revision = paper.revision + 1)
+        flush(force = true)
+    }
+    fun keepInstruction(text: String) {
+        if (text.isBlank() || composing || editor.busy || pending != null) return
+        cancelPrompt()
+        val before = paper
+        val at = before.selection.coerceIn(0, before.text.length)
+        val next = before.retireInline().insert(at, at, text)
+        paper = next.copy(privateEdits = next.privateEdits || options.quiet)
+        provenance.record(before, paper)
+        questionDraft.value = ""
+        questionParent = null
+        closePages()
+        editor.sync(paper)
+        changed()
+    }
     var writingSettingsRequested by mutableStateOf("")
     val questionDraft = mutableStateOf("")
     var questionParent by mutableStateOf<String?>(null)
@@ -165,6 +222,7 @@ internal class Desk @JvmOverloads constructor(val app: Application, val mind: Me
         if (page == Page.APPEARANCE) {
             writingSettingsRequested = ""
             modelSettingsRequested = false
+            addModelRequested = false
         }
         page = parents.removeLastOrNull() ?: Page.WRITE
     }
@@ -180,11 +238,8 @@ internal class Desk @JvmOverloads constructor(val app: Application, val mind: Me
     var focusChat by mutableStateOf(false)
     var quote by mutableStateOf<Reply?>(null)
     var toolsHome by mutableStateOf(false)
-    var beforeMenu = .56f
     fun openPaperMenu() {
-        beforeMenu = height.takeIf { it > .18f } ?: .56f
-        show(PaperCard.ANSWER.code, .94f)
-        toolsHome = true
+        openUtilities()
     }
     var listening by mutableStateOf(false)
         private set
@@ -224,7 +279,7 @@ internal class Desk @JvmOverloads constructor(val app: Application, val mind: Me
         pending = null
         discardTransient()
         stopAll()
-        closeSheet()
+        closePages()
         focused = ""
     }
 
@@ -354,7 +409,7 @@ internal class Desk @JvmOverloads constructor(val app: Application, val mind: Me
 
     fun closeSheet() {
         toolsHome = false
-        if (questionDraft.value.isBlank()) { questionParent = null; resetScope() }
+        if (questionDraft.value.isBlank()) { questionParent = null; resetScope(); answerDraftMode.reset() }
         sheetCommand++
         height = 0f
         focusChat = false
@@ -418,6 +473,11 @@ internal class Desk @JvmOverloads constructor(val app: Application, val mind: Me
         taskDraft = ""
         echoes = emptyList()
         feedbackInput = ""
+        answerRoute = ""
+        answerDraftMode.reset()
+        addModelRequested = false
+        toolboxPending = false
+        showCleanup = false
         failure = false
         questionDraft.value = ""
         questionParent = null
@@ -576,7 +636,7 @@ internal class Desk @JvmOverloads constructor(val app: Application, val mind: Me
         val committed = e.committedInput
         val typedPrefix = (committed?.length ?: e.count) in 1..maxOf(2, alias.length + 1) && e.selection > 0 &&
             (committed == null || e.text.regionMatches(e.selection - committed.length, committed, 0, committed.length))
-        val wake = if (typedPrefix) wakeAt(e.text, e.selection, mind.state.value) else null
+        val wake = if (typedPrefix && !options.literal) wakeAt(e.text, e.selection, mind.state.value) else null
         if (wake != null) {
             consume(wake)
             return
@@ -598,7 +658,9 @@ internal class Desk @JvmOverloads constructor(val app: Application, val mind: Me
         debounce = viewModelScope.launch {
             if (options.hide) return@launch
             var last = 0L
-            for (ms in mind.state.value.rhythm.checkpoints()) {
+            val minimum = options.pauseSeconds.coerceIn(3, 15) * 1000L
+            for (ms in (mind.state.value.rhythm.checkpoints().toList() + minimum).distinct().sorted()) {
+                if (ms < minimum) continue
                 delay(ms - last)
                 last = ms
                 if (!foreground || composing || page != Page.WRITE || options.quiet || options.hide || height > 0f || captured.id != paper.id ||
@@ -673,7 +735,7 @@ internal class Desk @JvmOverloads constructor(val app: Application, val mind: Me
         }
         listening = true
         paper = paper.retireInline()
-        transient = listeningCursor(paper.selection)
+        transient = listeningCursor(paper.selection).copy(preview = "好。")
     }
 
     fun resumeListeningMode() {
@@ -836,9 +898,15 @@ internal class Desk @JvmOverloads constructor(val app: Application, val mind: Me
         }
     }
 
+    private fun isCurrent(reply: Reply): Boolean {
+        val owner = transient?.takeIf { it.id == reply.id } ?: paper.replies.find { it.id == reply.id } ?: return false
+        return (owner === reply || owner.copy(inkChoice = reply.inkChoice) == reply) &&
+            (reply.inkChoice == -1 || reply.inkChoice in reply.answerChoices().indices)
+    }
+
     fun accept(reply: Reply, replace: Boolean = false) {
         if (reply.streaming || reply.text.isBlank() || reply.accepted || reply.stale || reply.error.isNotEmpty() ||
-            !cleanupAllowed || (transient != reply && paper.replies.none { it == reply })) return
+            !cleanupAllowed || !isCurrent(reply)) return
         if (replace && !reply.matchesOriginal(paper)) {
             notice("选区已变化，原文已保留")
             return
@@ -856,7 +924,7 @@ internal class Desk @JvmOverloads constructor(val app: Application, val mind: Me
         val readable = if (reply.start >= 0) reply.editCandidate() ?: run {
             notice("这段回答没有单独标出的替换文字")
             return
-        } else presentation.readable
+        } else reply.answerChoices().getOrNull(reply.inkChoice.coerceAtLeast(0)) ?: presentation.readable
         val content = if (replace || reply.suggestion || from == 0) readable else "\n\n$readable\n"
         val before = paper
         val adopted = paper.adopt(from, to, content, reply)
@@ -926,24 +994,36 @@ internal class Desk @JvmOverloads constructor(val app: Application, val mind: Me
     }
 
     fun gesture(reply: Reply, gesture: ReplyGesture) {
-        if (reply != transient && paper.replies.none { it == reply } &&
+        if (!isCurrent(reply) &&
             !(reply.waiting && reply.id == "presence-${paper.id}" && reply.anchor == paper.selection && transient == null)) return
         focused = reply.id
         if (reply.waiting) {
             when (gesture) {
-                ReplyGesture.DELETE -> resumeListeningMode()
-                ReplyGesture.OPEN -> if (draft == null && !listening) {
-                    val line = currentLine(paper)
-                    val upto = paper.text.substring(0, paper.selection).trimEnd().length
-                    if (line.isNotBlank()) selectionAction("询问", upto - line.length, upto)
-                    else openTools()
-                } else show(2, .56f)
+                ReplyGesture.DELETE, ReplyGesture.QUIET_END -> resumeListeningMode()
+                ReplyGesture.OPEN -> if (draft == null) openCompanion() else openQuestionIntent()
+                ReplyGesture.STOP -> cancel(reply.id)
                 else -> show(2, .56f)
             }
             return
         }
+        if (reply.inkChoice >= 0 && gesture in listOf(ReplyGesture.OPEN, ReplyGesture.FOLLOW)) {
+            if (reply.id == transient?.id) transient = reply else update(reply.id) { it.copy(inkChoice = reply.inkChoice) }
+        }
         when (gesture) {
             ReplyGesture.OPEN -> { if (canLearn) mind.feedback(reply.id, MindFeedback.OPEN); show() }
+            ReplyGesture.FOLLOW -> {
+                if (questionDraft.value.isBlank()) questionParent = null
+                focusChat = true
+                show()
+                classicPanel = true
+            }
+            ReplyGesture.SKIP -> {
+                if (reply.streaming) cancel(reply.id)
+                if (transient?.id == reply.id) discardTransient(Departure.INK)
+                else update(reply.id) { it.copy(folded = true) }
+            }
+            ReplyGesture.STOP -> cancel(reply.id)
+            ReplyGesture.QUIET_END -> resumeListeningMode()
             ReplyGesture.MENU -> { feedbackInput = ""; page = Page.FEEDBACK }
             ReplyGesture.ACCEPT -> accept(reply)
             ReplyGesture.REPLACE -> accept(reply, replace = true)

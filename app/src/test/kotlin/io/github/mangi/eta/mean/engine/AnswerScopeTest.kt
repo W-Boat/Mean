@@ -10,11 +10,16 @@ import io.github.mangi.eta.mean.mind.MindAction
 import io.github.mangi.eta.mean.mind.MindDecision
 import io.github.mangi.eta.mean.mind.MindIntent
 import io.github.mangi.eta.mean.shell.Call
+import io.github.mangi.eta.mean.shell.PaperOptions
+import io.github.mangi.eta.mean.shell.ReferenceScope
+import io.github.mangi.eta.mean.shell.answerChoices
 import io.github.mangi.eta.mean.shell.answerParagraphs
 import io.github.mangi.eta.mean.shell.changedSpan
 import io.github.mangi.eta.mean.shell.localApproval
 import io.github.mangi.eta.mean.shell.presentAnswer
 import io.github.mangi.eta.mean.shell.questionTarget
+import io.github.mangi.eta.mean.shell.requestUsage
+import io.github.mangi.eta.mean.shell.shortAnswer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -23,6 +28,48 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AnswerScopeTest {
+    @Test fun onlyCompletedBoundedAlternativesCanBePickedForThePage() {
+        val response = "```mean\n{\"v\":1,\"kind\":\"choices\",\"title\":\"备选\",\"rows\":[[\"甲\"],[\"乙\"]]}\n```"
+        val reply = Reply(text = response)
+        assertEquals(listOf("甲", "乙"), reply.answerChoices())
+        assertEquals("甲", reply.shortAnswer())
+        assertEquals("乙", reply.copy(inkChoice = 1).shortAnswer())
+        for (invalid in listOf(reply.copy(streaming = true), reply.copy(error = "已停止"), reply.copy(chat = true),
+                reply.copy(start = 0, end = 2), reply.copy(text = response.replace("乙", "甲")),
+                reply.copy(text = response.replace("乙", "乙\\u202E")), reply.copy(text = response.dropLast(2)))) {
+            assertTrue(invalid.answerChoices().isEmpty())
+        }
+        val numbered = Reply(question = "给我两个备选", text = "1. 甲\n2. 乙")
+        assertEquals(listOf("甲", "乙"), numbered.answerChoices())
+        assertTrue(numbered.copy(question = "列出步骤").answerChoices().isEmpty())
+        assertTrue(numbered.copy(text = "1. 甲\n3. 乙").answerChoices().isEmpty())
+        assertTrue(numbered.copy(text = "开头\n1. 甲\n2. 乙").answerChoices().isEmpty())
+    }
+
+    @Test fun unknownUsageDoesNotBecomeZeroOrAFictionalProviderBill() {
+        val empty = requestUsage("工具返回的正文有输入 1 · 输出 2 · 缓存 3")
+        assertEquals("—", empty.input)
+        assertNull(empty.fraction)
+        assertNull(empty.cost)
+        val usage = requestUsage("本稿讨论 · 1 轮\n估计 输入 123 · 输出 78 · 缓存 0\n上下文 220 / 440\n约 ¥0.00123")
+        assertTrue(usage.estimated)
+        assertEquals("123", usage.input)
+        assertEquals("78", usage.output)
+        assertEquals("0", usage.cached)
+        assertEquals(.5f, requireNotNull(usage.fraction), .00001f)
+        assertEquals("约 ¥0.00123", usage.cost)
+        assertNull(requestUsage("上下文 1 / 0").fraction)
+    }
+
+    @Test fun wholePaperIsAnExplicitSingleRequestScope() {
+        val defaults = PaperOptions()
+        val once = ReferenceScope(defaults.copy(contextHistory = false, contextBook = false, fullPaper = true))
+        assertTrue(once.applyTo(defaults).fullPaper)
+        assertFalse(once.applyTo(defaults).contextHistory)
+        assertFalse(once.applyTo(defaults).contextBook)
+        assertFalse(ReferenceScope(defaults).fullPaper)
+    }
+
     @Test fun actualSearchResultsExcludeLinksFromOtherToolsAndCredentials() {
         val search = """{"ok":true,"tool":"web_search","results":[{"url":"https://example.org/a"},
             {"url":"file:///tmp/hidden"},{"url":"https://example.org/b?token=secret"},

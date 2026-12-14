@@ -92,7 +92,7 @@ internal fun EtaPreferences(desk: Desk) {
         NativeTasks(desk)
     }
     SettingsHint("服务商与 Mean 共用。纸张、文稿备份、记忆与约定在 Mean 中单独管理。")
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
         Entry(query, "查找原生设置", Modifier.weight(1f)) { query = it.substringBefore('\n').take(60) }
         if (query.isNotEmpty()) Action("清空") { query = "" }
     }

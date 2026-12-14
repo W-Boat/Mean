@@ -9,6 +9,53 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ShortcutModelTest {
+    @Test fun catalogCoversEveryOperationOnceAndNeverLearnsNavigation() {
+        val groups = frequentKeys + symbolKeys + layoutKeys
+        assertEquals(Tool.entries.toSet(), groups.toSet())
+        assertEquals(Tool.entries.size, groups.size)
+        assertEquals(27, layoutKeys.size)
+        assertEquals(30, symbolKeys.size)
+        assertTrue(frequentKeys.none { it.learnable })
+        assertEquals("␣", Shortcut(Tool.SPACE).keyLabel)
+        assertEquals("代码块", Shortcut(Tool.CODE).keyLabel)
+        assertTrue(Tool.ATTACHMENTS in frequentKeys && Tool.LIBRARY in frequentKeys && Tool.VOICE in frequentKeys)
+    }
+
+    @Test fun onlyEligiblePinsFromFirstTwoAndLastSlotsStayOutsideTheRail() {
+        val custom = Shortcut(label = "，", left = "， ")
+        val config = ShortcutConfig(pinned = listOf(custom, Shortcut(Tool.REDO), Shortcut(Tool.UNDO), Shortcut(Tool.IMAGE)))
+        val strip = shortcutStrip(config, listOf(Tool.COMMA, Tool.VOICE, Tool.DOUBLE, Tool.DOUBLE), 7)
+        assertEquals(1, strip.leading.single().pinnedIndex)
+        assertEquals(3, strip.trailing.single().pinnedIndex)
+        assertEquals(listOf(0, 2), strip.scrolling.mapNotNull { it.pinnedIndex })
+        assertEquals(1, strip.scrolling.count { it.key.symbol == "，" })
+        assertEquals(Tool.DOUBLE, strip.scrolling.single { it.recommended }.key.tool)
+        assertTrue(strip.scrolling.none { it.key.tool == Tool.VOICE })
+        val single = shortcutStrip(ShortcutConfig(pinned = listOf(Shortcut(Tool.UNDO))), emptyList(), 6)
+        assertTrue(single.trailing.isEmpty())
+    }
+
+    @Test fun reorderingUnpinningAndRestoringDefaultsKeepTemplatesButNeverTrainOnThem() {
+        val template = Shortcut(label = "章", left = "第", right = "章\n")
+        val saved = ShortcutConfig().pin(template).move(6, -6)
+        val removed = saved.unpin(0)
+        assertEquals(listOf(template), removed.templates)
+        assertEquals(removed, removed.pin(template.copy(right = "节")))
+        assertEquals(listOf(template), removed.pin(template).catalog)
+        assertTrue(removed.pin(template).templates.isEmpty())
+        assertEquals(removed, saved.resetPins())
+        assertEquals(removed, Json.decodeFromString<ShortcutConfig>(Json.encodeToString(removed)))
+        assertTrue(removed.counts.isEmpty() && removed.recent.isEmpty())
+        val full = (0 until ShortcutConfig.LIMIT).fold(ShortcutConfig(pinned = emptyList())) { state, i ->
+            state.pin(Shortcut(label = "片段$i", left = "$i"))
+        }
+        assertEquals(full, full.pin(Shortcut(Tool.UNDO)))
+        val reset = full.resetPins()
+        assertEquals(full.pinned, reset.catalog)
+        assertEquals(reset, reset.pin(template))
+        assertEquals(full.pinned.last(), reset.pin(full.pinned.last()).pinned.last())
+    }
+
     @Test fun dropsCanCrossRowsAndNeverDeleteAnOutOfBoundsKey() {
         val current = ShortcutConfig()
         fun to(x: Float, y: Float) = shortcutDropIndex(x, y, 300f, 104f, 5, current.pinned.size)

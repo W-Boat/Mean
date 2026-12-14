@@ -76,7 +76,7 @@ gh workflow run android-release.yml -R W-Boat/Mean --ref main -f candidate_sha="
 
 | 目录 | 必选画面 | 核对重点 |
 |---|---|---|
-| `app/build/reports/mean-paper/` | 原 26 张常规图、5 张 `narrow-` 和 `31` 至 `42` 共 43 张 | 空纸、键盘、选区、各卡、设置，新增第四卡、文稿命中、记忆保存、模型可用、清理及撤销、返回、OLED、横屏、平板、320 dp 字号 1.3 和 390 dp 字号 2.0 |
+| `app/build/reports/mean-paper/` | 原 43 张与 V2.1 新增的 19 张，共 62 张 | 空纸、键盘、选区、四张卡、工具、试写、手势、输入预览、提问与反馈、伙伴、文稿存取、设置子页、静听、清理及撤销、返回、OLED、横屏、平板、320 dp 字号 1.3 和 390 dp 字号 2.0 |
 | `web-preview/` | `phone-320-` 和 `phone-390-` 各 6 个路由及 1 张 `last-line`，共 14 张手机图 | 末字实际可滚到、遮挡与操作命中、切页草稿、停止、暗色低高度和减弱动效 |
 | `web-preview/` | `desktop`、`compact`、`offline` 各 6 张，加 `desktop-chat` 和 `poster`，共 20 张 | 手册、目录示例、检索、空书桌、阅读、导出、合成配对对话、PNG 长图 |
 

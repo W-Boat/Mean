@@ -31,7 +31,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.mean.shell.Ink
-import io.github.mangi.eta.ui.components.PreferenceGroupItem
+import io.github.mangi.eta.mean.shell.LeafGroup
+import io.github.mangi.eta.mean.shell.LeafMenu
 import java.time.LocalDate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -54,6 +55,7 @@ internal fun LibraryTransfer(
     modifier: Modifier,
     onBack: () -> Unit,
     onExport: () -> Unit,
+    onBatch: (() -> Unit)? = null,
     onImported: () -> Unit,
 ) {
     val resolver = LocalContext.current.contentResolver
@@ -145,14 +147,14 @@ internal fun LibraryTransfer(
     }
     BackHandler { leave() }
     val staged = preview
-    val title = when { staged != null -> "确认导入"; backup -> "加密备份"; else -> "导入与备份" }
+    val title = when { staged != null -> "导入前检查"; backup -> "文稿库备份"; else -> "存取" }
     CollectionPage(title = title, onBack = ::leave, modifier = modifier) {
         item(key = "transfer", contentType = "transfer") {
             if (status.isNotBlank()) CollectionStatus(status)
             when {
                 active != null -> if (!committing) LibraryRow { LibraryAction("取消") { active?.cancel() } }
                 request.importing != null || request.saving -> CollectionStatus("等待系统文件选择器…")
-                staged != null -> PreferenceGroupItem(true, true) {
+                staged != null -> CollectionPanel(true, true) {
                     LibraryNote("${staged.count} 篇文稿 · ${staged.attachments} 份附件 · ${staged.conflicts} 篇同编号")
                     LibraryNote("已有编号的整篇文稿及附件会跳过，包括回收站中的内容。恢复的附件默认不选中。")
                     LibraryRow {
@@ -177,27 +179,21 @@ internal fun LibraryTransfer(
                     }
                 }
                 !backup -> {
-                    CollectionHeading("导出")
-                    PreferenceGroupItem(true, true) {
-                        CollectionLink("导出当前文稿", "保存为文档、电子书或长图", onExport)
-                    }
-                    CollectionHeading("导入")
-                    PreferenceGroupItem(true, true) {
-                        CollectionLink("导入文字", "Markdown 或 TXT，最大 12 MiB") { selectFile(ImportType.MARKDOWN) }
-                        CollectionLink("导入 Eta 会话", "仅读取备份中的会话文字，最大 12 MiB") { selectFile(ImportType.ETA) }
-                        LibraryNote("新导入的文字默认关闭学习。凭据、任务和工具记录不会迁入。")
-                    }
-                    CollectionHeading("文稿库")
-                    PreferenceGroupItem(true, true) {
-                        CollectionLink("加密备份与恢复", "包含文稿、版本、作品、回答、回收站和附件") {
+                    LeafGroup {
+                        LeafMenu("导入文字", detail = "TXT 或 Markdown，最大 12 MiB。") { selectFile(ImportType.MARKDOWN) }
+                        LeafMenu("导入 Eta 会话", detail = "仅读取备份中的会话文字，最大 12 MiB。") { selectFile(ImportType.ETA) }
+                        LeafMenu("导出本篇", click = onExport)
+                        if (onBatch != null) LeafMenu("多选与导出", click = onBatch)
+                        LeafMenu("文稿库备份", detail = "加密备份与恢复，包含历史版本和附件。") {
                             status = ""
                             backup = true
                         }
                     }
+                    LibraryNote("新导入的文字默认关闭学习。凭据、任务和工具记录不会迁入。")
                 }
                 else -> {
                     CollectionHeading("备份口令")
-                    PreferenceGroupItem(true, true) {
+                    CollectionPanel(true, true) {
                     LibraryNote("导出时设置至少 8 位独立口令，恢复时输入原口令。忘记口令将无法恢复。")
                     val colors = MiuixTheme.colorScheme
                     BasicTextField(
@@ -228,7 +224,7 @@ internal fun LibraryTransfer(
                     }
                     }
                     CollectionHeading("备份范围")
-                    PreferenceGroupItem(true, true) {
+                    CollectionPanel(true, true) {
                         LibraryNote("包含正文、历史、作品、回答、回收站和附件。凭据、定时任务和独立人格记忆不会备份。")
                         LibraryNote("每篇文稿连同历史最多 32 MiB，每份附件原件最多 96 MiB。")
                     }

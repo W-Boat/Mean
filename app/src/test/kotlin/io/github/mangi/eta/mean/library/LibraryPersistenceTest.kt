@@ -70,6 +70,29 @@ class LibraryPersistenceTest {
         assertEquals(edited, library.load(edited.id))
     }
 
+    @Test fun restoringAsACopyKeepsTheOriginalAndRespectsNewPrivacyLimits() {
+        val library = PaperLibrary(Records())
+        val old = library.saveNew(Paper(text = "旧稿", learning = true))
+        val head = library.saveIfCurrent(old, old.copy(text = "新稿", privateEdits = true, learning = false))
+        val copy = library.versionCopy(head, library.history(old.id).version(1))
+        assertTrue(copy.id != head.id)
+        assertEquals(old.text, copy.text)
+        assertFalse(copy.learning)
+        assertTrue(copy.privateEdits)
+        assertEquals(head, library.load(old.id))
+        assertThrows(IllegalArgumentException::class.java) { library.saveNew(old) }
+        assertThrows(IllegalArgumentException::class.java) { library.versionCopy(old, old) }
+    }
+
+    @Test fun bookRailFiltersBeforeMatchingAndDoesNotRequireASelectedTitle() {
+        val shelf = PaperLibrary(Records())
+        val chapter = shelf.save(Paper(book = "书", text = "清晨"))
+        shelf.save(Paper(text = "清晨随笔"))
+        shelf.save(Paper(book = "另一本", text = "傍晚"))
+        val matches = shelf.lookup(shelf.all(), LibraryFilter(query = "清晨", inBook = true))
+        assertEquals(listOf(chapter), matches.map { it.paper })
+    }
+
     @Test fun encryptedPreviewIsReversibleAndCredentialsAreExcluded() {
         val source = Records()
         val library = PaperLibrary(source)

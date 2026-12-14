@@ -179,7 +179,7 @@ class MoonStoryDeviceTest {
             }
             ui.onNodeWithTag("mean_handle").performClick()
             ui.onNodeWithTag("mean_menu").performClick()
-            ui.onNodeWithText("清理本稿 AI").performScrollTo().assertIsDisplayed().performClick()
+            ui.onNodeWithText("清除本篇 AI 内容").performScrollTo().assertIsDisplayed().performClick()
             ui.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex) and hasAnyAncestor(isDialog()))
                 .performScrollToNode(hasText("确认清理"))
             mark("cleanup-preview")

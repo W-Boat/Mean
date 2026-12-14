@@ -52,6 +52,13 @@ class PublicationTest {
         assertFalse("独立回答" in joined)
     }
 
+    @Test fun textKeepsExactBodyAndSeparatesPapersWithoutMarkdownDividers() {
+        assertEquals("${second.text}\n\n${first.text}", collection.bytes(PublicationFormat.TEXT).decodeToString())
+        val single = Publication(listOf(first), "标题")
+        assertEquals(first.text, single.bytes(PublicationFormat.TEXT).decodeToString())
+        assertEquals("txt", PublicationFormat.TEXT.extension)
+    }
+
     @Test fun includingRepliesNeverExposesQuestionsCredentialsOrInternalFields() {
         val onlyAnswer = Paper(replies = listOf(Reply(question = "私密问题", text = "一条答复")))
         val edition = Publication(listOf(onlyAnswer), "")

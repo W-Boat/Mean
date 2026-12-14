@@ -29,13 +29,13 @@ internal data class EditorPosition(
     val promptHistory: EditHistory? = null,
 )
 
-internal enum class ReplyGesture { OPEN, MENU, ACCEPT, RETRY, DELETE, LIKE, COLLECT, REPLACE }
+internal enum class ReplyGesture { OPEN, MENU, ACCEPT, RETRY, DELETE, LIKE, COLLECT, REPLACE, FOLLOW, SKIP, STOP, QUIET_END }
 internal enum class Departure { DISSOLVE, REWIND, DUST, SHATTER, INK }
 
 internal data class PaperStyle(
     val background: Int = 0xffffffff.toInt(),
     val ink: Int = 0xff252527.toInt(),
-    val accent: Int = 0xff000000.toInt(),
+    val accent: Int = 0xff2557ba.toInt(),
     val fontSize: Float = 18f,
     val lineHeight: Float = 1.75f,
     val margin: Float = 24f,
@@ -51,14 +51,20 @@ internal data class PaperStyle(
     val departure: Departure? = null,
     val markdown: Boolean = true,
     val autoPairs: Boolean = true,
-    val breathMillis: Int = 1900,
+    val breathMillis: Int = 1600,
     val breathing: Boolean = true,
     val dialogueEnter: Boolean = true,
     val privateTyping: Boolean = false,
     val hideShortcuts: Boolean = false,
-    val partner: Int = 0xff356761.toInt(),
+    val partner: Int = 0xff234eab.toInt(),
     val markdownPairs: Boolean = true,
     val motionSample: Boolean = false,
+    val speed: Int = 1,
+    val haptic: Boolean = true,
+    val windowHeightDp: Float = 0f,
+    val windowWidthDp: Float = 0f,
+    val headInsetDp: Float = 0f,
+    val hideLanding: Boolean = false,
 )
 
 internal data class Caret(val start: Int, val end: Int = start) {

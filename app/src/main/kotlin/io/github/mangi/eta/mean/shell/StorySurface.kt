@@ -6,7 +6,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -20,7 +19,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
@@ -34,7 +32,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -89,7 +87,8 @@ internal fun StorySurface(
         if (motion) appear.animateTo(1f, tween(490))
     }
     Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
-        Label(card.title, Modifier.semantics { heading() }, size = 18, strong = true)
+        BasicText(card.title, Modifier.semantics { heading() }, style = TextStyle(fontFamily = PageFont,
+            fontWeight = FontWeight.Bold, fontSize = 18.sp, lineHeight = 31.sp, color = ink.ink))
         if (moments.size > 1) StoryRail(moments, index, motion, Modifier.fillMaxWidth().graphicsLayer {
             alpha = .45f + .55f * appear.value
             translationY = 4.dp.toPx() * (1f - appear.value)
@@ -137,17 +136,14 @@ internal fun StorySurface(
 private fun DialogueLine(line: String, selected: Boolean, motion: Boolean, choose: () -> Unit) {
     val ink = Ink.current
     val amount = animateFloatAsState(if (selected) 1f else 0f, if (motion) tween(185) else snap(), label = "对白选中")
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(15.dp)
     Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).clip(shape)
-        .border(1.dp, if (selected) ink.accent else ink.line, shape)
+        .background(if (selected) ink.tint else ink.mist)
         .selectable(selected, role = Role.RadioButton, onClick = choose)
         .padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         BasicText(line, Modifier.weight(1f), style = TextStyle(color = if (selected) ink.accent else ink.ink,
-            fontSize = 17.sp, lineHeight = 29.sp, fontFamily = FontFamily.Serif))
-        Spacer(Modifier.padding(start = 10.dp).size(18.dp).drawBehind {
-            drawCircle(if (selected) ink.accent else ink.muted, radius = 7.dp.toPx(), style = Stroke(1.2.dp.toPx()))
-            if (amount.value > 0f) drawCircle(ink.accent, radius = 4.5.dp.toPx() * amount.value)
-        })
+            fontSize = 17.sp, lineHeight = 29.sp, fontFamily = PageFont))
+        LeafIcon("yes", Modifier.padding(start = 10.dp).graphicsLayer { alpha = amount.value }, ink.blue, 18.dp)
     }
 }
 

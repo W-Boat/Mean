@@ -15,12 +15,33 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NativePaperTest {
-    @Test fun controlsStayMonochromeWhenThePaperAndSecondPenChange() {
+    @Test fun controlsAndSecondPenUseTheSamePaperPalette() {
+        val white = inks(1, false)
+        assertEquals(Color.White, white.paper)
+        assertEquals(Color(0xff252527), white.ink)
+        assertEquals(Color(0xff234eab), white.blue)
+        assertEquals(Color(0xff234691), white.partner)
         for (theme in 0..7) for (night in listOf(true, false)) {
             val palette = inks(theme, night)
-            assertEquals(if (palette.dark) Color.White else Color.Black, palette.accent)
+            assertEquals(palette.blue, palette.accent)
+            assertEquals(palette.paper, palette.inverse)
             assertNotEquals(palette.partner, palette.accent)
         }
+        assertEquals(38, leafPaths.size)
+        leafPaths.forEach { (key, path) ->
+            assertTrue(key, androidx.compose.ui.graphics.vector.PathParser().parsePathString(path).toNodes().isNotEmpty())
+        }
+    }
+
+    @Test fun temporaryAuthorizationsAndChoiceIndicesNeverBecomeDefaults() {
+        val options = PaperOptions()
+        val scoped = ReferenceScope(options.copy(fullPaper = true)).applyTo(options)
+        assertTrue(scoped.fullPaper)
+        assertFalse(readPaperOptions(deskJson.encodeToString(scoped)).fullPaper)
+        assertEquals(-1, Json.decodeFromString<Reply>(Json.encodeToString(Reply(inkChoice = 2))).inkChoice)
+        assertTrue(options.haptic && options.breathing && options.motion)
+        assertEquals(1, options.speed)
+        assertEquals(3, options.pauseSeconds)
     }
 
     @Test fun oldDataHasNativeDefaultsAndNoAutomaticNetworkConsent() {
@@ -49,8 +70,10 @@ class NativePaperTest {
         for (strip in listOf(0.dp, 48.dp)) {
             val stops = PaperStops(510.dp, strip)
             assertEquals(48.dp + strip, stops.height(0f))
-            assertEquals(96.dp + strip, stops.height(.16f))
-            assertTrue(stops.height(.34f) >= 214.dp)
+            assertEquals(121.dp, stops.height(.16f))
+            assertEquals(183.6f, stops.height(.34f).value, .001f)
+            assertEquals(285.6f, stops.height(.56f).value, .001f)
+            assertEquals(486.dp, stops.height(.94f))
             for (position in listOf(0f, .06f, .16f, .27f, .34f, .47f, .56f, .83f, .94f)) {
                 assertEquals(position, stops.level(stops.height(position)), .0001f)
             }

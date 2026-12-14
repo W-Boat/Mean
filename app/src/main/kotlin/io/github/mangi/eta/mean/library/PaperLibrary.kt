@@ -115,6 +115,19 @@ internal class PaperLibrary(internal val vault: LibraryStorage) {
         save(next, force = true)
     }
 
+    fun saveNew(next: Paper): Paper = locked {
+        require(journal(next.id) == null)
+        save(next, force = true)
+    }
+
+    fun versionCopy(source: Paper, prior: Paper): Paper = locked {
+        require(source.id == prior.id && load(source.id) == source)
+        val now = System.currentTimeMillis()
+        saveNew(prior.copy(id = UUID.randomUUID().toString(), title = "${prior.printTitle()} · 第 ${prior.revision} 版副本",
+            createdAt = now, updatedAt = now, revision = 0L, favorite = false, parentId = "",
+            learning = source.learning && prior.learning, privateEdits = source.privateEdits || prior.privateEdits))
+    }
+
     fun history(id: String): PaperJournal = locked { requireNotNull(journal(id)) }
 
     fun trash(id: String, enabled: Boolean) = locked {

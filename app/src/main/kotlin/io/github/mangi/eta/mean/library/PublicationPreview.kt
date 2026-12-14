@@ -30,11 +30,12 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import io.github.mangi.eta.mean.shell.PageFont
 import io.github.mangi.eta.mean.markdown.InlineKind
 import io.github.mangi.eta.mean.markdown.headingScale
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-internal fun Publication.markdownSample(): String {
+internal fun Publication.markdownSample(plain: Boolean = false): String {
     val paper = papers.first()
     val body = paper.text.clipped(1200)
     if (body.length < paper.text.length) return "$body…"
@@ -43,7 +44,7 @@ internal fun Publication.markdownSample(): String {
         append(body)
         for (reply in paper.replies) {
             if (length >= 1200) break
-            if (reply.publishable) append("\n\n### 回答\n\n").append(reply.text.clipped(1200 - length.coerceAtMost(1200)))
+            if (reply.publishable) append(if (plain) "\n\n回答\n" else "\n\n### 回答\n\n").append(reply.text.clipped(1200 - length.coerceAtMost(1200)))
         }
     }
 }
@@ -62,7 +63,7 @@ internal fun Publication.previewBlocks(): List<PrintBlock> {
     }
 }
 
-private fun PrintBlock.annotated(ink: Color): AnnotatedString = buildAnnotatedString {
+internal fun PrintBlock.annotated(ink: Color): AnnotatedString = buildAnnotatedString {
     runs { run ->
         val style = when (run.type) {
             InlineKind.STRONG -> SpanStyle(fontWeight = FontWeight.SemiBold)
@@ -129,7 +130,7 @@ internal fun PublicationPreview(edition: Publication, modifier: Modifier = Modif
                         else -> ink
                     },
                     fontSize = fontSizeSp.sp,
-                    fontFamily = if (kind == BlockType.CODE) FontFamily.Monospace else FontFamily.Serif,
+                    fontFamily = if (kind == BlockType.CODE) FontFamily.Monospace else PageFont,
                     fontWeight = if (strong) FontWeight.SemiBold else FontWeight.Normal,
                     lineHeight = (fontSizeSp * if (strong) 1.33f else 1.65f).sp,
                     letterSpacing = if (heading) .045.em else if (kind == BlockType.CODE) 0.em else .02.em,

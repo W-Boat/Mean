@@ -184,7 +184,7 @@ internal fun DesktopPanel(desk: Desk) {
                 SettingsHint("完全离线已开启。要连接电脑，请先在隐私与联网中恢复联网。")
             }
         } else if (live != null) {
-            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 8.dp)) {
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
                 SettingsGroup(if (paired) "电脑已连接" else "等待电脑配对") {
                     if (!paired) {
                         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -200,7 +200,7 @@ internal fun DesktopPanel(desk: Desk) {
                 }
                 SettingsHint("离开此页、闲置 15 分钟或连接满 1 小时会断开。电脑上已保存的副本会保留。")
             }
-            Action(if (paired) "断开并撤销授权" else "取消配对", Modifier.fillMaxWidth(), chosen = true) {
+            LeafButton(if (paired) "断开并撤销授权" else "取消配对", Modifier.fillMaxWidth().padding(horizontal = 20.dp), danger = true) {
                 stop("连接已断开，本次授权已撤销。")
             }
         } else if (opening != null) {
@@ -213,7 +213,7 @@ internal fun DesktopPanel(desk: Desk) {
                 Action("重新读取文稿", Modifier.fillMaxWidth(), chosen = true) { refresh++ }
             }
         } else {
-            LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(8.dp, 8.dp)) {
+            LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(20.dp, 8.dp)) {
                 item(key = "scope", contentType = "scope") {
                     Label("未配对", Modifier.padding(horizontal = 16.dp, vertical = 6.dp).semantics { heading() }, size = 17, strong = true)
                     if (status.isNotEmpty()) Label(status, Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
@@ -232,7 +232,7 @@ internal fun DesktopPanel(desk: Desk) {
                     if (visible.isEmpty()) SettingsHint(if (pages.isEmpty()) "还没有可共享的文稿。" else "没有匹配的文稿。")
                 }
                 items(visible, key = { "paper:${it.id}" }, contentType = { "paper" }) { paper ->
-                    Flag(paper.nameForDesktop() + if (paper.privateEdits) "（含独处内容）" else "", paper.id in selected) { checked ->
+                    LeafSwitch(paper.nameForDesktop(), paper.id in selected, if (paper.privateEdits) "含独处内容" else "") { checked ->
                         selected = if (checked) selected + paper.id else selected - paper.id
                         if (checked && paper.privateEdits) chat = false
                         if (selected.isEmpty()) replies = false
@@ -240,16 +240,16 @@ internal fun DesktopPanel(desk: Desk) {
                 }
                 item(key = "access", contentType = "access") {
                     SettingsGroup("本次授权") {
-                        if (selected.isNotEmpty()) Flag("包含已有提问与回答", replies) { replies = it }
-                        if (!quiet && !privateSelection) Flag("允许电脑对话", chat) { chat = it }
+                        LeafSwitch("包含已有回答", replies, "同时共享相关提问。", enabled = selected.isNotEmpty()) { replies = it }
+                        LeafSwitch("允许电脑对话", chat && !quiet && !privateSelection, enabled = !quiet && !privateSelection) { chat = it }
                         if (quiet || privateSelection) SettingsHint("独处中或所选文稿含独处内容时，只允许阅读和导出。")
                         else if (chat) SettingsHint("提问和引用会发给模型，可能产生费用。电脑不能调用手机工具。")
                         else SettingsHint("允许对话时，可以不共享文稿。")
                     }
                 }
             }
-            if (proposal != null) Action(if (selected.isEmpty()) "核对授权 · 仅对话" else "核对授权 · ${selected.size} 篇",
-                Modifier.fillMaxWidth().padding(horizontal = 8.dp), chosen = true) {
+            LeafButton(if (proposal == null) "选择文稿或允许对话" else if (selected.isEmpty()) "核对授权 · 仅对话" else "核对授权 · ${selected.size} 篇",
+                Modifier.fillMaxWidth().padding(horizontal = 20.dp), enabled = proposal != null) {
                 focus.clearFocus()
                 review = proposal
             }

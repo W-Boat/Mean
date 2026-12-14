@@ -36,6 +36,8 @@ internal object ShortcutStore {
                     val vault = provider()
                     val loaded = vault.read(KEY)?.let { codec.decodeFromString<ShortcutConfig>(it) } ?: ShortcutConfig()
                     require(loaded.pinned.size <= ShortcutConfig.LIMIT && loaded.pinned.all { it.valid })
+                    require(loaded.templates.size <= ShortcutConfig.LIMIT && loaded.templates.all { it.tool == null && it.valid })
+                    require(loaded.catalog.size <= ShortcutConfig.LIMIT)
                     val ids = WritingContext.entries.flatMap { context ->
                         Tool.entries.filter { it.learnable }.map { "${context.name}.${it.name}" }
                     }.toSet()

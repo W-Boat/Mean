@@ -11,7 +11,6 @@ import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,13 +28,12 @@ import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -53,7 +51,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -75,6 +72,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import io.github.mangi.eta.mean.MeanVault
 import io.github.mangi.eta.mean.Paper
+import io.github.mangi.eta.mean.library.CollectionAdd
 import io.github.mangi.eta.mean.library.CollectionConfirm
 import io.github.mangi.eta.mean.library.CollectionDatePicker
 import io.github.mangi.eta.mean.library.CollectionEmpty
@@ -82,15 +80,22 @@ import io.github.mangi.eta.mean.library.CollectionHeading
 import io.github.mangi.eta.mean.library.CollectionIcon
 import io.github.mangi.eta.mean.library.CollectionLink
 import io.github.mangi.eta.mean.library.CollectionPage
+import io.github.mangi.eta.mean.library.CollectionPanel
+import io.github.mangi.eta.mean.library.CollectionSegment
 import io.github.mangi.eta.mean.library.CollectionStatus
 import io.github.mangi.eta.mean.library.LibraryAction
 import io.github.mangi.eta.mean.library.LibraryRow
 import io.github.mangi.eta.mean.library.PaperLibrary
+import io.github.mangi.eta.mean.library.PaperExcerpt
 import io.github.mangi.eta.mean.library.label
 import io.github.mangi.eta.mean.library.rememberCollectionDraft
 import io.github.mangi.eta.mean.shell.Ink
+import io.github.mangi.eta.mean.shell.LeafButton
+import io.github.mangi.eta.mean.shell.LeafGroup
+import io.github.mangi.eta.mean.shell.LeafIcon
+import io.github.mangi.eta.mean.shell.LeafMenu
+import io.github.mangi.eta.mean.shell.PageFont
 import io.github.mangi.eta.mean.shell.PaperChoice
-import io.github.mangi.eta.ui.components.PreferenceGroupItem
 import io.github.mangi.eta.ui.components.SettingsTextField
 import java.time.Instant
 import java.time.LocalDate
@@ -106,7 +111,6 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.glass.GlassBottomSheet
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Add
 import top.yukonga.miuix.kmp.icon.symbol.Alarm
 import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
 import top.yukonga.miuix.kmp.icon.symbol.Close1
@@ -182,32 +186,29 @@ internal fun taskGroups(entries: List<TimeEntry>, today: LocalDate, zone: ZoneId
 private fun TaskRow(task: TimeEntry, title: String, today: LocalDate, zone: ZoneId, open: () -> Unit) {
     val colors = Ink.current
     val stamp = Instant.ofEpochMilli(task.at()).atZone(zone)
-    val completed = task.done && task.history.firstOrNull()?.dismissed == true && !task.aborted
     val secondary = when {
         task.priority() == 3 -> if (task.paused) "连续失败，已暂停" else if (task.done) "查看失败原因" else "下次执行"
         task.aborted || task.paused || task.running || task.agent && !task.approved -> task.status()
-        task.done && !completed -> task.history.firstOrNull()?.let { if (it.saved) "查看本次结果" else it.message } ?: task.status()
+        task.done -> if (task.history.firstOrNull()?.dismissed == true) "已完成" else "已结束"
         task.snoozeAt != null && task.due == task.snoozeAt -> "稍后再提醒"
-        else -> title.ifBlank { task.book.ifBlank { if (task.agent) "定时研究" else "本地提醒" } }
+        task.idleDays > 0 || task.onlyChanges -> "条件"
+        task.timing.weekdays.size == 1 -> "每周"
+        task.timing.repeated -> "重复"
+        else -> if (task.agent) "定时研究" else "单次"
     }
     Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = open)
-        .heightIn(min = 76.dp).padding(horizontal = 16.dp, vertical = 15.dp), verticalAlignment = Alignment.Top) {
-        Box(Modifier.padding(top = 3.dp, start = 2.dp).size(18.dp).then(
-            if (completed) Modifier.background(colors.accent, CircleShape)
-            else Modifier.border(1.4.dp, colors.ink.copy(alpha = .44f), CircleShape)), contentAlignment = Alignment.Center) {
-            if (completed) Icon(painter = rememberSymbolPainter(MiuixIcons.Symbol.Ok), contentDescription = "已完成",
-                tint = colors.paper, modifier = Modifier.size(15.dp))
+        .heightIn(min = 72.dp).padding(vertical = 13.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            val day = stamp.toLocalDate().relative(today)
+            Text("$day ${stamp.format(timeFormat)}　$secondary", color = colors.muted, fontSize = 13.sp)
+            Text(task.words.ifBlank { task.original }, color = if (task.done || task.aborted) colors.muted else colors.ink,
+                style = TextStyle(fontSize = 18.sp, lineHeight = 27.sp, fontWeight = FontWeight.Bold, fontFamily = PageFont),
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+            val source = title.ifBlank { task.book.ifBlank { "关联文稿" } }
+            Text("$source · 版本 ${task.revision}", color = colors.muted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Spacer(Modifier.width(17.dp))
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Text(task.words.ifBlank { task.original }, color = if (task.done || task.aborted) colors.muted else colors.accent,
-                fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            val day = if (task.priority() != 1) stamp.toLocalDate().relative(today) else null
-            Text(listOfNotNull(day, secondary, if (task.timing.repeated && !task.aborted) "重复" else null).joinToString(" · "),
-                color = colors.muted, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        }
-        Text(stamp.format(timeFormat), color = if (task.done || task.paused || task.aborted) colors.muted else colors.accent,
-            modifier = Modifier.padding(start = 12.dp, top = 1.dp), fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        LeafIcon("next", color = colors.muted, size = 18.dp)
     }
 }
 
@@ -293,13 +294,16 @@ private fun TaskSheet(show: Boolean, saving: Boolean, issue: String, input: Text
                       linked: Paper, paper: Paper, library: PaperLibrary, onChange: (TextFieldValue) -> Unit,
                       onLink: (Paper) -> Unit, onClose: () -> Unit, onSave: (String, TimeIntent.Plan) -> Unit) {
     var choosing by remember(show, editId) { mutableStateOf(false) }
+    var preview by remember(show, editId) { mutableStateOf(false) }
     var picking by remember(show, editId) { mutableStateOf<ZonedDateTime?>(null) }
     var focused by remember(show, editId) { mutableStateOf(false) }
     var restoreInput by remember(show, editId) { mutableStateOf<Boolean?>(null) }
     val draft = input.text
     val requester = remember { FocusRequester() }
     val colors = Ink.current
-    val dismiss: () -> Unit = { if (choosing) choosing = false else if (!saving && picking == null) onClose() }
+    val dismiss: () -> Unit = {
+        if (choosing) choosing = false else if (preview && !saving) preview = false else if (!saving && picking == null) onClose()
+    }
     GlassBottomSheet(show = show, backdrop = null, progressiveBlur = false,
         onDismissRequest = dismiss) { padding ->
         if (!show) return@GlassBottomSheet
@@ -309,10 +313,10 @@ private fun TaskSheet(show: Boolean, saving: Boolean, issue: String, input: Text
         Column(Modifier.fillMaxWidth().padding(padding).navigationBarsPadding().imePadding()
             .verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(when { choosing -> "关联文稿"; editId != null -> "修改任务"; else -> "新建任务" },
+                Text(when { choosing -> "关联文稿"; preview -> "预览约定"; editId != null -> "修改约定"; else -> "新建约定" },
                     modifier = Modifier.weight(1f).semantics { heading() }, fontSize = 21.sp,
                     fontWeight = FontWeight.SemiBold, color = colors.ink)
-                CollectionIcon(MiuixIcons.Symbol.Close1, if (choosing) "返回任务" else "关闭", colors.muted, dismiss)
+                CollectionIcon(MiuixIcons.Symbol.Close1, if (choosing || preview) "返回编辑" else "关闭", colors.muted, dismiss)
             }
             if (choosing) {
                 LinkPicker(library, paper, linked) { onLink(it); choosing = false }
@@ -332,6 +336,23 @@ private fun TaskSheet(show: Boolean, saving: Boolean, issue: String, input: Text
                 if (plan?.timing?.repeated == true) append(" · 重复")
             }
             val manual = plan != null && (plan.agent || plan.timing.repeated || moment?.zone != now.zone || "提醒我" !in text)
+            if (preview && plan != null && moment != null) {
+                PaperExcerpt(plan.words)
+                Line("${moment.format(reminderFormat)} · ${moment.zone.id}")
+                Line(when {
+                    plan.idleDays > 0 -> "连续 ${plan.idleDays} 天未写作时提醒"
+                    plan.onlyChanges -> "仅有变化时提醒"
+                    plan.timing.repeated -> "重复 · $text"
+                    else -> "单次"
+                }, true)
+                Line(if (editId == null) "${linked.label()} · 订约时版本 ${linked.revision}" else "保留原约定的文稿快照。", true)
+                Line(if (plan.agent) "保存后还需确认模型、费用和可用资料。" else "保存后在本机安排提醒。", true)
+                if (issue.isNotEmpty()) Line(issue)
+                LeafButton(if (saving) "正在保存…" else if (editId != null) "保存改动" else "确认约定",
+                    Modifier.fillMaxWidth().padding(top = 12.dp), enabled = !saving) { onSave(text, plan) }
+                if (!saving) Action("继续修改") { preview = false }
+                return@Column
+            }
             picking?.let { initial ->
                 // Until both choices are confirmed the draft, linked paper and text selection stay intact.
                 ReminderPicker(initial, cancel = { picking = null }) { prefix ->
@@ -342,11 +363,13 @@ private fun TaskSheet(show: Boolean, saving: Boolean, issue: String, input: Text
                     picking = null
                 }
             }
+            Line("到时提醒我", true)
             BasicTextField(value = input, onValueChange = { value ->
                     val cleaned = value.text.replace('\n', ' ').replace('\r', ' ').take(2048)
                     onChange(if (value.text == cleaned) value else value.copy(text = cleaned))
                 },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 65.dp).focusRequester(requester)
+                modifier = Modifier.fillMaxWidth().heightIn(min = 65.dp).background(colors.mist, RoundedCornerShape(15.dp))
+                    .padding(horizontal = 14.dp).focusRequester(requester)
                     .onFocusChanged { focused = it.isFocused }
                     .semantics { contentDescription = "时间和要做的事" }, enabled = !saving,
                 textStyle = TextStyle(color = colors.ink, fontSize = 18.sp, lineHeight = 30.sp),
@@ -365,9 +388,8 @@ private fun TaskSheet(show: Boolean, saving: Boolean, issue: String, input: Text
                     restoreInput = false
                 }
             }
-            Spacer(Modifier.fillMaxWidth().height(1.dp).background(colors.line))
             Spacer(Modifier.height(9.dp))
-            TaskField(MiuixIcons.Symbol.Alarm, if (plan?.agent == true) "执行时间" else "提醒时间",
+            TaskField(MiuixIcons.Symbol.Alarm, if (plan?.agent == true) "执行时间" else "当地时间",
                 if (manual) "$whenLabel，点按编辑文字" else whenLabel) {
                 if (saving) return@TaskField
                 if (manual) {
@@ -378,6 +400,34 @@ private fun TaskSheet(show: Boolean, saving: Boolean, issue: String, input: Text
                     focus.clearFocus()
                     picking = moment ?: ZonedDateTime.now().plusDays(1).withHour(8).withMinute(30)
                 }
+            }
+            Line((moment?.zone ?: now.zone).id, true)
+            if (plan?.agent != true && input.composition == null && !saving) {
+                val mode = when {
+                    plan == null -> -1
+                    plan.idleDays > 0 || plan.onlyChanges -> 2
+                    plan.timing.weekdays.size == 1 -> 1
+                    plan.timing.repeated -> -1
+                    else -> 0
+                }
+                CollectionSegment(listOf("单次", "每周", "条件"), mode) { index ->
+                    if (mode != index) {
+                        val at = moment?.withZoneSameInstant(now.zone) ?: now.plusDays(1).withHour(8).withMinute(30)
+                        val time = at.format(timeFormat)
+                        val day = "一二三四五六日"[at.dayOfWeek.value - 1]
+                        val subject = text.substringAfter("提醒我", text).trim()
+                        val prefix = when (index) {
+                            0 -> at.format(reminderFormat)
+                            1 -> "每周$day $time"
+                            else -> "如果连续三天没有写作，每天 $time"
+                        }
+                        val updated = "$prefix 提醒我$subject"
+                        if (updated.length <= 2048) onChange(TextFieldValue(updated, TextRange(updated.length)))
+                        requester.requestFocus()
+                        keyboard?.show()
+                    }
+                }
+                if (mode == 2) Line("在上方修改未写作天数和检查时间。到期提醒会显示未写作天数。", true)
             }
             if (editId == null) TaskField(MiuixIcons.Symbol.Document, "关联文稿", linked.label()) {
                 if (!saving) {
@@ -392,14 +442,12 @@ private fun TaskSheet(show: Boolean, saving: Boolean, issue: String, input: Text
             else if (parsed == TimeIntent.None && draft.isNotBlank()) Line("请写明日期、时间和要做的事，或点按上方选择时间。", true)
             else if (plan?.agent == true) Line("仅保存研究计划。还需单独确认模型、费用和资料范围。", true)
             else if (plan?.timing?.repeated == true) Line("在上方文字里修改重复规则和时间。", true)
-            if (plan != null && editId == null) Line("会在本机加密保留关联文稿第 ${linked.revision} 版的快照。", true)
+            if (plan != null && editId == null) Line("固定快照 · 本机加密保留第 ${linked.revision} 版。", true)
+            if (plan?.agent == true) Line("需要最新授权稿时，请保存后在约定详情中选择「本篇最新」并确认授权。", true)
             val canSave = !saving && plan != null && moment != null
-            Box(Modifier.fillMaxWidth().padding(top = 18.dp).heightIn(min = 48.dp).clip(CircleShape)
-                .background(if (canSave) colors.accent else colors.field)
-                .clickable(enabled = canSave, role = Role.Button) { focus.clearFocus(); onSave(text, requireNotNull(plan)) }
-                .padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
-                Text(when { saving -> "正在保存…"; editId != null -> "保存改动"; plan?.agent == true -> "保存任务"; else -> "保存提醒" },
-                    color = if (canSave) MiuixTheme.colorScheme.onPrimary else colors.muted, fontWeight = FontWeight.Medium, fontSize = 15.sp)
+            LeafButton("预览约定", Modifier.fillMaxWidth().padding(top = 18.dp), enabled = canSave) {
+                focus.clearFocus()
+                preview = true
             }
         }
     }
@@ -407,18 +455,18 @@ private fun TaskSheet(show: Boolean, saving: Boolean, issue: String, input: Text
 
 @Composable
 private fun TaskGroup(content: @Composable () -> Unit) {
-    PreferenceGroupItem(true, true) {
+    CollectionPanel(true, true) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)) { content() }
     }
 }
 
 @Composable
-private fun ReminderSettings(enabled: Boolean, registration: MeanNotice.Registration, refresh: () -> Unit) {
+private fun ReminderSettings(enabled: Boolean, registration: MeanNotice.Registration, refresh: () -> Unit, showAll: Boolean = false) {
     val context = LocalContext.current
     val activity = LocalActivity.current
     val permissionName = Manifest.permission.POST_NOTIFICATIONS
-    var expanded by remember { mutableStateOf(false) }
+    var expanded by remember { mutableStateOf(showAll) }
     var explain by remember { mutableStateOf(false) }
     var denied by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
@@ -445,10 +493,12 @@ private fun ReminderSettings(enabled: Boolean, registration: MeanNotice.Registra
         alarmIssue -> "系统可能延后提醒。"
         else -> "已开启通知"
     }
-    PreferenceGroupItem(true, true) {
+    CollectionPanel(true, true) {
         CollectionLink(if (expanded) "收起提醒设置" else "提醒设置", summary) { expanded = !expanded }
         if (expanded) {
-            if (!enabled) {
+            if (enabled) CollectionLink("系统通知设置", "管理通知和锁屏显示") {
+                open(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+            } else {
                 CollectionLink(if (denied) "前往系统通知设置" else "允许通知", "到时在通知栏显示提醒") {
                     if (denied) request() else explain = true
                 }
@@ -468,7 +518,44 @@ private fun ReminderSettings(enabled: Boolean, registration: MeanNotice.Registra
 
 internal val LocalTaskEntries = staticCompositionLocalOf<List<TimeEntry>?> { null }
 
+private enum class TaskPage(val title: String) {
+    NOTICE("通知预览"), RUNS("执行记录"), PERMISSIONS("系统权限"),
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun NoticeExample(task: TimeEntry?, open: (TimeEntry) -> Unit) {
+    var unlocked by remember { mutableStateOf(false) }
+    var result by remember(task?.id) { mutableStateOf("") }
+    Line("只预览通知样式，不会发送或修改约定。", true)
+    CollectionSegment(listOf("锁屏", "已解锁"), if (unlocked) 1 else 0) { unlocked = it == 1 }
+    Column(Modifier.fillMaxWidth().padding(vertical = 12.dp).background(Ink.current.mist, RoundedCornerShape(18.dp)).padding(15.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("Mean", fontSize = 17.sp, color = Ink.current.ink, fontWeight = FontWeight.SemiBold)
+            Line("刚刚", true)
+        }
+        Line(when {
+            !unlocked -> "一条约定已到，解锁后查看"
+            task == null -> "你有一则约定"
+            task.agent -> "一份结果已存入任务中心"
+            else -> task.words.ifEmpty { task.original }
+        })
+        if (unlocked && task != null) {
+            if (result.isEmpty()) FlowRow {
+                Action("打开") { open(task) }
+                Action("稍后提醒") { result = "预览中推迟了 10 分钟。" }
+                Action("完成") { result = "预览中已处理本次提醒。" }
+            } else {
+                Line(result, true)
+                Action("重新预览") { result = "" }
+            }
+        }
+    }
+    Line("锁屏时隐藏正文，系统也可能隐藏整条通知。到期后可在通知或执行记录中选择稍后提醒或完成。", true)
+}
+
 private class TaskDraft(paper: Paper, target: String?) {
+    var page by mutableStateOf<TaskPage?>(null)
     var requestId = UUID.randomUUID()
     var detail by mutableStateOf(target?.substringBefore(':'))
     var runId by mutableStateOf(target?.substringAfter(':', ""))
@@ -488,6 +575,7 @@ internal fun TaskCenter(
     onBack: () -> Unit = {},
     initialDraft: String = "",
     onDraftConsumed: () -> Unit = {},
+    workbench: @Composable () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -497,6 +585,7 @@ internal fun TaskCenter(
     val registration by MeanTime.registration.collectAsState()
     val editor = rememberCollectionDraft("task:${paper.id}:$focusId") { TaskDraft(paper, focusId) }
     var detail by editor::detail
+    var page by editor::page
     var runId by editor::runId
     var editId by editor::editId
     var editing by editor::editing
@@ -511,6 +600,7 @@ internal fun TaskCenter(
     var enabled by remember { mutableStateOf(MeanNotice.available(context)) }
     val overview = rememberLazyListState()
     val focusList = rememberLazyListState()
+    val pageList = rememberLazyListState()
     val list = if (detail == null) overview else focusList
     val colors = Ink.current
     var today by remember { mutableStateOf(LocalDate.now()) }
@@ -537,6 +627,7 @@ internal fun TaskCenter(
                 linked = paper
             }
             detail != null -> { detail = null; runId = null; message = "" }
+            page != null -> { page = null; message = "" }
             else -> onBack()
         }
     }
@@ -605,7 +696,11 @@ internal fun TaskCenter(
             } catch (_: Exception) {
                 "无法更新任务，请检查系统权限和可用空间。"
             } finally { changing = false }
-            if (detail == null) overview.scrollToItem(0) else focusList.scrollToItem(0)
+            when {
+                detail != null -> focusList.scrollToItem(0)
+                page != null -> pageList.scrollToItem(0)
+                else -> overview.scrollToItem(0)
+            }
         }
     }
     fun refresh() = action {
@@ -630,48 +725,92 @@ internal fun TaskCenter(
     LaunchedEffect(detail, runId) { if (detail != null) focusList.scrollToItem(0) }
     val selected = entries.firstOrNull { it.id == detail }
     val groups = remember(entries, today, zone) { taskGroups(entries, today, zone) }
+    val subpage = page
+    fun visit(target: TaskPage) {
+        pageList.requestScrollToItem(0)
+        page = target
+        message = ""
+    }
+    if (detail == null && subpage != null && !editing) {
+        val history = remember(entries, subpage) {
+            if (subpage != TaskPage.RUNS) emptyList() else entries.flatMap { task -> task.history.map { task to it } }
+                .sortedByDescending { it.second.started }
+        }
+        CollectionPage(subpage.title, ::back, modifier, pageList) {
+            if (message.isNotBlank()) item(key = "message") { CollectionStatus(message) }
+            when (subpage) {
+                TaskPage.PERMISSIONS -> item(key = "permission") {
+                    ReminderSettings(enabled, registration, ::refresh, showAll = true)
+                    Line("拒绝通知不影响写作。已保存的约定和执行记录仍可在这里查看。", true)
+                }
+                TaskPage.NOTICE -> item(key = "preview") {
+                    val example = entries.filter { it.due != null }.minByOrNull { it.at() } ?: entries.firstOrNull { !it.aborted }
+                    NoticeExample(example) { detail = it.id; runId = null }
+                }
+                TaskPage.RUNS -> {
+                    if (history.isEmpty()) item { CollectionEmpty("还没有执行记录", "到期后可查看执行结果和通知状态。", "返回约定", ::back) }
+                    items(history, key = { (task, run) -> "${task.id}-${run.id}" }, contentType = { "receipt" }) { (task, run) ->
+                        val status = when {
+                            run.running -> "运行中"
+                            run.failed -> "执行失败"
+                            run.dismissed -> "已处理"
+                            run.posted -> "已向系统提交通知"
+                            run.saved -> "结果已保存，未提交通知"
+                            else -> run.message.take(60)
+                        }
+                        LeafMenu(task.words.ifBlank { task.original }, "line", "${task.timing.display(run.due)}\n$status") {
+                            runId = run.id
+                            detail = task.id
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
     TaskSheet(editing, saving, issue, draft, editId, linked, paper, library,
         onChange = { if (draft.text != it.text) issue = ""; draft = it }, onLink = { linked = it }, onClose = ::back, onSave = ::save)
-    CollectionPage(if (detail == null) "任务" else "任务详情", ::back, modifier = modifier,
-        listState = list, compactTitle = detail != null,
-        actions = { if (!failed && detail == null && entries.isNotEmpty()) CollectionIcon(MiuixIcons.Symbol.Add, "新建任务") { edit(null) } }) {
+    CollectionPage(if (detail == null) "约定" else "约定详情", ::back, modifier = modifier,
+        listState = list, root = detail == null,
+        actions = { if (!failed && detail == null) CollectionAdd("新建") { edit(null) } }) {
         item(key = "time-top", contentType = "status") {
             if (message.isNotEmpty()) CollectionStatus(message)
             when {
-                failed -> CollectionEmpty("暂时无法读取任务", "请重新检查已保存的任务。", "重试", ::refresh)
-                loading && (detail != null && selected == null || entries.isEmpty()) -> CollectionStatus("正在读取任务…")
-                detail != null && selected == null -> CollectionEmpty("未找到这项任务", "这项任务可能已被删除。", "返回任务", ::back)
-                detail == null && entries.isEmpty() -> CollectionEmpty("还没有任务", "", "新建任务") { edit(null) }
+                failed -> CollectionEmpty("暂时无法读取约定", "请重新检查已保存的约定。", "重试", ::refresh)
+                loading && (detail != null && selected == null || entries.isEmpty()) -> CollectionStatus("正在读取约定…")
+                detail != null && selected == null -> CollectionEmpty("未找到这份约定", "这份约定可能已被删除。", "返回约定", ::back)
+                detail == null && entries.isEmpty() -> CollectionStatus("还没有约定。")
             }
         }
         if (detail == null && !failed) groups.forEach { (group, rows) ->
-            item(key = "group-$group", contentType = "heading") {
-                CollectionHeading(if (group == "今天") "今天  ${today.format(dayFormat)}" else group)
-            }
+            if (rows.first().priority() != 1) item(key = "group-$group", contentType = "heading") { CollectionHeading(group) }
             itemsIndexed(rows, key = { _, task -> task.id }, contentType = { _, _ -> "task" }) { index, task ->
-                PreferenceGroupItem(index == 0, index == rows.lastIndex) {
-                    TaskRow(task, titles[task.paperId].orEmpty(), today, zone) { detail = task.id; runId = null; message = "" }
-                }
+                if (index != 0 || task.id != groups.values.first().first().id) Spacer(Modifier.fillMaxWidth().height(1.dp).background(colors.stroke))
+                TaskRow(task, titles[task.paperId].orEmpty(), today, zone) { detail = task.id; runId = null; message = "" }
             }
         }
         if (selected != null && !failed) item(key = "detail-${selected.id}", contentType = "detail") {
             val task = selected
             var deleting by remember(task.id) { mutableStateOf(false) }
             var cancelling by remember(task.id) { mutableStateOf(false) }
-            TaskGroup {
-                    Text(task.original, fontSize = 19.sp, fontWeight = FontWeight.Medium, color = colors.ink)
-                    Line(listOf(if (task.agent) "研究" else "本地", task.status(),
-                        if (task.timing.repeated) "重复" else "单次").joinToString(" · "), true)
-                    titles[task.paperId]?.takeIf { it.isNotBlank() }?.let { Line("关联文稿 · $it", true) }
-                    FlowRow {
-                        if (!task.aborted) {
-                            if ((!task.agent || task.approved) && !task.done) {
-                                Action(if (task.paused) "恢复" else "暂停") { action { MeanTime.pause(context, task.id, !task.paused) } }
-                            }
-                            Action("改期") { edit(task) }
-                        }
-                        Action("打开最新稿") { onOpenPaper(task.paperId) }
+            Text(task.original, style = TextStyle(fontSize = 19.sp, lineHeight = 29.sp, fontFamily = PageFont, fontWeight = FontWeight.Bold), color = colors.ink)
+            Line(listOf(if (task.agent) "研究" else "本地", task.status(),
+                if (task.timing.repeated) "重复" else "单次").joinToString(" · "), true)
+            var snapshot by remember(task.id) { mutableStateOf<String?>(null) }
+            LaunchedEffect(task.id) {
+                snapshot = if (initial == null) runCatching { MeanTime.readSnapshot(context, task) }.getOrNull()
+                    else paper.takeIf { it.id == task.paperId && it.revision == task.revision }?.text
+            }
+            snapshot?.let { PaperExcerpt(it.take(130).trimEnd { char -> char.isHighSurrogate() }.ifBlank { "新纸" }) }
+            Line("订约时版本 ${task.revision}", true)
+            LeafGroup {
+                LeafMenu("打开关联文稿", detail = titles[task.paperId].orEmpty()) { onOpenPaper(task.paperId) }
+                if (!task.aborted) {
+                    LeafMenu("修改约定") { edit(task) }
+                    if ((!task.agent || task.approved) && !task.done) {
+                        LeafMenu(if (task.paused) "恢复" else "暂停") { action { MeanTime.pause(context, task.id, !task.paused) } }
                     }
+                }
             }
             if (task.due != null || task.running) ReminderSettings(enabled, registration, ::refresh)
             if (task.agent && (!task.aborted || task.approved)) {
@@ -744,36 +883,36 @@ internal fun TaskCenter(
                         (!task.agent || record.references.any { it.frozen })) }
                     Action(if (showSnapshot) "收起快照" else "订约时的原文 · 版本 ${task.revision}") { showSnapshot = !showSnapshot }
                     if (showSnapshot) {
-                        var source by remember(task.id) { mutableStateOf("正在读取…") }
-                        LaunchedEffect(task.id) {
-                            source = runCatching { MeanTime.readSnapshot(context, task) }.getOrNull()?.ifBlank { "当时是空白页。" } ?: "快照不可用。"
-                        }
-                        PagedText(source)
+                        PagedText(snapshot?.ifBlank { "当时是空白页。" } ?: "快照不可用。")
                     }
             }
             LibraryRow {
-                if (!task.done && !task.aborted) Action("取消任务") { cancelling = true }
-                Action("删除任务") { deleting = true }
+                if (!task.done && !task.aborted) Action("取消约定") { cancelling = true }
+                Action("删除约定") { deleting = true }
             }
-            if (cancelling) CollectionConfirm("取消这项任务？", "停止后续提醒和研究，撤销授权。已保存的记录和快照仍可查看。",
-                "确认取消任务", { cancelling = false }) {
+            if (cancelling) CollectionConfirm("取消这份约定？", "停止后续提醒和研究，撤销授权。已保存的记录和快照仍可查看。",
+                "确认取消约定", { cancelling = false }) {
                 cancelling = false
                 action { MeanTime.cancel(context, task.id) }
             }
-            if (deleting) CollectionConfirm("删除任务？", "将删除这项任务、执行记录和快照，原文稿会保留。",
+            if (deleting) CollectionConfirm("删除约定？", "将删除这份约定、执行记录和快照，原文稿会保留。",
                 "确认删除", { deleting = false }) {
                 deleting = false
                 action {
                     MeanTime.remove(context, task.id)
                     detail = null
                     if (editId == task.id) { editId = null; draft = TextFieldValue() }
-                    "已删除任务和快照。"
+                    "已删除约定和快照。"
                 }
             }
         }
-        if (detail == null && entries.isNotEmpty() && !failed) item(key = "time-sync", contentType = "settings") {
-            if (entries.any { it.due != null || it.running }) ReminderSettings(enabled, registration, ::refresh)
-            else LibraryRow { Action("重新检查任务安排", ::refresh) }
+        if (detail == null) item(key = "time-sync", contentType = "settings") {
+            LeafGroup {
+                LeafMenu("通知预览", "task", "查看锁屏和到期状态") { visit(TaskPage.NOTICE) }
+                LeafMenu("执行记录", "line") { visit(TaskPage.RUNS) }
+                workbench()
+            }
+            LeafMenu("系统权限", "shield", if (enabled) "通知已开启" else "通知未授权，仍可查看执行记录。") { visit(TaskPage.PERMISSIONS) }
         }
     }
 }

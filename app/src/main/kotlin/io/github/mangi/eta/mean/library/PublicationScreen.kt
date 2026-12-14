@@ -24,8 +24,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.mean.shell.Ink
-import io.github.mangi.eta.mean.shell.PaperChoice
-import io.github.mangi.eta.ui.components.PreferenceGroupItem
+import io.github.mangi.eta.mean.shell.LeafButton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -140,7 +139,7 @@ internal fun PublicationScreen(initial: Publication, modifier: Modifier, onBack:
         }
     }
     BackHandler { back() }
-    CollectionPage(title = "导出", modifier = modifier, onBack = ::back,
+    CollectionPage(title = if (papers.size > 1) "排序与导出" else "导出文稿", modifier = modifier, onBack = ::back,
         actions = {
             if (active != null) LibraryAction("取消") { active?.cancel() }
             else if (!pendingSave) LibraryAction("保存", true, ::save)
@@ -149,15 +148,20 @@ internal fun PublicationScreen(initial: Publication, modifier: Modifier, onBack:
             if (status.isNotBlank()) CollectionStatus(status)
             if (pendingSave) CollectionStatus("等待选择保存位置…")
             if (active == null && !pendingSave) {
+                if (answered) CollectionSegment(listOf("纯正文", "含回答"), if (answers) 1 else 0) {
+                    answers = it == 1
+                    status = ""
+                }
+                if (answers) LibraryNote("篇末附上未采纳的完整回答，排除候选、过期和中断的回答。不附带提问和来源地址。")
                 CollectionHeading("文件格式")
-                PreferenceGroupItem(true, true) {
-                    LibraryRow {
-                        PublicationFormat.entries.forEach { option ->
-                            PaperChoice(option.label, option == format) { format = option; status = "" }
-                        }
-                    }
+                CollectionRail(PublicationFormat.entries.map { it.label }, format.ordinal) {
+                    format = PublicationFormat.entries[it]
+                    status = ""
+                }
+                CollectionPanel(true, true) {
                     LibraryNote(when (format) {
                         PublicationFormat.MARKDOWN -> "保留 Markdown 原文，多篇之间添加分隔线。"
+                        PublicationFormat.TEXT -> "以 UTF-8 保存原文，多篇之间空一行。"
                         PublicationFormat.HTML -> "离线网页，支持深浅色和浏览器打印。"
                         PublicationFormat.WORD -> "可在 Word 中编辑，保留标题层级、引用和列表。"
                         PublicationFormat.EPUB -> "带目录的电子书，可在阅读器中调整字体和字号。"
@@ -165,14 +169,11 @@ internal fun PublicationScreen(initial: Publication, modifier: Modifier, onBack:
                     })
                 }
                 CollectionHeading("导出内容")
-                PreferenceGroupItem(true, true) {
+                CollectionPanel(true, true) {
                     if (papers.size > 1) SwitchPreference(title = "分篇导出",
                         summary = "每篇按当前顺序编号。分享超过 32 个文件时打包成 ZIP。", checked = draft.split,
                         onCheckedChange = { draft.split = it; status = "" })
                     if (!separate) LibraryField(if (papers.size == 1) "标题与文件名" else "文集名称", title) { title = it.clipped(96); status = "" }
-                    if (answered) SwitchPreference(title = "附上回答", checked = answers,
-                        summary = if (answers) "篇末附上未采纳的完整回答，排除候选、过期和中断的回答。" else "只导出正文",
-                        onCheckedChange = { answers = it; status = "" })
                     if (papers.size == 1) {
                         val first = papers.first()
                         if (first.book.isNotBlank() || first.chapter > 0) LibraryNote(listOfNotNull(
@@ -182,7 +183,7 @@ internal fun PublicationScreen(initial: Publication, modifier: Modifier, onBack:
                     LibraryNote("${papers.size} 篇，正文 $characters 字。导出的文件未加密。" +
                         if (privateCount > 0) "其中包含 $privateCount 篇独写文稿。" else "")
                 }
-                PreferenceGroupItem(true, true) {
+                CollectionPanel(true, true) {
                     CollectionLink(if (preview) "收起预览" else "排版预览", "查看${format.label}的开头节选") { preview = !preview }
                     if (preview) {
                         if (papers.size > 1) {
@@ -195,8 +196,8 @@ internal fun PublicationScreen(initial: Publication, modifier: Modifier, onBack:
                         val sample = remember(edition, index) {
                             Publication(listOf(papers[index]), edition.sectionTitle(papers[index]), answers)
                         }
-                        if (format == PublicationFormat.MARKDOWN) {
-                            LibraryNote(sample.markdownSample())
+                        if (format == PublicationFormat.MARKDOWN || format == PublicationFormat.TEXT) {
+                            LibraryNote(sample.markdownSample(plain = format == PublicationFormat.TEXT))
                         } else {
                             LibraryNote("按导出内容预览，分页与字形以阅读器或图片为准。")
                             PublicationPreview(sample)
@@ -208,7 +209,7 @@ internal fun PublicationScreen(initial: Publication, modifier: Modifier, onBack:
                 }
                 if (papers.size > 1) {
                     CollectionHeading("文稿顺序")
-                    PreferenceGroupItem(true, false) {
+                    CollectionPanel(true, false) {
                         LibraryRow {
                             LibraryAction("按选择") { papers = initial.papers; status = "" }
                             LibraryAction("按章号") { papers = papers.sortedBy { it.chapter }; status = "" }
@@ -221,7 +222,7 @@ internal fun PublicationScreen(initial: Publication, modifier: Modifier, onBack:
         }
         if (active == null && !pendingSave && papers.size > 1) itemsIndexed(papers, key = { _, paper -> paper.id },
             contentType = { _, _ -> "order" }) { index, paper ->
-            PreferenceGroupItem(false, index == papers.lastIndex) {
+            CollectionPanel(false, index == papers.lastIndex) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
                         Text("${index + 1}   ${paper.printTitle()}", maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 16.sp)
                         val info = listOfNotNull(paper.book.takeIf { it.isNotBlank() },
@@ -236,11 +237,15 @@ internal fun PublicationScreen(initial: Publication, modifier: Modifier, onBack:
                         }
                     }
                     Row(Modifier.align(Alignment.End)) {
+                        if (index > 1) LibraryAction("移到最前") { move(-index) }
                         if (index > 0) LibraryAction("上移") { move(-1) }
                         if (index < papers.lastIndex) LibraryAction("下移") { move(1) }
                     }
                 }
             }
+        }
+        if (active == null && !pendingSave) item(key = "publish") {
+            LeafButton("导出文稿", Modifier.fillMaxWidth().padding(top = 12.dp), click = ::save)
         }
     }
 }

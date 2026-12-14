@@ -9,7 +9,7 @@ import java.time.ZoneId
 import kotlin.math.ln
 
 internal enum class Source(val label: String) {
-    ALL("全部"), AUTHOR("我的文字"), AI("伙伴"), FILE("附件"), TASK("任务"),
+    ALL("全部"), AUTHOR("我的文字"), AI("AI 回答"), FILE("附件"), TASK("任务"),
 }
 
 internal data class LibraryFilter(
@@ -21,6 +21,7 @@ internal data class LibraryFilter(
     val favorite: Boolean = false,
     val book: String? = null,
     val tag: String? = null,
+    val inBook: Boolean = false,
 )
 
 internal fun Paper.localDay(zone: ZoneId = ZoneId.systemDefault()): LocalDate =
@@ -82,7 +83,7 @@ internal fun findPapers(
         (!filter.favorite || p.favorite || p.replies.any { it.favorite }) &&
             (filter.month == null || YearMonth.from(p.localDay()) == filter.month) &&
             (filter.day == null || p.localDay() == filter.day) &&
-            (filter.book == null || p.book == filter.book) &&
+            (!filter.inBook || p.book.isNotBlank()) && (filter.book == null || p.book == filter.book) &&
             (filter.tag == null || filter.tag in p.tags)
     }.map { p ->
         p to if (filter.source == Source.ALL && query.isEmpty()) p.text else p.haystack(filter.source, extras[p.id].orEmpty())
@@ -185,7 +186,7 @@ internal fun sameContinuity(current: Paper, corpus: List<Paper>): List<Paper> {
 private val knowledgeTag = Regex("^知情[：:](.+)")
 private val speakerHint = Regex("(?:以|扮演|模仿|代入|作为|站在|让|用)([^，。？\\s]{1,20}?)(?:的)?(?:视角|口吻|立场|身份|角度|语气|第一人称|回答|说话|对白|台词)")
 
-private fun Paper.audiences(): Set<String> = tags.mapNotNull { knowledgeTag.matchEntire(it)?.groupValues?.get(1) }
+internal fun Paper.audiences(): Set<String> = tags.mapNotNull { knowledgeTag.matchEntire(it)?.groupValues?.get(1) }
     .flatMap { it.split('、', '/', '|', '；', ';', ' ') }.filter { it.isNotBlank() }.toSet()
 
 internal fun writingContext(paper: Paper, all: List<Paper>, limit: Int, query: String = ""): String {

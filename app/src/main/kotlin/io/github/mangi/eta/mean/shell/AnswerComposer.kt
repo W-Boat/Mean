@@ -8,14 +8,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -26,7 +24,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -36,7 +33,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
@@ -46,10 +42,12 @@ import io.github.mangi.eta.mean.Paper
 import io.github.mangi.eta.mean.Reply
 import io.github.mangi.eta.mean.engine.Lane
 import io.github.mangi.eta.mean.engine.LocalModelPanelData
+import io.github.mangi.eta.mean.mind.MindIntent
+import io.github.mangi.eta.mean.mind.gestures
+import io.github.mangi.eta.mean.mind.wakeIntent
 import kotlinx.coroutines.CancellationException
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Add
 import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
 import top.yukonga.miuix.kmp.icon.symbol.Close1
 import top.yukonga.miuix.kmp.icon.symbol.Scan
@@ -86,13 +84,16 @@ internal fun AnswerComposer(
     val focus = remember(paperId) { FocusRequester() }
     var focused by remember(paperId) { mutableStateOf(false) }
     val text = draft.value
+    val mode = desk.answerDraftMode
     val waiting = reply?.streaming == true && selected == null
     val target = questionTarget(selected, reply, options.contextHistory && !desk.paper.privateEdits && !options.quiet && !offline)
     val parent = desk.questionParent ?: target
     val mismatch = if (selected != null) parent != selected.id else parent.isNotEmpty() && parent != target
     val follow = !mismatch && selected == null && parent.isNotEmpty()
     var editing by remember(paperId, selected?.id) { mutableStateOf(TextFieldValue()) }
-    val value = if (editing.text == text) editing else TextFieldValue(text, TextRange(text.length))
+    val value = if (editing.text == text) editing else TextFieldValue(text, mode.selection?.let {
+        TextRange(it.first.coerceIn(0, text.length), it.last.coerceIn(0, text.length))
+    } ?: TextRange(text.length))
     val canSend = value.composition == null && !mismatch && text.isNotBlank() && !waiting &&
         (selected == null || selected.matchesOriginal(desk.paper) && selected.question.isNotBlank())
     val hint = when {
@@ -101,7 +102,8 @@ internal fun AnswerComposer(
         offline -> "离线，可设提醒"
         waiting -> "先写下追问…"
         follow -> "继续追问…"
-        else -> "写给伙伴…"
+        mode.purpose != "讨论" -> "想怎么${mode.purpose}？"
+        else -> "想和我说什么？"
     }
     LaunchedEffect(paperId, desk.focusChat, desk.pane, selected?.id) {
         if (desk.focusChat && desk.pane == 1) {
@@ -124,14 +126,37 @@ internal fun AnswerComposer(
             return
         }
         if (!canSend || (selected == null && desk.active?.streaming == true)) return
+        val requestHint = mode.instruction().takeUnless { mode.style == "短答" && mode.purpose == "讨论" }.orEmpty()
         val requestId = if (selected != null) {
-            desk.ask(selected.question, base = current.copy(selection = selected.end), action = message,
+            desk.ask(selected.question, base = current.copy(selection = selected.end),
+                action = listOf(message, requestHint).filter(String::isNotBlank).joinToString("\n"),
                 start = selected.start, end = selected.end)
         } else {
-            if (!follow && desk.questionParent == "" && reply != null) {
-                desk.updateQuestionOptions(options.copy(contextHistory = false))
+            val purpose = when (mode.purpose) {
+                "执行" -> MindIntent.EXECUTE
+                "查证" -> MindIntent.RESEARCH
+                "续写" -> MindIntent.CONTINUE
+                "反驳" -> MindIntent.CHALLENGE
+                "仿写" -> MindIntent.MIRROR
+                else -> null
             }
-            desk.ask(message, action = if (follow) CONTINUE_DISCUSSION else "",
+            // The author may have rebound a shorthand. Never turn another purpose into an execution request.
+            val symbol = if (follow || purpose == null) "@" else gestures.keys.firstOrNull {
+                desk.mind.state.value.wakeIntent(it) == purpose
+            } ?: "@"
+            if (!follow && purpose == MindIntent.EXECUTE && symbol == "@") {
+                desk.notice("请先为执行用途设置一个唤醒符号。")
+                return
+            }
+            if (!follow && desk.questionParent == "") desk.updateQuestionOptions(options.copy(contextHistory = false))
+            val direct = !follow && symbol != "@" && (purpose == MindIntent.EXECUTE || purpose == MindIntent.RESEARCH)
+            val action = when {
+                direct -> ""
+                follow && requestHint.isEmpty() -> CONTINUE_DISCUSSION
+                follow -> "$CONTINUE_DISCUSSION$requestHint"
+                else -> requestHint
+            }
+            desk.ask(message, symbol = symbol, action = action, deep = mode.purpose == "查证",
                 parentId = parent.takeIf { follow }, submitted = !follow)
         }
         if (requestId == null || desk.page == Page.TASKS) return
@@ -144,6 +169,7 @@ internal fun AnswerComposer(
             return
         }
         draft.value = ""
+        mode.reset()
         desk.questionParent = null
         editing = TextFieldValue()
         desk.quote = null
@@ -157,7 +183,8 @@ internal fun AnswerComposer(
         BasicTextField(value = value, onValueChange = { updated ->
             if (desk.paper.id == paperId && desk.quote == selected && desk.pane == 1 && desk.page == Page.WRITE) {
                 editing = updated
-                if (updated.text.isEmpty()) desk.questionParent = null
+                mode.selection = updated.selection.min..updated.selection.max
+                if (updated.text.isEmpty() && desk.questionParent != "") desk.questionParent = null
                 else if (desk.questionParent == null) desk.questionParent = target
                 draft.value = updated.text
             }
@@ -166,7 +193,7 @@ internal fun AnswerComposer(
                 .onFocusChanged { focused = it.isFocused }.testTag("mean_answer_input")
                 .semantics { contentDescription = when { selected != null -> "就选中的原句提问"; follow -> "追问这次回答"; else -> "写给伙伴" } },
             textStyle = TextStyle(color = colors.ink, fontSize = 16.sp, lineHeight = 24.sp),
-            singleLine = singleLine, maxLines = when { singleLine -> 1; selected != null -> 3; else -> 4 },
+            singleLine = singleLine, maxLines = if (singleLine) 1 else 3,
             keyboardOptions = KeyboardOptions(imeAction = if (singleLine) ImeAction.Send else ImeAction.Default),
             keyboardActions = KeyboardActions(onSend = { submit() }),
             cursorBrush = SolidColor(colors.accent),
@@ -177,44 +204,27 @@ internal fun AnswerComposer(
                 }
             })
     }
-    val attach: @Composable () -> Unit = {
-        Box(Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button) {
-            focusManager.clearFocus()
-            keyboard?.hide()
-            desk.show(3, .94f)
-        }, contentAlignment = Alignment.Center) {
-            Icon(painter = rememberSymbolPainter(MiuixIcons.Symbol.Add), contentDescription = "添加资料",
-                modifier = Modifier.size(21.dp), tint = colors.muted)
-        }
-    }
     val send: @Composable () -> Unit = {
-        val action = if (waiting) "停止回答" else "发送"
-        Box(Modifier.size(48.dp).clip(CircleShape).testTag("mean_answer_send")
+        val action = when { waiting -> "停止回答"; options.quiet -> "仅这一次"; else -> "发送" }
+        Box(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).clip(CircleShape).testTag("mean_answer_send")
             .semantics { contentDescription = action }
             .clickable(enabled = waiting || canSend, role = Role.Button) {
                 if (waiting && reply != null) desk.cancel(reply.id) else submit()
             }, contentAlignment = Alignment.Center) {
-            // Keep the 36 dp disc inside a 48 dp target. The arrow keeps the same axis as the paper edge.
-            Box(Modifier.size(36.dp).graphicsLayer {
+            if (options.quiet && !waiting) Label("仅这一次", Modifier.padding(horizontal = 6.dp),
+                color = if (canSend) colors.blue else colors.muted, size = 13)
+            else Box(Modifier.size(37.dp).graphicsLayer {
                 scaleX = .94f + strength * .06f
                 scaleY = scaleX
-            }.drawBehind {
-                drawCircle(colors.accent.copy(alpha = .075f + .925f * strength))
-                if (!waiting) {
-                    val stroke = 1.85.dp.toPx()
-                    val point = center.copy(y = center.y - 7.dp.toPx())
-                    val ink = if (canSend) colors.paper else colors.muted
-                    drawLine(ink, point, center.copy(y = center.y + 7.dp.toPx()), stroke, StrokeCap.Round)
-                    drawLine(ink, point, center - Offset(6.dp.toPx(), 1.dp.toPx()), stroke, StrokeCap.Round)
-                    drawLine(ink, point, center + Offset(6.dp.toPx(), -1.dp.toPx()), stroke, StrokeCap.Round)
-                }
-            }, contentAlignment = Alignment.Center) {
-                if (waiting) Box(Modifier.size(12.dp).background(colors.paper, RoundedCornerShape(3.dp)))
+                alpha = .58f + .42f * strength
+            }.background(colors.blue, CircleShape), contentAlignment = Alignment.Center) {
+                if (waiting) Box(Modifier.size(12.dp).background(colors.inverse, RoundedCornerShape(3.dp)))
+                else LeafIcon("enter", color = colors.inverse, size = 18.dp)
             }
         }
     }
     val shape = RoundedCornerShape(21.dp)
-    Column(modifier.fillMaxWidth().then(if (mismatch && selected == null) Modifier.verticalScroll(rememberScrollState()) else Modifier)) {
+    Column(modifier.fillMaxWidth()) {
         if (selected != null) SelectedPassage(desk, selected)
         if (mismatch) {
             Label("草稿原先引用的内容已变化。", size = 14, color = colors.muted)
@@ -222,15 +232,19 @@ internal fun AnswerComposer(
                 desk.questionParent = selected?.id.orEmpty()
             }
         }
-        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).background(colors.field, shape)
-            .border(1.dp, if (focused) colors.accent.copy(alpha = .62f) else colors.line, shape)
-            .padding(vertical = 2.dp), verticalAlignment = Alignment.Bottom) {
-            if (reply != null && selected == null && target.isNotEmpty() && !waiting && !mismatch) {
-                Action(if (follow) "追问" else "新问", Modifier.semantics {
-                    contentDescription = if (follow) "正在追问，点按改为新问题" else "正在新问，点按追问这次回答"
-                }, chosen = follow) { desk.questionParent = if (follow) "" else target }
-            } else attach()
+        if (mode.purpose != "讨论" || mode.style != "短答") {
+            Label("${mode.purpose} · ${mode.style}", Modifier.padding(start = 10.dp, bottom = 5.dp), size = 13, color = colors.blue)
+        }
+        Row(Modifier.fillMaxWidth().heightIn(min = 55.dp).background(colors.mist, shape)
+            .then(if (focused) Modifier.border(1.dp, colors.blue.copy(alpha = .3f), shape) else Modifier)
+            .padding(start = 14.dp, top = 3.dp, bottom = 3.dp), verticalAlignment = Alignment.CenterVertically) {
             field(Modifier.weight(1f))
+            AnswerGlyph("etc", "提问方式") {
+                mode.selection = value.selection.min..value.selection.max
+                focusManager.clearFocus()
+                keyboard?.hide()
+                desk.openQuestionIntent()
+            }
             send()
         }
         if (selected != null) ModelAndScope(desk)
@@ -258,7 +272,7 @@ private fun SelectedPassage(desk: Desk, selected: Reply) {
                 drawLine(colors.line, Offset(1.dp.toPx(), 0f), Offset(1.dp.toPx(), size.height), 2.dp.toPx())
             }.padding(start = 10.dp)) {
             Label(when { changed -> "原句有变化"; open -> "收起原句"; else -> "已选原句" }, size = 13, color = colors.muted)
-            BasicText(selected.question, Modifier.fillMaxWidth(), style = TextStyle(fontFamily = FontFamily.Serif,
+            BasicText(selected.question, Modifier.fillMaxWidth(), style = TextStyle(fontFamily = PageFont,
                 fontSize = 15.sp, lineHeight = 23.sp, color = colors.ink), maxLines = if (open) Int.MAX_VALUE else 1,
                 overflow = TextOverflow.Ellipsis)
         }

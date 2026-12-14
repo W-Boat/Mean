@@ -82,4 +82,5 @@ internal data class Reply(
     val folded: Boolean = false,
     val replyingTo: String = "",
     val quickAnswer: String = "",
+    @kotlinx.serialization.Transient val inkChoice: Int = -1,
 )

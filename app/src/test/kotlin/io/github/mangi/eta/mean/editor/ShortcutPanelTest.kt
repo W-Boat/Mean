@@ -7,6 +7,21 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ShortcutPanelTest {
+    @Test fun explicitMenuSessionCanOpenBeforeTypingAndIsBoundToOneDocument() {
+        val dock = ShortcutDock()
+        dock.open("空白稿", 0f, 700f, selection = false, fromMenu = true)
+        assertTrue(dock.openedFromMenu)
+        assertEquals(ToolPage.PAPER, dock.page)
+        dock.choose(ToolPage.TEMPLATE)
+        dock.dismiss()
+        assertFalse(dock.openedFromMenu)
+        dock.open("空白稿", 0f, 700f, selection = false)
+        assertEquals(ToolPage.TEMPLATE, dock.page)
+        assertFalse(dock.openedFromMenu)
+        dock.open("新稿", 0f, 700f, selection = false)
+        assertEquals(ToolPage.PAPER, dock.page)
+    }
+
     @Test fun toolbarRequiresActiveWritingOrAnExplicitPanelAndPreservesThePageAcrossSelection() {
         assertFalse(showShortcutStrip(false, true, true, true, false))
         assertFalse(showShortcutStrip(true, false, false, false, false))
@@ -30,11 +45,11 @@ class ShortcutPanelTest {
         dock.selectionChanged(false)
         assertEquals(ToolPage.CURSOR, dock.page)
         dock.open("另一张", 0f, 730f, false)
-        assertEquals(ToolPage.FORMAT, dock.page)
+        assertEquals(ToolPage.PAPER, dock.page)
     }
 
     @Test fun narrowDefaultGivesBackWidthButExplicitInsetsAndTabletMeasureAreRespected() {
-        assertEquals(16, paperInsetPx(320, 18f, 24f, 1f))
+        assertEquals(18, paperInsetPx(320, 18f, 24f, 1f))
         assertEquals(48, paperInsetPx(780, 36f, 24f, 2f))
         assertEquals(40, paperInsetPx(320, 30f, 40f, 1f))
         assertEquals(176, paperInsetPx(1000, 18f, 24f, 1f))
@@ -53,7 +68,10 @@ class ShortcutPanelTest {
         assertTrue(formatFaces.all { it.mark.isNotBlank() && it.tool.title.isNotBlank() })
         assertEquals(5, shortcutColumns(363f, 1f))
         assertEquals(4, shortcutColumns(320f, 1f))
-        assertEquals(4, shortcutColumns(363f, 1.3f))
+        assertEquals(3, shortcutColumns(363f, 1.3f))
+        assertEquals(4, shortcutColumns(365f, 1.3f))
+        assertEquals(9, shortcutColumns(712f, 1f))
+        assertEquals(1, shortcutColumns(48f, 2f))
         assertEquals(2, shortcutColumns(320f, 2f))
     }
 
@@ -87,7 +105,7 @@ class ShortcutPanelTest {
             assertFalse(dock.returning || dock.dragging)
             assertEquals(0f, dock.pulled, .001f)
             dock.open("second", 0f, 741f, selection = false)
-            assertEquals(ToolPage.FORMAT, dock.page)
+            assertEquals(ToolPage.PAPER, dock.page)
             assertEquals(336f, dock.extent, .001f)
             controller.dismissTools()
         }

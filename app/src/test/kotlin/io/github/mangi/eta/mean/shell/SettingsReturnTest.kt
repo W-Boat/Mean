@@ -10,6 +10,36 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SettingsReturnTest {
+    @Test fun everyPrototypeGroupKeepsItsOwnEntryAndPosition() {
+        assertEquals(listOf(
+            listOf(Setting.TYPE, Setting.KEYS, Setting.MOTION),
+            listOf(Setting.MIND, Setting.MODE, Setting.MEMOS, Setting.LEARNING),
+            listOf(Setting.MODEL, Setting.TOOLS, Setting.DESKTOP),
+            listOf(Setting.BACKUP, Setting.ADVANCED, Setting.GESTURES, Setting.EXAMPLES),
+        ), settingGroups.map { group -> group.map { it.first } })
+    }
+
+    @Test fun everyCompanionLinkReturnsToItsActualParentAfterRecreation() {
+        val paths = listOf(
+            listOf(Setting.MIND, Setting.PERSONA, Setting.DESCRIPTION),
+            listOf(Setting.MIND, Setting.PERSONA, Setting.REVIEW),
+            listOf(Setting.MIND, Setting.PERSONA, Setting.MIND_BACKUP),
+            listOf(Setting.MIND, Setting.SIGNALS, Setting.WHY),
+            listOf(Setting.MIND, Setting.MODE, Setting.TOOLS),
+            listOf(Setting.MEMOS, Setting.LEARNING, Setting.LEARNED),
+            listOf(Setting.LEARNING, Setting.MEMOS, Setting.FEEDBACK),
+            listOf(Setting.ADVANCED, Setting.VOICE),
+            listOf(Setting.KEYS, Setting.SHORTCUTS, Setting.TEMPLATE),
+        )
+        for (path in paths) {
+            val direct = SettingsRoute(path)
+            val restored = SettingsRoute.restore(direct.saved())
+            assertEquals(path.dropLast(1), restored.back()?.path)
+            assertEquals(path, restored.visit(path.last()).path)
+            assertNull(SettingsRoute(listOf(path.first())).back())
+        }
+    }
+
     @Test fun nestedReturnRestoresSearchBeforeDismissingIt() {
         val result = SettingsRoute(search = "快捷栏")
         val keyboard = result.visit(Setting.KEYS)
@@ -59,7 +89,8 @@ class SettingsReturnTest {
         assertEquals(8, paperSamples.map(::paperName).distinct().size)
         assertEquals("纯黑", paperName(4))
         assertEquals("跟随系统", paperName(0))
-        assertEquals("纸白", paperName(-1))
+        assertEquals("白纸", paperName(-1))
+        assertEquals(listOf("白纸", "雾白", "墨黑", "纯黑", "茶夜", "青灰"), paperSamples.take(6).map(::paperName))
         assertEquals("", appliedDeparture("unknown"))
         for (effect in Departure.entries) {
             assertEquals(if (effect == Departure.DISSOLVE) effect.name else "", appliedDeparture(effect.name))

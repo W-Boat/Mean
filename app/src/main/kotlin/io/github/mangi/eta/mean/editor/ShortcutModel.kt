@@ -25,12 +25,13 @@ internal enum class Tool(val symbol: String, val title: String, val before: Stri
     CENTER("居中", "居中", "<center>", "</center>"), COLOR("颜色", "文字颜色", "<span style=\"color:#665544\">", "</span>"),
     WIDTH("图宽", "图片宽度", "<img src=\"", "\" width=\"80%\" />"),
     GT(">", "大于号", ">"), MINUS("-", "连字符", "-"), UNDERSCORE("_", "下划字符", "_"),
-    PLUS("+", "加号", "+"), SLASH("/", "斜杠", "/"), BACKSLASH("\\", "反斜杠", "\\"), EQUAL("=", "等号", "=");
+    PLUS("+", "加号", "+"), SLASH("/", "斜杠", "/"), BACKSLASH("\\", "反斜杠", "\\"), EQUAL("=", "等号", "="),
+    ATTACHMENTS("附件", "附件"), LIBRARY("文稿", "文稿"), VOICE("语音", "语音与手写");
 
     val linePrefix get() = this == HEADING2 || this == HEADING3 || this == BULLET || this == NUMBERED || this == DONE
 
     val learnable get() = when (this) {
-        WAKE, AT, UNDO, REDO, IMAGE, LINK, CHAT, WRITE, TASKS -> false
+        WAKE, AT, UNDO, REDO, IMAGE, LINK, CHAT, WRITE, TASKS, ATTACHMENTS, LIBRARY, VOICE -> false
         else -> true
     }
 
@@ -107,7 +108,25 @@ internal data class ShortcutConfig(
     val layoutVersion: Int = 0,
     /** A bounded list of tool ids only. Never retain surrounding text, times, or paper ids. */
     val recent: List<String> = emptyList(),
+    // Keep unpinned user snippets accessible from the toolbox. Old profiles stored only pins.
+    val templates: List<Shortcut> = emptyList(),
 ) {
+    val catalog get() = (pinned.filter { it.tool == null } + templates).distinctBy { it.label }
+
+    fun pin(key: Shortcut): ShortcutConfig {
+        if (!key.valid || pinned.size >= LIMIT || pinned.any { it.symbol == key.symbol }) return this
+        if (key.tool == null && key !in templates && (catalog.size >= LIMIT || templates.any { it.label == key.label })) return this
+        return copy(pinned = pinned + key, templates = templates.filterNot { it.label == key.label })
+    }
+
+    fun unpin(index: Int): ShortcutConfig {
+        val key = pinned.getOrNull(index) ?: return this
+        val other = pinned.filterIndexed { i, _ -> i != index }
+        return copy(pinned = other, templates = if (key.tool == null) (templates + key).distinctBy { it.label } else templates)
+    }
+
+    fun resetPins() = copy(pinned = defaults, templates = catalog)
+
     fun currentLayout(): ShortcutConfig = when {
         layoutVersion > 0 -> this
         pinned == originalDefaults -> copy(layoutVersion = 1, pinned = defaults)
@@ -164,25 +183,56 @@ internal val punctuationKeys = listOf(
     Tool.CORNER, Tool.ANGLE, Tool.PAREN, Tool.BRACKET, Tool.CURLY, Tool.SPACE, Tool.AT,
 )
 
+internal val frequentKeys = listOf(Tool.IMAGE, Tool.UNDO, Tool.REDO, Tool.WAKE, Tool.ATTACHMENTS,
+    Tool.LIBRARY, Tool.VOICE, Tool.TASKS, Tool.LINK, Tool.CHAT, Tool.WRITE)
+internal val symbolKeys = punctuationKeys + listOf(Tool.GT, Tool.MINUS, Tool.UNDERSCORE, Tool.PLUS,
+    Tool.SLASH, Tool.BACKSLASH, Tool.EQUAL)
+internal val layoutKeys = listOf(Tool.HEADING, Tool.HEADING2, Tool.HEADING3, Tool.BOLD, Tool.ITALIC,
+    Tool.STRIKE, Tool.UNDERLINE, Tool.CITE, Tool.TASK, Tool.DONE, Tool.LIST, Tool.NUMBERED, Tool.BULLET,
+    Tool.RULE, Tool.INLINE_CODE, Tool.CODE, Tool.MATH, Tool.BLOCK_MATH, Tool.TABLE, Tool.FOOTNOTE, Tool.FOLD,
+    Tool.CENTER, Tool.COLOR, Tool.WIDTH, Tool.BREAK, Tool.UP, Tool.DOWN)
+
+internal val Tool.iconName: String? get() = when (this) {
+    Tool.IMAGE -> "image"
+    Tool.UNDO -> "undo"
+    Tool.REDO -> "redo"
+    Tool.WAKE -> "ask"
+    Tool.ATTACHMENTS -> "pin"
+    Tool.LIBRARY -> "book"
+    Tool.VOICE -> "voice"
+    Tool.TASKS -> "task"
+    Tool.LINK -> "layers"
+    else -> null
+}
+
+internal val Shortcut.keyLabel get() = when (tool) {
+    Tool.SPACE -> "␣"
+    Tool.CODE -> "代码块"
+    Tool.DONE -> "完成"
+    Tool.NUMBERED -> "编号"
+    Tool.RULE -> "分割线"
+    in layoutKeys -> title
+    else -> symbol
+}
+
 internal fun shortcutStrip(config: ShortcutConfig, suggested: List<Tool>, slots: Int): StripLayout {
     val pins = config.pinned.mapIndexed { index, key -> StripSlot(key, index) }
     // Keep space for at least two moving keys and the permanent panel switch on narrow phones.
     val maxFixed = (slots - 3).coerceAtLeast(0)
     val icons = setOf(Tool.IMAGE, Tool.UNDO, Tool.REDO)
-    val leading = pins.takeWhile { it.key.tool in icons }.take(minOf(2, maxFixed))
-    val rest = pins.drop(leading.size)
-    val trailing = rest.takeLastWhile { it.key.tool in icons }.takeLast(minOf(1, maxFixed - leading.size))
+    val leading = pins.take(2).filter { it.key.tool in icons }.take(maxFixed)
+    val trailing = pins.takeLast(1).filter { it.key.tool in icons && it !in leading && leading.size < maxFixed }
     val middle = buildList {
-        addAll(rest.dropLast(trailing.size))
-        val used = pins.mapNotNullTo(mutableSetOf()) { it.key.tool }
-        for (tool in suggested) if (used.add(tool)) add(StripSlot(Shortcut(tool), recommended = true))
-        for (tool in punctuationKeys) if (used.add(tool)) add(StripSlot(Shortcut(tool)))
+        addAll(pins.filterNot { it in leading || it in trailing })
+        val used = pins.mapTo(mutableSetOf()) { it.key.symbol }
+        for (tool in suggested) if (tool.learnable && used.add(tool.symbol)) add(StripSlot(Shortcut(tool), recommended = true))
+        for (tool in punctuationKeys) if (used.add(tool.symbol)) add(StripSlot(Shortcut(tool)))
     }
     return StripLayout(leading, middle, trailing)
 }
 
 internal fun shortcutColumns(widthDp: Float, fontScale: Float): Int =
-    (widthDp / (68f * fontScale.coerceAtLeast(1f))).toInt().coerceIn(1, 5)
+    ((widthDp + 7f) / (66f * fontScale.coerceAtLeast(1f) + 7f)).toInt().coerceAtLeast(1)
 
 internal fun showShortcutStrip(writing: Boolean, ime: Boolean, hardware: Boolean, selection: Boolean, panel: Boolean): Boolean =
     panel || writing && (ime || hardware || selection)

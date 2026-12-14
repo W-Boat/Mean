@@ -48,7 +48,24 @@ internal class CursorLight {
     }
 }
 
-/** The writer uses ink alone. Only the partner carries a colored halo. */
+/** The draft caret has a paper core and a one-dp ring, including in dark mode. */
+internal fun Canvas.drawPaperCaret(brush: Paint, anchor: Float, top: Float, em: Float, density: Float,
+                                   style: PaperStyle, alpha: Float) {
+    val left = anchor - density
+    val width = maxOf(3f * density, em * .117f)
+    val bottom = top + em * 1.08f
+    val radius = width * .5f
+    val edge = density * .5f
+    brush.color = style.background.opacity(alpha)
+    drawRoundRect(left, top, left + width, bottom, radius, radius, brush)
+    brush.color = style.ink.opacity(alpha)
+    brush.style = Paint.Style.STROKE
+    brush.strokeWidth = density
+    drawRoundRect(left + edge, top + edge, left + width - edge, bottom - edge, radius - edge, radius - edge, brush)
+    brush.style = Paint.Style.FILL
+}
+
+/** The answer pen can also carry a colored halo. */
 internal fun Canvas.drawBreathingCaret(paint: Paint, x: Float, top: Float, bottom: Float,
     ink: Int, radius: Float, pulse: Float, halo: Boolean, companion: Boolean = false,
     opacity: Float = 1f, haloX: Float = x) {

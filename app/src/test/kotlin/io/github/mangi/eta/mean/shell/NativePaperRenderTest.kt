@@ -221,6 +221,9 @@ class NativePaperRenderTest {
             advance(8)
             assertTrue(node("mean_shortcut_toggle").config[SemanticsActions.OnClick].action?.invoke() == true)
             advance(30)
+            capture("43-toolbox")
+            assertTrue(node("mean_tool_page_FORMAT").config[SemanticsActions.OnClick].action?.invoke() == true)
+            advance(24)
             for (key in listOf("mean_shortcut_menu", "mean_tool_BOLD", "mean_tool_page_CURSOR", "mean_tool_page_SYMBOLS")) {
                 assertTrue(key, node(key).boundsInRoot.height > 0f)
             }
@@ -239,9 +242,35 @@ class NativePaperRenderTest {
             capture("11-drawer")
             assertTrue(node("mean_menu").config[SemanticsActions.OnClick].action?.invoke() == true)
             advance(46)
-            for (item in listOf("新纸", "文稿", "任务", "设置")) {
+            assertEquals(Page.UTILITIES, desk.page)
+            for (item in listOf("书桌", "文稿", "任务", "设置", "书写工具")) {
                 assertTrue(item, node(item).boundsInRoot.height > 0f)
             }
+            assertTrue(node("新纸").config.contains(SemanticsActions.OnClick))
+            capture("44-utilities")
+            if (!narrow) {
+                for ((entry, name) in listOf("更多试写" to "45-examples", "手势" to "46-gestures", "关于 MEAN" to "47-about")) {
+                    assertTrue(node(entry).config[SemanticsActions.OnClick].action?.invoke() == true)
+                    advance(28)
+                    capture(name)
+                    if (entry == "更多试写") {
+                        assertTrue(node("同一句，三种处境").config[SemanticsActions.OnClick].action?.invoke() == true)
+                        advance(28)
+                        assertEquals(Page.TYPING, desk.page)
+                        capture("48-typing")
+                        desk.backToSource()
+                        advance(24)
+                    }
+                    assertTrue(node("mean_page_back").config[SemanticsActions.OnClick].action?.invoke() == true)
+                    advance(26)
+                    assertEquals(Page.UTILITIES, desk.page)
+                }
+            }
+            desk.backToSource()
+            advance(30)
+            assertEquals(Page.WRITE, desk.page)
+            assertEquals(.56f, desk.height, .001f)
+            assertTrue(desk.runs.isEmpty() && desk.pending == null)
             if (narrow) {
                 desk.show(2, .94f)
                 advance(60)
@@ -285,7 +314,8 @@ class NativePaperRenderTest {
                 if (lookup("正在读取模型…") == null) break
                 advance(2)
             }
-            assertTrue(node("管理模型与用量").boundsInRoot.height > 0f)
+            assertTrue(node("查找模型").boundsInRoot.height > 0f)
+            assertTrue(node("模型分工与预算").config.contains(SemanticsActions.OnClick))
             capture("14-model")
             val model = PrivateModel(id = "fixture", url = "https://example.invalid/v1", name = "纸面测试模型",
                 secret = "fixture", wire = Wire.CHAT)
@@ -293,7 +323,7 @@ class NativePaperRenderTest {
                 ModelCatalog(listOf(model.provider()), model.id), emptyList())
             advance(30)
             capture("34-model-ready")
-            assertTrue(node("管理模型与用量").config[SemanticsActions.OnClick].action?.invoke() == true)
+            assertTrue(node("模型分工与预算").config[SemanticsActions.OnClick].action?.invoke() == true)
             advance(24)
             capture("15-manage")
             activity.onBackPressedDispatcher.onBackPressed()
@@ -324,6 +354,16 @@ class NativePaperRenderTest {
             advance(48)
             capture("07-answer")
             assertEquals(text, desk.paper.text)
+            for ((route, name) in listOf("intent" to "49-intent", "answers" to "50-answers", "feedback" to "51-feedback", "log" to "52-summary")) {
+                desk.openAnswerMenu(route)
+                advance(28)
+                assertEquals(route, desk.answerRoute)
+                capture(name)
+                assertTrue(node("mean_page_back").config[SemanticsActions.OnClick].action?.invoke() == true)
+                advance(26)
+                assertEquals(Page.WRITE, desk.page)
+                assertEquals(text, desk.paper.text)
+            }
             desk.closeSheet()
             advance(60)
             assertTrue(desk.editor.target?.quotedRange == null)
@@ -341,17 +381,19 @@ class NativePaperRenderTest {
             memories.value = false
             desk.backToSource()
             desk.openPage(Page.APPEARANCE)
-            advance(12)
+            advance(28)
             capture("18-settings")
-            assertTrue(node("纸张与排版").config[SemanticsActions.OnClick].action?.invoke() == true)
-            advance(12)
+            assertTrue(node("纸面").config[SemanticsActions.OnClick].action?.invoke() == true)
+            advance(28)
             capture("19-appearance")
             activity.onBackPressedDispatcher.onBackPressed()
             advance(14)
-            for ((label, name) in listOf("键盘与手势" to "26-keys", "光标与动效" to "27-motion",
-                "隐私与联网" to "28-privacy", "电脑连接" to "29-desktop", "高级设置" to "30-advanced")) {
+            for ((label, name) in listOf("书写与输入" to "26-keys", "动效与触感" to "27-motion",
+                "隐私与联网" to "28-privacy", "连接电脑" to "29-desktop", "原生高级设置" to "30-advanced",
+                "开始与权限" to "53-mode", "长期记忆与文风" to "54-memos", "自动学习" to "55-learning",
+                "工具权限" to "56-tools", "文稿库与备份" to "57-access")) {
                 assertTrue(label, node(label).config[SemanticsActions.OnClick].action?.invoke() == true)
-                advance(22)
+                advance(28)
                 capture(name)
                 activity.onBackPressedDispatcher.onBackPressed()
                 advance(14)
@@ -411,6 +453,16 @@ class NativePaperRenderTest {
             assertNull(lookup("mean_shortcut_toggle"))
             assertNull(lookup("mean_menu"))
             capture("22-blank")
+            desk.openTools()
+            advance(38)
+            capture("58-window")
+            desk.closeSheet()
+            advance(24)
+            desk.listenOnly()
+            advance(24)
+            capture("59-listening")
+            desk.resumeListeningMode()
+            advance(16)
             desk.openPage(Page.LIBRARY)
             advance(24)
             capture("23-library")

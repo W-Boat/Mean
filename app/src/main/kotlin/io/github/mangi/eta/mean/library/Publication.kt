@@ -9,8 +9,9 @@ import java.io.Writer
 
 internal enum class PublicationFormat(val label: String, val extension: String, val mime: String) {
     MARKDOWN("Markdown", "md", "text/markdown"),
+    TEXT("TXT", "txt", "text/plain"),
     HTML("HTML", "html", "text/html"),
-    WORD("DOCX", "docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+    WORD("Word", "docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
     EPUB("EPUB", "epub", "application/epub+zip"),
     IMAGE("长图", "png", "image/png"),
 }
@@ -34,11 +35,22 @@ internal data class Publication(val papers: List<Paper>, val title: String, val 
     fun write(format: PublicationFormat, output: OutputStream) {
         when (format) {
             PublicationFormat.MARKDOWN -> writeMarkdown(output.bufferedWriter())
+            PublicationFormat.TEXT -> writeText(output.bufferedWriter())
             PublicationFormat.HTML -> writeHtml(output.bufferedWriter())
             PublicationFormat.WORD -> writeWord(output)
             PublicationFormat.EPUB -> writeEpub(output)
             PublicationFormat.IMAGE -> error("Image export requires a page destination")
         }
+    }
+
+    private fun writeText(out: Writer) {
+        papers.forEachIndexed { index, paper ->
+            checkExportActive()
+            if (index > 0) out.appendLine().appendLine()
+            out.append(paper.text)
+            if (answers) paper.appendAnswers { _, text -> out.appendLine().appendLine().appendLine("回答").append(text) }
+        }
+        out.flush()
     }
 
     private fun writeMarkdown(out: Writer) {

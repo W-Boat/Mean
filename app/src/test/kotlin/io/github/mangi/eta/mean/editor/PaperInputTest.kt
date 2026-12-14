@@ -5,9 +5,12 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.icu.text.BreakIterator
 import android.text.style.LineHeightSpan
 import android.text.style.ReplacementSpan
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View.MeasureSpec
 import android.view.inputmethod.EditorInfo
@@ -27,6 +30,18 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36], application = Application::class)
 class PaperInputTest {
+    @Test fun altKOpensToolboxOnEmptyPaperWithoutInsertingALetter() {
+        val view = editor(Paper())
+        var count = 0
+        view.openToolbox = { count++ }
+        val key = KeyEvent(10L, 10L, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_K, 0, KeyEvent.META_ALT_ON)
+        assertTrue(view.onKeyDown(KeyEvent.KEYCODE_K, key))
+        assertEquals(1, count)
+        assertEquals(0, view.length())
+        assertEquals(0, view.selectionEnd)
+        view.release()
+    }
+
     @Test fun switchingPapersRetiresOldConnectionCallbacksBeforeTheNextCompositionFrame() {
         val paper = Paper(text = "刚刚", selection = 2)
         val events = mutableListOf<EditorEdit>()
@@ -394,15 +409,41 @@ class PaperInputTest {
         surface.measure(MeasureSpec.makeMeasureSpec(1080, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(1800, MeasureSpec.EXACTLY))
         surface.layout(0, 0, 1080, 1800)
         val connection = requireNotNull(view.onCreateInputConnection(EditorInfo()))
+        val nativeCaret = view.textCursorDrawable as GradientDrawable
+        assertEquals(Color.TRANSPARENT, nativeCaret.color?.defaultColor)
         connection.setComposingText("shu", 1)
+        assertEquals(style.ink, nativeCaret.color?.defaultColor)
         val reply = Reply(anchor = 3, text = "一段文字", streaming = true)
         view.bind(paper.copy(text = "shu", selection = 3, replies = listOf(reply)), style)
         surface.draw(Canvas(Bitmap.createBitmap(1080, 1800, Bitmap.Config.ARGB_8888)))
         assertFalse(surface.getChildAt(1).isFocusable)
         assertFalse(surface.getChildAt(1).isClickable)
         connection.commitText("书", 1)
+        assertEquals(Color.TRANSPARENT, nativeCaret.color?.defaultColor)
         assertEquals("书", view.text.toString())
         assertEquals(1, view.selectionEnd)
+        view.release()
+    }
+
+    @Test fun pageTypographyUsesTheVisibleWindowInsteadOfTheSheetHeight() {
+        val paper = Paper(text = "窗前", selection = 2)
+        val view = editor(paper)
+        val style = PaperStyle(windowHeightDp = 800f, windowWidthDp = 390f, headInsetDp = 24f)
+        view.bind(paper, style)
+        val em = view.textSize
+        assertEquals(.036f, view.letterSpacing, .0001f)
+        assertEquals(em * 1.75f, view.lineSpacingExtra + view.paint.fontSpacing, .001f)
+        val halfLeading = (view.lineSpacingExtra * .5f).coerceAtLeast(0f)
+        assertEquals(view.dp(160f) + halfLeading, view.paddingTop.toFloat(), .51f)
+        val padded = view.paddingTop
+        view.adjustPadding(0, view.width, 1500)
+        assertEquals(padded, view.paddingTop)
+        view.bind(paper, style.copy(windowHeightDp = 450f))
+        assertEquals(view.dp(20f) + halfLeading, view.paddingTop.toFloat(), .51f)
+        view.bind(paper, style.copy(windowWidthDp = 730f))
+        assertEquals(em * 1.23f, view.textSize, .05f)
+        assertEquals(paper.text, view.text.toString())
+        assertEquals(2, view.selectionEnd)
         view.release()
     }
 
@@ -584,8 +625,12 @@ class PaperInputTest {
         val input = requireNotNull(view.onCreateInputConnection(EditorInfo()))
         assertTrue(input.beginBatchEdit())
         input.setComposingText("sh", 1)
+        val cursor = view.textCursorDrawable as GradientDrawable
+        assertEquals(view.style.ink, cursor.color?.defaultColor)
+        assertTrue(events.isEmpty())
         input.commitText("书", 1)
         input.endBatchEdit()
+        assertEquals(Color.TRANSPARENT, cursor.color?.defaultColor)
         assertEquals(1, events.size)
         assertEquals("书", events.single().text)
         assertFalse(events.single().composing)

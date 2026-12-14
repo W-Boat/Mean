@@ -18,6 +18,9 @@ NATIVE = """
 narrow-01-writing narrow-02-format narrow-03-cursor narrow-11-drawer narrow-12-context
 31-reading-fourth 32-library-results 33-memory-saved 34-model-ready 35-cleanup
 36-cleanup-undo 37-return 38-oled 39-landscape 40-tablet 41-large-text 42-accessible
+43-toolbox 44-utilities narrow-43-toolbox narrow-44-utilities 45-examples 46-gestures 47-about
+48-typing 49-intent 50-answers 51-feedback 52-summary 53-mode 54-memos 55-learning 56-tools
+57-access 58-window 59-listening
 """.split()
 WEB = [f"phone-{w}-{route}" for w in (320, 390)
        for route in ("home", "chat", "context", "library", "tasks", "settings", "last-line")]
