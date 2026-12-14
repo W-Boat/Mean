@@ -126,6 +126,7 @@ internal fun MoonScene(modifier: Modifier = Modifier, onClick: () -> Unit) {
         infiniteRepeatable(tween(10_000), RepeatMode.Reverse), label = "月亮微移") else null
     BoxWithConstraints(modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
         .background(Color(0xFF102C79))
+        .testTag(if (background == null) "mean_window_loading" else "mean_window_ready")
         .clickable(role = Role.Button, onClickLabel = "从第一句试写", onClick = onClick)) {
         val small = maxWidth < 285.dp
         val wide = maxWidth >= 390.dp

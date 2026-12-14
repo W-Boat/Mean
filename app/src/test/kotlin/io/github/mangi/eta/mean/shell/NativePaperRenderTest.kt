@@ -178,12 +178,31 @@ class NativePaperRenderTest {
             }
             fun node(label: String) = requireNotNull(lookup(label)) { "未找到 $label" }
             fun capture(name: String) {
+                if (name == "45-examples" || name == "58-window") {
+                    // The full-size artwork is decoded off the main thread, outside the Compose clock.
+                    val until = System.nanoTime() + 10_000_000_000L
+                    while (lookup("mean_window_ready") == null && System.nanoTime() < until) advance(2)
+                    assertTrue(node("mean_window_ready").boundsInRoot.height > 0f)
+                    advance(2)
+                }
                 val prefix = if (narrow) "narrow-" else ""
                 val path = File("build/reports/mean-paper", "$prefix$name.png")
                 path.parentFile!!.mkdirs()
                 val image = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
                 view.draw(Canvas(image))
                 path.outputStream().use { assertTrue(image.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+                if (name == "22-blank") {
+                    // No title, toolbar or handle is in this area. Check for both edges and a paper core.
+                    val strokes = (image.height / 8 until image.height / 3).count { y ->
+                        (2 until image.width / 3 - 4).any { x ->
+                            android.graphics.Color.green(image.getPixel(x, y)) < 180 &&
+                                android.graphics.Color.green(image.getPixel(x + 2, y)) > 220 &&
+                                android.graphics.Color.green(image.getPixel(x + 4, y)) < 180
+                        }
+                    }
+                    val input = desk.editor.target
+                    assertTrue("新纸应有空心光标，焦点 ${input?.isFocused}，窗体 ${input?.hasWindowFocus()}，选区 ${input?.selectionStart}，滚动 ${input?.scrollY}，顶距 ${input?.paddingTop}，笔画 $strokes", strokes >= 18)
+                }
                 if (name == "27-motion") {
                     val bounds = node("mean_motion_preview").boundsInRoot
                     val left = bounds.left.toInt() + 8

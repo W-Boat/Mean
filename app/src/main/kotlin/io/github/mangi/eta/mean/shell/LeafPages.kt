@@ -46,6 +46,7 @@ internal fun Desk.tryWriting(text: String, title: String = "给月亮留扇窗",
         switch(Paper(text = text, selection = text.length, revision = 1, title = title, privateEdits = options.quiet))
         previous = last
         changed()
+        if (solo == false) observePause(rehearsal = true)
         if (read) openReader()
         else if (ask.isNotBlank()) { questionDraft.value = ask; focusChat = true; show() }
     }
@@ -157,7 +158,7 @@ private fun UtilityPage(desk: Desk, route: Page) {
                         LeafMenu("在引号里", detail = "小说对白不主动靠近。") { desk.tryWriting("她问：“$QUESTION”", "在引号里", solo = false) }
                         LeafMenu("独处试写", detail = "不开检测，不生成学习记录。") { desk.tryWriting(QUESTION, "独处试写", solo = true) }
                     }
-                    Label("这些试写会切换独处状态。独立问句与对白沿用你的陪伴和联网设置。", size = 14, color = colors.muted)
+                    Label("这些试写会切换独处状态。停笔后按陪伴设置在本机判断。点按出现的蓝色光标可查看问题，确认后才发送。", size = 14, color = colors.muted)
                 }
                 Page.ABOUT -> {
                     Label("MEAN", size = 26, strong = true)

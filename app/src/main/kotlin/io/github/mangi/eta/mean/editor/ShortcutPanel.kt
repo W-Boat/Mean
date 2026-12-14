@@ -151,7 +151,7 @@ private val gridShape = RoundedCornerShape(14.dp)
 
 @Composable
 private fun KeyText(label: String, color: Color, strong: Boolean = false) {
-    BasicText(label, Modifier.padding(horizontal = 4.dp, vertical = 4.dp), style = TextStyle(fontSize = 15.sp,
+    BasicText(label, Modifier.padding(horizontal = 2.dp, vertical = 4.dp), style = TextStyle(fontSize = if (label.length >= 4) 14.sp else 15.sp,
         color = color, lineHeight = 22.sp, textAlign = TextAlign.Center,
         fontWeight = if (strong) FontWeight.SemiBold else FontWeight.Normal))
 }

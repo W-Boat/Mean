@@ -54,7 +54,7 @@ internal data class PaperOptions(
     val dragKeyboard: Boolean = true,
     val departure: String = "",
     val autoBook: Boolean = false,
-    val fixedColor: Boolean = false,
+    val fixedColor: Boolean = true,
     val contextBook: Boolean = true,
     val contextHistory: Boolean = true,
     val contextLocal: Boolean = true,
@@ -208,7 +208,9 @@ internal class Desk @JvmOverloads constructor(val app: Application, val mind: Me
         }
         editor.hideKeyboard()
         if (page == Page.WRITE || destination == Page.WRITE) parents.clear()
-        if (destination != Page.WRITE) parents.addLast(page)
+        if (destination in parents) {
+            while (parents.isNotEmpty() && parents.removeLast() != destination) Unit
+        } else if (destination != Page.WRITE) parents.addLast(page)
         page = destination
     }
 
@@ -396,12 +398,16 @@ internal class Desk @JvmOverloads constructor(val app: Application, val mind: Me
         debounce?.cancel()
         bookJob?.cancel()
         toolsHome = false
+        visitedEdge = true
         if (height == 0f || which == PaperCard.ANSWER.code && focusChat) mobileRoute = "chat"
         if (height == 0f && which == PaperCard.ANSWER.code && quote == null) classicPanel = false
         pane = which
         height = fraction.coerceIn(0f, .94f)
         sheetCommand++
     }
+
+    var visitedEdge = false
+        private set
 
     fun openTools() {
         show(PaperCard.ANSWER.code, .56f)
@@ -643,6 +649,12 @@ internal class Desk @JvmOverloads constructor(val app: Application, val mind: Me
         }
         if (options.quiet || e.before > 0 && e.count == 0) return
         if (canLearn) mind.observeTyping(paper.id)
+        observePause()
+    }
+
+    /** Samples share the paragraph and dialogue checks but can only offer a local cue. */
+    fun observePause(rehearsal: Boolean = false) {
+        if (options.quiet || composing) return
         val captured = paper
         if (listening) {
             debounce = viewModelScope.launch {
@@ -665,7 +677,12 @@ internal class Desk @JvmOverloads constructor(val app: Application, val mind: Me
                 last = ms
                 if (!foreground || composing || page != Page.WRITE || options.quiet || options.hide || height > 0f || captured.id != paper.id ||
                     captured.selection != paper.selection || captured.revision != paper.revision || runs.isNotEmpty()) return@launch
-                val decision = mind.decide(captured, pauseMs = ms, hasFiles = withAttachments)
+                val decision = mind.decide(captured, pauseMs = ms, hasFiles = withAttachments, learnTiming = !rehearsal)
+                if (rehearsal && decision.action != MindAction.SILENT) {
+                    transient = Reply(id = "trial-${captured.id}", anchor = captured.selection, waiting = true,
+                        reason = "试写停笔，点按打开问题，确认后才发送。")
+                    return@launch
+                }
                 when (decision.action) {
                     MindAction.SILENT -> Unit
                     MindAction.CURSOR -> if (transient?.waiting != true) {
@@ -686,7 +703,7 @@ internal class Desk @JvmOverloads constructor(val app: Application, val mind: Me
                 }
             }
         }
-        if (canLearn && options.autoBook && captured.book.isBlank() && captured.id != disabledBookFor && captured.text.length >= 12) {
+        if (!rehearsal && canLearn && options.autoBook && captured.book.isBlank() && captured.id != disabledBookFor && captured.text.length >= 12) {
             bookJob?.cancel()
             bookJob = viewModelScope.launch {
                 delay(2400)
@@ -1000,7 +1017,16 @@ internal class Desk @JvmOverloads constructor(val app: Application, val mind: Me
         if (reply.waiting) {
             when (gesture) {
                 ReplyGesture.DELETE, ReplyGesture.QUIET_END -> resumeListeningMode()
-                ReplyGesture.OPEN -> if (draft == null) openCompanion() else openQuestionIntent()
+                ReplyGesture.OPEN -> when {
+                    reply.id == "trial-${paper.id}" -> {
+                        discardTransient()
+                        if (questionDraft.value.isBlank()) questionDraft.value = currentLine(paper)
+                        focusChat = true
+                        show()
+                    }
+                    draft == null -> openCompanion()
+                    else -> openQuestionIntent()
+                }
                 ReplyGesture.STOP -> cancel(reply.id)
                 else -> show(2, .56f)
             }

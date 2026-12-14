@@ -230,6 +230,8 @@ internal fun SettingsFrame(title: String, back: () -> Unit, search: (() -> Unit)
     }
 }
 
+internal val LocalClosePages = staticCompositionLocalOf<(() -> Unit)?> { null }
+
 @Composable
 internal fun SettingsTitle(title: String, back: () -> Unit, search: (() -> Unit)? = null) {
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 12.dp),
@@ -238,6 +240,10 @@ internal fun SettingsTitle(title: String, back: () -> Unit, search: (() -> Unit)
             .clickable(role = Role.Button, onClick = back), contentAlignment = Alignment.Center) { LeafIcon("back") }
         Label(title, Modifier.weight(1f).semantics { heading() }, size = 19, strong = true)
         if (search != null) HeaderIcon(MiuixIcons.Symbol.Search, "搜索设置", search)
+        LocalClosePages.current?.let { close ->
+            Box(Modifier.size(48.dp).clip(CircleShape).testTag("mean_page_close").semantics { contentDescription = "收起" }
+                .clickable(role = Role.Button, onClick = close), contentAlignment = Alignment.Center) { LeafIcon("close") }
+        }
     }
 }
 
@@ -492,7 +498,6 @@ private val departures = listOf(Departure.DISSOLVE to "消弭", Departure.REWIND
 @Composable
 private fun MotionPreferences(desk: Desk) {
     val p = desk.options
-    val mind by desk.mind.state.collectAsState()
     val context = LocalContext.current
     var choice by rememberSaveable { mutableStateOf(Departure.DISSOLVE) }
     var play by remember { mutableIntStateOf(0) }
@@ -518,7 +523,7 @@ private fun MotionPreferences(desk: Desk) {
                     PaperChoice(name, choice == key) { choice = key; play++ }
                 }
             }
-            MotionSample(p, if (mind.expressive) mind.mood else "", choice.name, play)
+            MotionSample(p, choice.name, play)
             SettingsHint(when (choice) {
                 Departure.DISSOLVE -> "删除回答时，字迹逐渐淡去。"
                 Departure.REWIND -> "换一句时，原回答从末尾退去。"
@@ -542,17 +547,11 @@ private fun MotionPreferences(desk: Desk) {
 
 /** A non-editable PaperInput plays the same AnswerLayer paths as a real inline reply. */
 @Composable
-private fun MotionSample(p: PaperOptions, mood: String, choice: String, play: Int) {
+private fun MotionSample(p: PaperOptions, choice: String, play: Int) {
     val colors = Ink.current
-    val tone = when {
-        p.fixedColor -> 0
-        mood == "好奇" || mood == "轻快" -> -180
-        mood == "温柔" || mood == "沉思" -> 160
-        else -> 0
-    }
     val style = PaperStyle(background = colors.mist.toArgb(), ink = colors.ink.toArgb(), accent = colors.accent.toArgb(),
         speed = p.speed, haptic = p.haptic,
-        partner = colors.partner.toArgb(), breathing = p.breathing, breathMillis = 1900 + tone, margin = 16f, shortcuts = false,
+        partner = colors.partner.toArgb(), breathing = p.breathing, breathMillis = 1600, margin = 16f, shortcuts = false,
         fontFamily = p.family, serif = p.serif, fontSize = p.font.coerceIn(15f, 20f), privateTyping = true, motionSample = true,
         departure = Departure.entries.firstOrNull { it.name == choice } ?: Departure.DISSOLVE)
     val sample = remember {

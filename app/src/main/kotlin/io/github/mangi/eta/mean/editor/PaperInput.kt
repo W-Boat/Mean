@@ -431,12 +431,14 @@ internal class PaperInput(context: Context) : EditText(context) {
     internal fun adjustPadding(extra: Int, viewportWidth: Int = width, viewportHeight: Int = height) {
         extraBottom = extra
         val window = style.windowHeightDp.takeIf { it > 0f } ?: (viewportHeight / densityPx)
-        val small = window < 520f
+        val compact = viewportHeight in 1 until dp(280f).roundToInt()
+        val small = window < 520f || compact
         val inset = paperInsetPx(viewportWidth, textSize, style.margin, densityPx, screenWidth(viewportWidth), small)
         // TextView puts its extra leading below each line. CSS splits it equally.
         val halfLeading = (lineSpacingExtra * .5f).coerceAtLeast(0f)
         val top = when {
             style.motionSample -> minOf(dp(24f).roundToInt(), viewportHeight / 8)
+            compact -> minOf(dp(20f).roundToInt(), viewportHeight / 8)
             else -> (dp(paperTopDp(window, style.headInsetDp)) + halfLeading).roundToInt()
                 .coerceAtMost((viewportHeight - textSize * 1.5f).roundToInt().coerceAtLeast(0))
         }
@@ -1071,9 +1073,11 @@ internal class PaperInput(context: Context) : EditText(context) {
         val saved = canvas.save()
         canvas.translate((totalPaddingLeft - dx).toFloat(), (totalPaddingTop - dy).toFloat())
         val caret = selectionEnd
-        val landingOnly = !isFocused && length() == 0 && !style.motionSample && !style.hideLanding &&
+        // The first frame can have input focus before the window receives focus. Keep the landing
+        // mark visible then. canAnimate still suspends frame callbacks when the window is inactive.
+        val landingOnly = length() == 0 && !style.motionSample && !style.hideLanding &&
             !promptActive && replies.accessible() == null
-        if ((landingOnly || isFocused && hasWindowFocus()) && isCursorVisible && !imeCaret &&
+        if ((landingOnly || isFocused && isCursorVisible && !style.motionSample) && !imeCaret &&
             caret == selectionStart && caret in 0..length()) {
             val animate = canAnimate && motion
             if (lines !== caretLayout || caret != caretOffset) {

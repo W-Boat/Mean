@@ -78,7 +78,10 @@ import top.yukonga.miuix.kmp.theme.LocalContentColor
 
 @Composable
 internal fun MeanRoot(desk: Desk, bars: (Boolean) -> Unit) {
-    val colors = inks(desk.options.theme, isSystemInDarkTheme())
+    val paper = inks(desk.options.theme, isSystemInDarkTheme())
+    val personality by desk.mind.state.collectAsState()
+    val colors = if (!desk.options.fixedColor && !desk.options.quiet && personality.expressive)
+        paper.withMood(personality.mood) else paper
     val app = LocalContext.current
     val assisted = app.getSystemService(android.view.accessibility.AccessibilityManager::class.java)?.isTouchExplorationEnabled == true
     val constrained = app.getSystemService(android.app.ActivityManager::class.java)?.isLowRamDevice == true ||
@@ -137,7 +140,7 @@ internal fun MeanRoot(desk: Desk, bars: (Boolean) -> Unit) {
                     }
                 }) {
                 if (desk.page == Page.WRITE || overlay) PaperHome(desk, motion) { retreat }
-                else LeafPages(desk, motion)
+                else CompositionLocalProvider(LocalClosePages provides desk::closePages) { LeafPages(desk, motion) }
                 }
                 }
                 if (desk.showCleanup) CleanupPreview(desk) { desk.showCleanup = false }
@@ -168,6 +171,11 @@ internal fun MeanRoot(desk: Desk, bars: (Boolean) -> Unit) {
 }
 
 private val EdgeEase = CubicBezierEasing(.22f, .87f, .17f, 1f)
+private fun Inks.withMood(mood: String) = when (mood) {
+    "好奇", "轻快" -> copy(partner = if (dark) Color(0xffacc6e9) else Color(0xff43638e))
+    "沉思", "温柔" -> copy(partner = if (dark) Color(0xffd8c6ad) else Color(0xff665846))
+    else -> this
+}
 private fun PaperOptions.paced(ms: Int) = when (speed) { 0 -> ms * 74 / 100; 2 -> ms * 132 / 100; else -> ms }
 
 // Interpolate between real stops so a changing IME inset never starts a second animation.
@@ -465,7 +473,7 @@ private fun PaperHome(desk: Desk, motion: Boolean, retreat: () -> Float) {
                     } finally { if (dragging) abort() }
                 }
             val lift = remember { androidx.compose.animation.core.Animatable(0f) }
-            var welcomed by remember { mutableStateOf(prefs.discovered) }
+            var welcomed by remember { mutableStateOf(prefs.discovered || desk.visitedEdge) }
             LaunchedEffect(motion, open) {
                 if (open) welcomed = true
                 if (motion && !open && !welcomed) {

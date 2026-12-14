@@ -1,5 +1,11 @@
 package io.github.mangi.eta.mean.files
 
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Process
+import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -80,8 +86,10 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import io.github.mangi.eta.mean.Reply
 import io.github.mangi.eta.mean.engine.inlineCaption
+import io.github.mangi.eta.mean.library.rememberCollectionDraft
 import io.github.mangi.eta.mean.shell.AnswerBody
 import io.github.mangi.eta.mean.shell.Ink
 import io.github.mangi.eta.mean.shell.LeafButton
@@ -91,8 +99,13 @@ import io.github.mangi.eta.mean.shell.LeafMenuRow
 import io.github.mangi.eta.mean.shell.LeafSwitch
 import io.github.mangi.eta.mean.shell.presentAnswer
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -141,6 +154,91 @@ private fun <T : Any> StateFlow<T>.whileReading(active: Boolean): T? {
     return snapshot
 }
 
+// Match the store's per-document limit before querying a potentially large picker result.
+private const val PICK_LIMIT = 32
+
+private fun Context.hasReadGrant(uri: Uri): Boolean = uri.scheme == "content" && !uri.authority.isNullOrBlank() &&
+    uri.authority?.substringAfterLast('@')?.startsWith("$packageName.") != true &&
+    runCatching {
+        checkUriPermission(uri, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION) == PackageManager.PERMISSION_GRANTED
+    }.getOrDefault(false)
+
+private fun Context.pickedName(uri: Uri, index: Int): String {
+    val name = try {
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            val column = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (column >= 0 && cursor.moveToFirst()) cursor.getString(column) else null
+        }
+    } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+    return if (name.isNullOrBlank()) "附件 ${index + 1}" else displayName(name)
+}
+
+@Composable
+private fun AttachmentSelection(
+    uris: List<Uri>, existing: Int, close: () -> Unit, attach: suspend (Boolean) -> Boolean,
+) {
+    val context = LocalContext.current.applicationContext
+    var names by remember(uris) { mutableStateOf<List<String>>(emptyList()) }
+    var invalid by remember(uris) { mutableStateOf(false) }
+    var failed by remember(uris) { mutableStateOf(false) }
+    var destination by remember(uris) { mutableStateOf<Boolean?>(null) }
+    var operation by remember(uris) { mutableStateOf<Job?>(null) }
+    fun cancel() {
+        operation?.cancel()
+        close()
+    }
+    val busy = destination != null
+    val ready = !busy && !invalid && names.size == uris.size
+    val full = existing + uris.size > PICK_LIMIT
+    val submit by rememberUpdatedState(attach)
+    LaunchedEffect(uris) {
+        names = withContext(Dispatchers.IO) {
+            if (!uris.all(context::hasReadGrant)) return@withContext emptyList()
+            uris.mapIndexed { index, uri -> ensureActive(); context.pickedName(uri, index) }
+        }
+        invalid = names.isEmpty()
+    }
+    // Cancel or recreation drops the in-flight decision. A late save callback must never reopen a paper.
+    LaunchedEffect(destination) {
+        val newPaper = destination ?: return@LaunchedEffect
+        operation = currentCoroutineContext()[Job]
+        failed = false
+        invalid = !withContext(Dispatchers.IO) { uris.all(context::hasReadGrant) }
+        if (!invalid) {
+            if (submit(newPaper)) close() else failed = true
+        }
+        operation = null
+        destination = null
+    }
+    Dialog(onDismissRequest = ::cancel) {
+        Column(Modifier.fillMaxWidth().background(Ink.current.paper, RoundedCornerShape(22.dp))
+            .verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("选择关联方式", Modifier.weight(1f).semantics { heading() }, color = Ink.current.ink,
+                    fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                Action("取消", onClick = ::cancel)
+            }
+            Label("待关联 ${uris.size} 份")
+            if (names.isNotEmpty()) LeafGroup {
+                names.forEachIndexed { index, name ->
+                    Text("${index + 1}. $name", Modifier.fillMaxWidth().padding(vertical = 10.dp), color = Ink.current.ink,
+                        fontSize = 15.sp, lineHeight = 22.sp)
+                }
+            }
+            Label(when {
+                invalid -> "读取授权已失效。请取消后重新选择。"
+                names.isEmpty() -> "正在读取文件名…"
+                failed -> "未能确认当前文稿已保存，尚未添加附件。请重试。"
+                busy -> "正在确认文稿…"
+                full -> "本篇最多保存 $PICK_LIMIT 份附件。可另开新纸，或取消后少选几份。"
+                else -> "另开新纸会先保存本篇。附件默认仅存本机，引用需另行允许。"
+            }, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            LeafButton("附到这里", Modifier.fillMaxWidth(), enabled = ready && !full) { if (destination == null) destination = false }
+            LeafButton("另开新纸", Modifier.fillMaxWidth(), soft = true, enabled = ready) { if (destination == null) destination = true }
+        }
+    }
+}
+
 /** The parent owns the document, the run and navigation back to the reference card. */
 @Composable
 internal fun AttachmentPanel(
@@ -155,6 +253,7 @@ internal fun AttachmentPanel(
     active: Boolean = true,
     privateEdits: Boolean = false,
     draft: androidx.compose.runtime.MutableState<String>,
+    onAttach: suspend (source: String, uris: List<Uri>, newPaper: Boolean) -> Boolean,
     onStop: ((String) -> Unit)? = null,
     onAskChecked: ((String) -> Boolean)? = null,
     onInsertReply: ((String, String) -> Unit)? = null,
@@ -172,18 +271,42 @@ internal fun AttachmentPanel(
     val files = remember(all, paperId) { all.filter { it.paperId == paperId } }
     val chats = remember(replies) { replies.filter { it.chat } }
     val colors = MiuixTheme.colorScheme
-    // The picker can return after a document change. Never bind its result to the new paper.
-    var pickerPaper by rememberSaveable { mutableStateOf<String?>(null) }
-    fun accept(uris: List<android.net.Uri>) {
+    // Only the paper identifier is saved. Never put temporary grants, filenames or approval in a Bundle.
+    var pickerPaper by rememberSaveable(paperId) { mutableStateOf<String?>(null) }
+    var pendingPaper by rememberSaveable(paperId) { mutableStateOf<String?>(null) }
+    var pending by rememberCollectionDraft("picker-$paperId") { mutableStateOf<List<Uri>>(emptyList()) }
+    var pickerError by remember(paperId) { mutableStateOf<String?>(null) }
+    fun clearSelection() {
+        pendingPaper = null
+        pending = emptyList()
+    }
+    fun accept(uris: List<Uri>) {
         val source = pickerPaper ?: return
         pickerPaper = null
-        if (uris.isNotEmpty()) store.importShared(source, uris, null)
+        if (source != paperId || uris.isEmpty()) return
+        val chosen = uris.asSequence().distinct().take(PICK_LIMIT + 1).toList()
+        if (chosen.size > PICK_LIMIT) {
+            pickerError = "每篇最多保存 $PICK_LIMIT 份附件，请重新选择。"
+            return
+        }
+        pendingPaper = source
+        pending = chosen
     }
-    val picker = if (active) rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), ::accept) else null
-    val photos = if (active) rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(), ::accept) else null
-    var pickerError by remember(paperId) { mutableStateOf<String?>(null) }
+    val picker = key(paperId) { rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), ::accept) }
+    val photos = key(paperId) { rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(), ::accept) }
+    if (pickerPaper != null && pickerPaper != paperId) SideEffect { pickerPaper = null }
+    if (pendingPaper != null && (pendingPaper != paperId || pending.isEmpty())) SideEffect {
+        clearSelection()
+        pickerError = "未关联附件，请重新选择。"
+    }
+    if (active && pendingPaper == paperId && pending.isNotEmpty()) {
+        val selected = pending
+        AttachmentSelection(selected, files.size, ::clearSelection) { newPaper ->
+            pendingPaper == paperId && pending == selected && onAttach(paperId, selected, newPaper)
+        }
+    }
     fun pick(launch: () -> Unit) {
-        if (!active || pickerPaper != null) return
+        if (!active || pickerPaper != null || pendingPaper != null) return
         pickerError = null
         pickerPaper = paperId
         try {
@@ -210,16 +333,12 @@ internal fun AttachmentPanel(
             }
         } else null
         val addPhotos = {
-            if (photos != null) {
-                pick { photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
-                adding = false
-            }
+            pick { photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+            adding = false
         }
         val addFiles = {
-            if (picker != null) {
-                pick { picker.launch(arrayOf("*/*")) }
-                adding = false
-            }
+            pick { picker.launch(arrayOf("*/*")) }
+            adding = false
         }
         val addLink = onLink?.let { open -> { adding = false; open() } }
         var preview by rememberSaveable(paperId) { mutableStateOf<Pair<String, Int>?>(null) }

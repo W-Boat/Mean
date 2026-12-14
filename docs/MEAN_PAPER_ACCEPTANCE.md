@@ -1,8 +1,8 @@
 # Mean 纸面改版 · 审阅和验收
 
-**当前交付为待验证的源码差异。** 已在工程中修改原生实现、网页、测试与手动验证入口。仅做源码、文档和 Git 差异检查。本轮没有候选提交、运行编号、渲染结果、真机录像、签名包或实测数字。以下图号是远程用例的取景位置。所有「应」「检查」均为验收条件。
+**V2.1 请先看[当前页面索引和验收范围](MEAN_V21.md)。** 以下版本身份与逐页记录保留作旧版对照。光标、纸色、字体、菜单和子页按新索引核对。运行结果和签名以对应提交的远程报告为准。
 
-## 版本和证据归属
+## 历史版本和证据归属
 
 | 身份 | 可核对的值 |
 |---|---|
@@ -63,7 +63,7 @@
 
 1. 先审查差异。仅在与基线相同的干净副本使用 `git apply --check <补丁路径>`，通过后才用 `git apply <补丁路径>`。交付工作树已含改动，勿重复应用。主线变化时先逐文件三方比较，保留其他改动，不强推。
 2. 授权后在 [Actions](https://github.com/W-Boat/Mean/actions) 选择一个入口。仅日常验证用 [android.yml](https://github.com/W-Boat/Mean/actions/workflows/android.yml)，含固定证书 Debug 签名。完整验证与真机额度均获准时使用 [android-release.yml](https://github.com/W-Boat/Mean/actions/workflows/android-release.yml)，确认 `ready=true`，正式签发另需授权。必须事先审核 `main` 上的完整候选 SHA，填入 `candidate_sha`。只用手动运行，Lint 先行。分支或 SHA 不符即停止，失败修复后以新 SHA 走同一入口。
-3. 日常入口查 `reports-junit-<SHA>` 和 `reports-web-<SHA>`，完整入口查 `junit-<SHA>`。按[逐图清单](../.github/ci/visual-evidence.py)核对 `app/build/reports/mean-paper/` 原生 43 张及 `web-preview/` 浏览器 34 张。两个 `manifest.json` 中逐图读取来源、生成 UTC、SHA、run ID、attempt、路径、尺寸、字节数与 SHA-256。缺项、空图、损坏或混用重跑尝试均不放行。原生 41、42 注入 Compose 字号 1.3 和 2.0，系统字号及原生输入控件另验。
+3. 日常入口查 `reports-junit-<SHA>` 和 `reports-web-<SHA>`，完整入口查 `junit-<SHA>`。按[逐图清单](../.github/ci/visual-evidence.py)核对 `app/build/reports/mean-paper/` 原生 62 张及 `web-preview/` 浏览器 34 张。两个 `manifest.json` 中逐图读取来源、生成 UTC、SHA、run ID、attempt、路径、尺寸、字节数与 SHA-256。缺项、空图、损坏或混用重跑尝试均不放行。原生 41、42 注入 Compose 字号 1.3 和 2.0，系统字号及原生输入控件另验。
 4. 完整入口按设备核对 `test-lab-<mode>-<SHA>-<run_id>-<run_attempt>`、选择清单、JUnit、设备清单、原 MP4 和 `replay.html`。1× 看整段，0.5× 和 0.25× 查组词提交、采纳、打断、反拖、撤销、深拉和后台返回。`story.json` 用于对齐事件。连续场景用真实输入连接、离线引擎、合成候选，离线的“反过来呢？”按新问处理。另有父回答绑定测试。真实中文候选窗、线上连续追问、自动预测出现时刻和进程终止不由该片证明。
 5. `pressure-100000.json`、`pressure-300000.json` 和 `story.json` 的切卡段按设备复算。输入至帧提交 P95 目标 ≤50 ms，错帧率目标 <3%。记录实际刷新率、FPS、PSS 峰值、整机电量计状态和丢样。帧提交只作可见延迟代理。物理扫描、冷启动、长时应用耗电及未覆盖的 60/120 Hz 设备均需补测。
 6. JUnit XML 的 `MEAN_TIMING_HOLDOUT` 按四位合成作者的先后时间分割，检查每百次合格停顿误打扰 ≤2、无符号命中率优于问号基线、主动漏答、撤回恢复和禁用泄漏。`MEAN_COST_V1` 用同题及同一组合成资料检查长短答、缓存、取消和重试。第 17、89 页出处不全、价目未知或请求中止都不计节省。两项的数值、线上费用和首字时延本次均未测。

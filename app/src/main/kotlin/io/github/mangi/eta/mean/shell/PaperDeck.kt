@@ -55,11 +55,15 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import io.github.mangi.eta.mean.Paper
 import io.github.mangi.eta.mean.editor.inkPace
 import io.github.mangi.eta.mean.engine.MeanModelPanel
 import io.github.mangi.eta.mean.files.AttachmentPanel
 import io.github.mangi.eta.mean.files.prefixSafely
 import io.github.mangi.eta.mean.library.label
+import io.github.mangi.eta.ui.IncomingShareRequest
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -340,6 +344,25 @@ private fun ReadingCard(desk: Desk, modifier: Modifier, active: Boolean, insertL
             AttachmentPanel(desk.files, desk.paper.id, desk.paper.replies, { desk.ask(it, chat = true) },
                 { desk.insert(it) }, Modifier.height(room), !desk.options.quiet && !offline, onLink = insertLink,
                 active = active, privateEdits = desk.paper.privateEdits, draft = desk.readingDraft,
+                onAttach = { source, uris, newPaper ->
+                    val command = desk.sheetCommand
+                    fun stillHere() = desk.ready && desk.foreground && desk.page == Page.WRITE && desk.paper.id == source &&
+                        desk.route.current == PaperCard.READING && desk.height > 0f && desk.sheetCommand == command && desk.incoming == null
+                    if (!stillHere()) false else {
+                        val share = IncomingShareRequest(uris = uris.map { it.toString() })
+                        // Only signal completion from the journal. A delayed save or retry cannot perform navigation.
+                        val saved = !newPaper || withTimeoutOrNull(10_000L) {
+                            val done = CompletableDeferred<Paper>()
+                            desk.leave { done.complete(desk.paper) }
+                            done.await() == desk.paper
+                        } == true
+                        if (!saved || !stillHere()) false else {
+                            if (newPaper) desk.switch(Paper())
+                            desk.attach(share)
+                            true
+                        }
+                    }
+                },
                 onStop = { desk.cancel(it) }, onAskChecked = { desk.ask(it, chat = true) != null },
                 onInsertReply = { text, id -> desk.insert(text, id) }, addCommand = addCommand, consumed = consumed)
         }
@@ -355,8 +378,8 @@ internal fun ModelSettings(desk: Desk) {
         if (!offline) {
             PaperLink("服务商与模型") { open(EtaSection.PROVIDER) }
             PaperLink("工具管理") { open(EtaSection.TOOLS) }
-            NativeTasks(desk)
         }
+        NativeTasks(desk)
         Spacer(Modifier.height(16.dp))
     }
 }

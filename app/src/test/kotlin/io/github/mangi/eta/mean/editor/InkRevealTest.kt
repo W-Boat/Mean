@@ -168,6 +168,8 @@ class PartnerLayerTest {
         val paper = Paper(text = "夜晚", selection = 2, replies = listOf(reply))
         val style = PaperStyle(reduceMotion = true)
         val frame = Bitmap.createBitmap(1080, 1800, Bitmap.Config.ARGB_8888)
+        // A mounted AndroidView supplies these before TextView relayouts on a manuscript switch.
+        input.layoutParams = android.view.ViewGroup.LayoutParams(frame.width, frame.height)
         val actions = mutableListOf<Pair<Int, ReplyGesture>>()
         input.replyListener = { r, gesture -> actions += r.inkChoice to gesture }
         try {
@@ -196,6 +198,8 @@ class PartnerLayerTest {
             assertEquals(2, input.selectionEnd)
 
             input.bind(Paper(text = "新稿"), style)
+            input.measure(MeasureSpec.makeMeasureSpec(frame.width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(frame.height, MeasureSpec.EXACTLY))
+            input.layout(0, 0, frame.width, frame.height)
             input.draw(Canvas(frame))
             assertNull(ink.accessible())
             assertFalse(ink.shortcut(KeyEvent.KEYCODE_DPAD_RIGHT))
