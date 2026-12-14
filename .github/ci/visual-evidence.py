@@ -21,6 +21,8 @@ narrow-01-writing narrow-02-format narrow-03-cursor narrow-11-drawer narrow-12-c
 43-toolbox 44-utilities narrow-43-toolbox narrow-44-utilities 45-examples 46-gestures 47-about
 48-typing 49-intent 50-answers 51-feedback 52-summary 53-mode 54-memos 55-learning 56-tools
 57-access 58-window 59-listening
+60-voice 61-strip 62-template 63-persona 64-description 65-signals 66-why 67-learned 68-review
+69-mind-backup 70-learning-feedback 71-reader
 """.split()
 WEB = [f"phone-{w}-{route}" for w in (320, 390)
        for route in ("home", "chat", "context", "library", "tasks", "settings", "last-line")]

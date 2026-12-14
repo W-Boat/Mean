@@ -176,7 +176,7 @@ private fun UtilityPage(desk: Desk, route: Page) {
                         "左滑、深左滑" to "换一句、略过", "轻点、长按蓝字" to "详情、追问", "继续书写" to "自动让开")
                     GestureList("在底边", "轻点、长按" to "回答、文稿", "上下拖动" to "调节高度", "向下深拉" to "独处",
                         "横滑、点邻页" to "翻卡", "轻点下方圆点" to "切换卡片")
-                    GestureList("外接键盘", "Alt + M" to "展开或收起", "Alt + H" to "文稿", "Alt + K" to "书写工具", "Alt + J" to "提问", "Alt + ← / →" to "翻卡")
+                    GestureList("外接键盘", "Alt + M" to "展开或收起", "Alt + H" to "文稿", "Alt + K" to "书写工具", "Alt + J" to "提问", "Alt + ← / →" to "翻卡", "Esc" to "返回上一级")
                     LeafButton("试写", Modifier.fillMaxWidth()) { desk.openExamples() }
                 }
                 Page.ECHOES -> {

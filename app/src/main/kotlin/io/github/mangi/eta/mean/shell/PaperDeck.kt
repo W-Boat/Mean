@@ -236,8 +236,8 @@ internal fun Panel(desk: Desk, modifier: Modifier, panelState: SaveableStateHold
                     Column(body) {
                         CardHeader(desk, card, if (front) headerDrag else Modifier, small, narrow, wide, history) { addCommand++ }
                         val viewport = Modifier.weight(1f).fillMaxWidth()
-                        val fill = viewport.padding(start = inner, end = inner, top = if (wide) 6.dp else 4.dp,
-                            bottom = if (wide) 20.dp else 16.dp)
+                        val fill = viewport.padding(start = inner, end = inner, top = if (wide && !small) 6.dp else 4.dp,
+                            bottom = when { small -> 8.dp; narrow -> 10.dp; wide -> 20.dp; else -> 16.dp })
                         CompositionLocalProvider(LocalLeafFlow provides true) {
                             when (card) {
                                 PaperCard.MODEL -> Column(fill.verticalScroll(rememberScrollState())) {

@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -101,6 +102,17 @@ class MeanActivity : ComponentActivity() {
             if (desk.paper.text.isBlank() && desk.paper.replies.isEmpty() && !desk.withAttachments) desk.attach(share)
             else desk.incoming = share
         }
+    }
+
+    // Let focused controls and the IME handle Escape first. A held key should pop only one level.
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_ESCAPE && event.hasNoModifiers() && desk.ready && !desk.composing &&
+            (desk.page != Page.WRITE || desk.height > 0f || desk.draft != null || desk.editor.toolsVisible) &&
+            onBackPressedDispatcher.hasEnabledCallbacks()) {
+            if (event.repeatCount == 0) onBackPressedDispatcher.onBackPressed()
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
     }
 
     override fun onNewIntent(intent: Intent) {

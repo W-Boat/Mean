@@ -167,19 +167,22 @@ private fun StartConversation(desk: Desk, modifier: Modifier, draft: MutableStat
     BoxWithConstraints(modifier) {
         val density = LocalDensity.current
         val visible = LocalWindowInfo.current.containerSize.height - WindowInsets.ime.getBottom(density)
-        val room = visible !in 1 until with(density) { 520.dp.roundToPx() }
+        val compact = maxHeight < 205.dp
+        val room = !compact && visible !in 1 until with(density) { 520.dp.roundToPx() }
+        // Keep the first editable row and send action entirely inside a short landscape card.
+        val showReference = maxHeight >= 64.dp + 36.dp * density.fontScale.coerceAtLeast(1f)
         val wide = room && maxWidth >= 555.dp && reference.isBlank()
         val width = if (wide) Modifier.width((maxWidth - 23.dp) / 2) else Modifier.fillMaxWidth()
         FlowRow(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(23.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            if (reference.isNotBlank()) {
+            horizontalArrangement = Arrangement.spacedBy(23.dp), verticalArrangement = Arrangement.spacedBy(if (compact) 3.dp else 14.dp)) {
+            if (reference.isNotBlank() && showReference) {
                 BasicText(reference, width, style = TextStyle(fontFamily = PageFont, fontWeight = FontWeight.Bold,
                     fontSize = 18.sp, lineHeight = 32.sp, color = colors.ink), maxLines = if (room) 3 else 1,
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-            } else if (room) MoonScene(width) { desk.tryWriting("她在起雾的车窗上擦了两个圆。") }
+            } else if (room && reference.isBlank()) MoonScene(width) { desk.tryWriting("她在起雾的车窗上擦了两个圆。") }
             Column(width) {
                 AnswerComposer(desk, draft, reply)
-                FlowRow(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                FlowRow(Modifier.fillMaxWidth().padding(top = if (compact) 0.dp else 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                     Action("静静陪我") { if (desk.options.quiet) sample("静静陪我", "陪伴") else desk.listenOnly() }
                     Action("接一句") { sample("接一句短的", "续写") }
                     Action("换你问我") { sample("换你问我", "讨论") }

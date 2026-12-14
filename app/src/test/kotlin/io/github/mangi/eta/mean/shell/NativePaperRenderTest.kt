@@ -225,6 +225,9 @@ class NativePaperRenderTest {
                     desk.openTools()
                     advance(50)
                     assertTrue(node("mean_deck").boundsInRoot.height > 0)
+                    for (control in listOf("mean_answer_input", "mean_answer_send")) {
+                        assertTrue("横屏首屏应完整显示 $control", node(control).boundsInRoot.height >= 48f * activity.resources.displayMetrics.density - 1f)
+                    }
                 } else if (fontScale > 1f) {
                     desk.show(1, .94f)
                     advance(54)
@@ -419,6 +422,33 @@ class NativePaperRenderTest {
             }
             activity.onBackPressedDispatcher.onBackPressed()
             advance(12)
+            assertEquals(Page.WRITE, desk.page)
+            // Exercise the same direct-entry path as the writing strip and the settings search.
+            for ((entry, name) in listOf(
+                Setting.VOICE to "60-voice", Setting.SHORTCUTS to "61-strip", Setting.TEMPLATE to "62-template",
+                Setting.PERSONA to "63-persona", Setting.DESCRIPTION to "64-description", Setting.SIGNALS to "65-signals",
+                Setting.WHY to "66-why", Setting.LEARNED to "67-learned", Setting.REVIEW to "68-review",
+                Setting.MIND_BACKUP to "69-mind-backup", Setting.FEEDBACK to "70-learning-feedback",
+            )) {
+                desk.writingSettingsRequested = entry.name
+                desk.openPage(Page.APPEARANCE)
+                advance(30)
+                assertTrue(entry.title, node(entry.title).boundsInRoot.height > 0f)
+                capture(name)
+                assertTrue(node("mean_page_close").config[SemanticsActions.OnClick].action?.invoke() == true)
+                advance(24)
+                assertEquals(Page.WRITE, desk.page)
+                assertEquals(text, desk.paper.text)
+                assertEquals(0f, desk.height, 0f)
+            }
+            desk.openReader()
+            advance(24)
+            val deadline = System.nanoTime() + 5_000_000_000L
+            while (lookup("正在排版…") != null && System.nanoTime() < deadline) advance(2)
+            assertNull(lookup("正在排版…"))
+            capture("71-reader")
+            activity.onBackPressedDispatcher.onBackPressed()
+            advance(24)
             assertEquals(Page.WRITE, desk.page)
             desk.accept(reply, replace = true)
             advance(16)
